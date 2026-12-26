@@ -1,6 +1,6 @@
 {
   "name": "stage_artifact",
-  "description": "Stage deliverable or loopback URL on Swarm Stage.",
+  "description": "Call once on visual/HTML/media/3D or explicit .pdf/.md/.csv/.json/.mmd deliverables or http://localhost:<port> (disk edits hot-reload without waking @coordinator).",
   "parameters": {
     "path": {
       "type": "string",

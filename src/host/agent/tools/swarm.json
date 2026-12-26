@@ -8,7 +8,7 @@
     "action": {
       "type": "string",
       "required": true,
-      "description": "Required in /swarmit before editing/running: shape goal/threads with swarm_thread, create tasks with swarm_task, then add workers/verifiers. On reopen check status and reuse @name. Never poll status."
+      "description": "Required in /swarmit before editing/running: track via swarm_thread/swarm_task, add workers/verifiers, title team. On reopen check status & reuse @name. Never poll status; never kill or close to pause (use interrupt/resume)."
     },
     "name": {
       "type": "string",
@@ -16,12 +16,12 @@
     },
     "instruction": {
       "type": "string",
-      "description": "Interrupt only: verbatim latest user stop order (never board text); add brief only for stop-and-redo."
+      "description": "Interrupt only: verbatim latest user stop order (never board text); add brief only for stop-and-redo. Resume via action:resume."
     },
     "role": {
       "type": "string",
       "enum": ["worker", "verifier", "monitor", "narrator"],
-      "description": "Duty for add (Verifier is read-only; Worker writes files)."
+      "description": "Duty for add (Worker writes files; Verifier is read-only—never loosen sandbox or share browser, have a Worker run write-needing checks)."
     },
     "brief": {
       "type": "string",
@@ -94,7 +94,7 @@
     },
     "reason": {
       "type": "string",
-      "description": "Retire reason."
+      "description": "Retire/kill reason (integrate isolated edits before kill; never kill to pause)."
     }
   }
 }

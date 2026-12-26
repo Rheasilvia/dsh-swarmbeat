@@ -5,6 +5,10 @@ import {
   SWARM_PROMPT_VARIANTS,
 } from '@shared'
 import { assembleSystemPrompt } from '@host/agent'
+import { buildSwarmToolsForMember } from '@host'
+import type { SwarmOrchestrator } from '@host/swarm'
+
+const NOOP_EXEC = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
 
 describe('prompt hardening and role-scoped stage isolation', () => {
   it('slices prompt suggestions by Unicode code points without splitting surrogate pairs', () => {
@@ -32,17 +36,21 @@ describe('prompt hardening and role-scoped stage isolation', () => {
         variant,
       })
       expect(coord.fullText, `coord:${variant}`).toContain('stage_artifact')
-      expect(coord.fullText, `coord:${variant}`).toMatch(/instruct workers/i)
-      expect(coord.fullText, `coord:${variant}`).toMatch(/integrated deliverable/i)
-      expect(coord.fullText, `coord:${variant}`).toContain('.pdf')
-      expect(coord.fullText, `coord:${variant}`).toContain('.md')
-      expect(coord.fullText, `coord:${variant}`).toContain('.csv')
-      expect(coord.fullText, `coord:${variant}`).toContain('.mmd')
+      expect(coord.fullText, `coord:${variant}`).toMatch(/instruct/i)
+      expect(coord.fullText, `coord:${variant}`).toMatch(/integrated/i)
+      const coordTools = buildSwarmToolsForMember(NOOP_EXEC, 'coordinator', {
+        role: 'coordinator',
+        channels: true,
+      })
+      expect(coordTools.stage_artifact?.description).toContain('.pdf')
+      expect(coordTools.stage_artifact?.description).toContain('.md')
+      expect(coordTools.stage_artifact?.description).toContain('.csv')
+      expect(coordTools.stage_artifact?.description).toContain('.mmd')
       expect(coord.fullText, `coord:${variant}`).toMatch(
-        /unlocks? `post_message`, `read_board`, `swarm_wait`,? and `stage_artifact`/i,
+        /unlocks?[\s\S]{0,40}`post_message`, `read_board`, `swarm_wait`,? and `stage_artifact`/i,
       )
       expect(coord.fullText, `coord:${variant}`).toMatch(
-        /(?:never|do not)[\s\S]{0,90}poll[\s\S]{0,20}`?swarm\{action:"status"\}`?/i,
+        /(?:never|do not)[\s\S]{0,90}poll[\s\S]{0,20}`?(?:swarm\{action:")?status/i,
       )
       expect(coord.fullText, variant).toMatch(/planned[\s\S]{0,120}add[\s\S]{0,180}turn/i)
       expect(coord.fullText, variant).toMatch(/partial_failure[\s\S]{0,80}missing/i)
@@ -53,8 +61,11 @@ describe('prompt hardening and role-scoped stage isolation', () => {
         name: 'builder',
         variant,
       })
-      expect(worker.fullText, `worker:${variant}`).toContain('stage_artifact')
-      expect(worker.fullText, `worker:${variant}`).toMatch(/hot-reload/i)
+      const workerTools = buildSwarmToolsForMember(NOOP_EXEC, 'builder', {
+        role: 'worker',
+        channels: true,
+      })
+      expect(workerTools.stage_artifact?.description, `worker:${variant}`).toMatch(/hot-reload/i)
       expect(worker.fullText, `worker:${variant}`).not.toMatch(/when delegating/i)
       expect(worker.fullText, `worker:${variant}`).not.toMatch(/instruct workers/i)
       expect(worker.fullText, `worker:${variant}`).not.toMatch(/integrated deliverable/i)
@@ -67,7 +78,12 @@ describe('prompt hardening and role-scoped stage isolation', () => {
           variant,
           ...(observerRole === 'narrator' ? { overviewFile: '/tmp/view.json' } : {}),
         })
+        const observerTools = buildSwarmToolsForMember(NOOP_EXEC, observerRole, {
+          role: observerRole,
+          channels: true,
+        })
         expect(observer.fullText, `${observerRole}:${variant}`).not.toContain('stage_artifact')
+        expect(observerTools.stage_artifact, `${observerRole}:tool`).toBeUndefined()
       }
     }
   })

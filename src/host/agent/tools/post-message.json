@@ -1,14 +1,14 @@
 {
   "name": "post_message",
-  "description": "Post on board; mention @name, @group, @all, or @#channel.",
+  "description": "Post on board (assistant text is unseen by peers). @name/@group/@all/@#channel is a wakeup doorbell, never a CC (no '(cc @coordinator)'; plain names when not waking; @all for global rules only).",
   "variants": {
-    "descriptionWithoutChannels": "Post on board; mention @name, @group, or @all."
+    "descriptionWithoutChannels": "Post on board (assistant text is unseen by peers). @name/@group/@all is a wakeup doorbell, never a CC (no '(cc @coordinator)'; plain names when not waking; @all for global rules only)."
   },
   "parameters": {
     "text": {
       "type": "string",
       "required": true,
-      "description": "Message text."
+      "description": "Concise body (<=~1200 chars, no greetings, cite #seq). Tags: [done] (changed files, workspace, exact cmd/output; unaddressed closes swarm for coordinator), [stall] (blocker+#seq+next action), 'Screenshot: <path> | <caption>' on own line."
     },
     "request_id": {
       "type": "string",
@@ -33,7 +33,7 @@
     },
     "suggest_prompt": {
       "type": "string",
-      "description": "Unaddressed [done] only: next-step user prompt (<=120 chars)."
+      "description": "Unaddressed [done] only: one active-phase prompt in user language (<=120 chars; never post-completion deploy/release/merge/publish/ship)."
     }
   }
 }

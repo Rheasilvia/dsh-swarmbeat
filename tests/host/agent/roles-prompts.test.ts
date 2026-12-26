@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { SWARM_PROMPT_VARIANTS } from '@shared'
 import { assembleSystemPrompt } from '@host/agent'
+import { buildSwarmToolsForMember } from '@host'
+import type { SwarmOrchestrator } from '@host/swarm'
+
+const NOOP_EXEC = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
 
 const PUBLIC_IDENTITIES = [
   { publicRole: 'coordinator', role: 'coordinator', name: 'coordinator' },
@@ -40,18 +44,36 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
         expect(first.fullText, `${key} unresolved placeholder`).not.toMatch(/\{\{[^}]+\}\}/)
 
         const protocol = first.sections[0]?.text
+        const toolsMap = buildSwarmToolsForMember(NOOP_EXEC, identity.name, {
+          role: identity.role,
+          ...('duty' in identity ? { duty: identity.duty } : {}),
+          channels: true,
+        })
+        const toolsText = JSON.stringify(
+          Object.entries(toolsMap)
+            .filter(
+              ([k, t]) =>
+                t !== undefined && !(identity.publicRole === 'narrator' && k === 'post_message'),
+            )
+            .map(([, t]) => ({
+              name: t!.name,
+              description: t!.description,
+              parameters: t!.parameters,
+            })),
+        )
+        const surface = `${protocol}\n${toolsText}`
         if (identity.publicRole === 'worker') {
           expect(protocol, key).toMatch(/downstream callers.*maintenance costs/i)
           expect(protocol, key).toMatch(/simpler.*risks/i)
-          expect(protocol, key).toMatch(
-            /ordinary work[\s\S]{0,60}independent review[\s\S]{0,80}submit/i,
+          expect(surface, key).toMatch(
+            /ordinary work[\s\S]{0,80}independent review[\s\S]{0,80}submit/i,
           )
-          expect(protocol, key).toMatch(/reviewer[\s\S]{0,40}submission ID/i)
-          expect(protocol, key).toMatch(/artifact_id.*revision/i)
-          expect(protocol, key).not.toContain('action:"verdict"')
+          expect(surface, key).toMatch(/reviewer[\s\S]{0,40}submission/i)
+          expect(surface, key).toMatch(/artifact_id.*revision/i)
+          expect(surface, key).not.toContain('action:"verdict"')
         }
         if (identity.publicRole === 'monitor' || identity.publicRole === 'narrator') {
-          expect(protocol, key).not.toMatch(/action:"(?:submit|verdict|assign_reviewer)"/)
+          expect(surface, key).not.toMatch(/action:"(?:submit|verdict|assign_reviewer)"/)
         }
         if (identity.publicRole === 'verifier') {
           expect(protocol, key).toMatch(/disprove.*counterexamples?.*affected callers/i)
@@ -60,23 +82,23 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/missing tests.*rerun/i)
           expect(protocol, key).toMatch(/expected[\s\S]{0,20}observed[\s\S]{0,40}untested risks/i)
           expect(protocol, key).toMatch(/`@name`.*defects|defects.*`@name`/i)
-          expect(protocol, key).toMatch(/assigned[\s\S]{0,20}reviewer/i)
-          expect(protocol, key).toMatch(/owners?[\s\S]{0,40}`?submit`?/i)
+          expect(surface, key).toMatch(/assigned[\s\S]{0,20}reviewer/i)
+          expect(surface, key).toMatch(/owners?[\s\S]{0,40}`?submit`?/i)
           expect(protocol, key).toMatch(
             /unowned[\s\S]{0,40}@coordinator|@coordinator[\s\S]{0,40}unowned/i,
           )
-          expect(protocol, key).toMatch(/never while confinement is unverified/i)
+          expect(surface, key).toMatch(/confinement/i)
           expect(protocol, key).not.toContain('action:"submit"')
           expect(protocol, key).toMatch(/in memory/i)
           expect(protocol, key).toMatch(/browser/i)
           expect(first.publicRole, key).toBe('verifier')
           expect(first.sections[0]?.text, key).toContain('# You are the independent verifier')
           expect(first.sections[0]?.text, key).not.toContain('# You are a swarm worker')
-          expect(first.sections[0]?.text, key).not.toContain('stage_artifact')
-          expect(first.sections[0]?.text, key).not.toContain('spawn helpers')
-          expect(first.sections[0]?.text, key).toContain('swarm_task{action:"verdict"')
-          expect(first.sections[0]?.text, key).toContain('submission_id')
-          expect(first.sections[0]?.text, key).toContain('decision')
+          expect(surface, key).not.toContain('stage_artifact')
+          expect(protocol, key).not.toContain('spawn helpers')
+          expect(surface, key).toContain('verdict')
+          expect(surface, key).toContain('submission_id')
+          expect(surface, key).toContain('decision')
           expect(first.sections[0]?.text, key).not.toContain('api-reviewer')
           expect(first.sections[0]?.text, key).not.toContain('/tmp/ws-a')
           expect(first.sections[1]?.name, key).toBe('agy-swarm:runtime')

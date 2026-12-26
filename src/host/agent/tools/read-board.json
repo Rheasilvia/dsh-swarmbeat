@@ -1,10 +1,10 @@
 {
   "name": "read_board",
-  "description": "Read messages from swarm board.",
+  "description": "Read swarm board messages or status snapshot (ignore own posts).",
   "parameters": {
     "since": {
       "type": "integer",
-      "description": "Read strictly after seq."
+      "description": "Actual highest read seq (never unread head; 0 if lost)."
     },
     "limit": {
       "type": "integer",
@@ -13,7 +13,7 @@
     "seqs": {
       "type": "array",
       "items": { "type": "integer" },
-      "description": "Exact seqs (keeps cursor)."
+      "description": "Exact seqs to fetch omitted text before waiting (keeps cursor)."
     },
     "member": {
       "type": "string",
@@ -51,7 +51,7 @@
     },
     "status": {
       "type": "boolean",
-      "description": "Return status snapshot."
+      "description": "Return swarm status snapshot (live/waiting/stopped members and subscriptions)."
     }
   }
 }

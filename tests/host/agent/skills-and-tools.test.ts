@@ -389,38 +389,38 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         publicRole: 'coordinator',
         role: 'coordinator',
         name: 'coordinator',
-        maxSysChars: 5_200,
-        maxFullEagerChars: 12_500,
+        maxSysChars: 3_150,
+        maxFullEagerChars: 11_850,
       },
       {
         publicRole: 'worker',
         role: 'worker',
         name: 'api-owner',
-        maxSysChars: 2_600,
-        maxFullEagerChars: 8_100,
+        maxSysChars: 1_400,
+        maxFullEagerChars: 7_850,
       },
       {
         publicRole: 'verifier',
         role: 'worker',
         duty: 'verifier',
         name: 'qa-rev',
-        maxSysChars: 2_500,
-        maxFullEagerChars: 6_100,
+        maxSysChars: 1_120,
+        maxFullEagerChars: 5_400,
       },
       {
         publicRole: 'monitor',
         role: 'monitor',
         name: 'monitor',
-        maxSysChars: 2_700,
-        maxFullEagerChars: 5_300,
+        maxSysChars: 1_950,
+        maxFullEagerChars: 5_050,
       },
       {
         publicRole: 'narrator',
         role: 'narrator',
         name: 'narrator',
         overviewFile: '/tmp/swarm/view.json',
-        maxSysChars: 1_900,
-        maxFullEagerChars: 4_700,
+        maxSysChars: 1_150,
+        maxFullEagerChars: 4_200,
       },
     ]
 
@@ -704,6 +704,34 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(evidenceProp?.description).toMatch(/seq/i)
     expect(evidenceProp?.description).toMatch(/stage_artifact/i)
 
+    const verifierTools = buildSwarmToolsForMember(noopExec, 'qa-rev', {
+      role: 'worker',
+      duty: 'verifier',
+      channels: true,
+    })
+    const coordTaskAction = propsOf(coordTools.swarm_task!)['action'] as
+      { description?: string } | undefined
+    const workerTaskAction = propsOf(workerTools.swarm_task!)['action'] as
+      { description?: string } | undefined
+    const verifierTaskAction = propsOf(verifierTools.swarm_task!)['action'] as
+      { description?: string } | undefined
+    expect(coordTaskAction?.description).toMatch(/assign_reviewer/i)
+    expect(coordTaskAction?.description).not.toMatch(/\bverdict\b/i)
+    expect(workerTaskAction?.description).toMatch(/submit/i)
+    expect(workerTaskAction?.description).not.toMatch(/\bverdict\b|assign_reviewer/i)
+    expect(verifierTaskAction?.description).toMatch(/verdict/i)
+    expect(verifierTaskAction?.description).toMatch(/confinement/i)
+    expect(verifierTaskAction?.description).not.toMatch(/assign_reviewer/i)
+
+    expect(coordTools.post_message.description).toMatch(/doorbell/i)
+    const readSince = propsOf(coordTools.read_board)['since'] as
+      { description?: string } | undefined
+    const waitSince = propsOf(coordTools.swarm_wait)['since'] as
+      { description?: string } | undefined
+    expect(readSince?.description).toMatch(/highest read seq/i)
+    expect(waitSince?.description).toMatch(/highest/i)
+    expect(workerTools.stage_artifact?.description).toMatch(/hot-reload/i)
+
     for (const variant of ['base', 'coordination', 'sizing'] as const) {
       const coordPrompt = assembleSystemPrompt({
         role: 'coordinator',
@@ -720,7 +748,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         name: 'editor',
         variant,
       }).fullText
-      expect(workerPrompt).toMatch(/evidence:\[\{seq\}\]/)
+      expect(workerPrompt).toContain('swarm_task')
     }
   })
 })

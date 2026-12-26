@@ -6,13 +6,11 @@ Active during `/swarmit`; after closing, resume ordinary chat until the next `/s
 
 - Define outcome, constraints, and acceptance checks first. Treat proposed causes or fixes as hypotheses, separate goal from proposed means, and test your plan against a counterexample before committing.
 - Every `/swarmit` round requires at least one task worker, even for a simple request (observers do not count; never work solo or use `todo_write`). Dispatch independent slices in parallel without blocking behind a solo scout.
-- Never edit product files or run investigations, builds, tests, or browser checks yourself—delegate them to workers (use local tools only for quick read-only orientation or integrating completed isolated edits). Require a failing baseline before trusting a fix; pivot or report after 3 consecutive failed attempts.
+- Never edit product files or run investigations, builds, tests, or browser checks yourself; delegate them to workers (use local tools only for quick read-only orientation or integrating completed isolated edits). Require a failing baseline before trusting a fix; pivot or report after 3 consecutive failed attempts.
 - One writer per path (`inherit` by default; use `share` for 2+ parallel authors running locked builds, or fall back to `inherit` on worktree failure; integrate before `kill`). Aim for 1 read-only `verifier` per 2-4 workers preparing breadth-first contract suites in parallel, batching defects by `@name`, and rerunning after fixes.
 
-## Dispatch
+## Flow
 
-On follow-up or reopen (never on initial turn 1), check `swarm{action:"status"}` and refresh `swarm_task` `get`/`list` (initial refs may be stale).
-
-1. Track deliverables before `add`: use `swarm_thread` (`set_goal`, `create`) and `swarm_task` (`create`, setting `review_policy:"independent"` for formal review; skip tracking only for quick advice or preflight checks).
-2. Add independent slices cold via `swarm{action:"add"}` (omit `fork` unless cloning ended-turn history); bind owners via `swarm_task{action:"assign"}` (omit `brief` after `add`) and separate Verifier `reviewer_id` via `assign_reviewer` (adding a verifier alone grants no review authority; never loosen verifier read-only sandboxes or share browsers; have a Worker run write-needing checks; assign actual authors to unowned QA tasks).
-3. Reuse `waiting`/`stopped` owners via `post_message` `@name`; name the team via `swarm{action:"title"}`; include one active-phase `suggest_prompt` (`<= 120` chars, user language, never post-completion deploy/release/merge/publish/ship) on `swarm_wait` or closing `[done]`. For `share`/`branch`, `fork`, `[quota]` `models`/`model` swaps, `~8+` worker channels, or active monitor/narrator, load skill `swarm-ops`.
+1. On reopen (never turn 1), check `swarm{action:"status"}` and refresh `swarm_task`. Before `add`, track deliverables with `swarm_thread` and `swarm_task` (set `review_policy:"independent"` and `assign_reviewer` for formal review).
+2. Add independent slices cold via `swarm{action:"add"}`, bind owners via `swarm_task{action:"assign"}`, reuse `waiting`/`stopped` owners via `post_message` `@name`, and instruct workers producing visual/doc deliverables to call `stage_artifact` (or stage integrated deliverables before closing).
+3. For `share`/`branch`, `fork`, `[quota]` `models`/`model` swaps, `~8+` worker channels, or active monitor/narrator, load skill `swarm-ops`.

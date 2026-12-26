@@ -630,8 +630,8 @@ describe('Plan C V1-V10 integration matrix', () => {
     expect(passiveCoord.sections[0]?.text).not.toContain('## Swarm Monitor (Active Mode)')
 
     const compressed = readFileSync(join(process.cwd(), 'lib/prompts.br'))
-    expect(compressed.length).toBeLessThanOrEqual(8_600)
+    expect(compressed.length).toBeLessThanOrEqual(8_300)
     const decoded = JSON.parse(brotliDecompressSync(compressed).toString('utf8')) as unknown[]
-    expect(decoded.length).toBeGreaterThanOrEqual(30)
+    expect(decoded.length).toBeGreaterThanOrEqual(25)
   })
 })

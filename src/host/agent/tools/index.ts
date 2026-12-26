@@ -115,6 +115,13 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
         ? ['list', 'get', 'update', 'submit']
         : ['list', 'get']
   const spec = TOOL_JSON_SCHEMAS.swarm_task
+  const actionVariantKey = isC
+    ? 'coordinatorActionDescription'
+    : isV
+      ? 'verifierActionDescription'
+      : isW
+        ? 'workerActionDescription'
+        : 'observerActionDescription'
   return {
     description: spec.description,
     parameters: pickParameters(
@@ -141,7 +148,16 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
         isV && 'assignment_version',
         isV && 'reason',
       ],
-      { action: { enum: ops } },
+      {
+        action: {
+          enum: ops,
+          description:
+            spec.variants?.[actionVariantKey] ?? spec.parameters['action']?.['description'],
+        },
+        ...(isV && spec.variants?.['verifierEvidenceDescription']
+          ? { evidence: { description: spec.variants['verifierEvidenceDescription'] } }
+          : {}),
+      },
     ),
   }
 }

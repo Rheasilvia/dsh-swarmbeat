@@ -1,1 +1,0 @@
-- `@name` (`@<group-prefix>`, `@all`) is a wakeup doorbell, never a CC (forbid `(cc @coordinator)`; write plain names without `@` when not waking). Mention only the next actor(s) or assigners; reserve `@all` for global rules.

@@ -1,6 +1,6 @@
 {
   "name": "swarm_thread",
-  "description": "Set swarm goal or create/update/list outcome threads before adding workers.",
+  "description": "Set swarm goal or create/update/list outcome threads before adding workers (skip only for quick advice/preflight).",
   "parameters": {
     "action": {
       "type": "string",

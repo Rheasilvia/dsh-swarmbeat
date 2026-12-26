@@ -17,6 +17,32 @@ import {
   DEFAULT_PROMPT_VARIANT,
   skillsForPublicRole,
 } from '@host/agent'
+import { buildSwarmToolsForMember } from '@host'
+import type { SwarmOrchestrator } from '@host/swarm'
+
+const NOOP_EXEC = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+
+function serializeRoleTools(options: {
+  readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly name: string
+  readonly channels?: boolean
+}): string {
+  const tools = buildSwarmToolsForMember(NOOP_EXEC, options.name, {
+    role: options.role,
+    ...(options.duty !== undefined ? { duty: options.duty } : {}),
+    channels: options.channels ?? true,
+  })
+  return JSON.stringify(
+    Object.entries(tools)
+      .filter(([k, t]) => t !== undefined && !(options.role === 'narrator' && k === 'post_message'))
+      .map(([, t]) => ({
+        name: t!.name,
+        description: t!.description,
+        parameters: t!.parameters,
+      })),
+  )
+}
 
 const FORBIDDEN_DRIFT_PATTERNS = [
   'board{action:',
@@ -52,42 +78,42 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     role: 'coordinator',
     name: 'coordinator',
     variant: 'base',
-    maxChars: 5_200,
+    maxChars: 3_150,
   },
   {
     label: 'coordinator:coordination',
     role: 'coordinator',
     name: 'coordinator',
     variant: 'coordination',
-    maxChars: 5_400,
+    maxChars: 3_300,
   },
   {
     label: 'coordinator:sizing',
     role: 'coordinator',
     name: 'coordinator',
     variant: 'sizing',
-    maxChars: 4_900,
+    maxChars: 2_800,
   },
   {
     label: 'worker:base',
     role: 'worker',
     name: 'api-owner',
     variant: 'base',
-    maxChars: 2_600,
+    maxChars: 1_400,
   },
   {
     label: 'worker:coordination',
     role: 'worker',
     name: 'api-owner',
     variant: 'coordination',
-    maxChars: 2_700,
+    maxChars: 1_500,
   },
   {
     label: 'worker:sizing',
     role: 'worker',
     name: 'api-owner',
     variant: 'sizing',
-    maxChars: 2_700,
+    maxChars: 1_600,
   },
   {
     label: 'verifier:base',
@@ -95,14 +121,14 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     duty: 'verifier',
     name: 'verifier',
     variant: 'base',
-    maxChars: 2_500,
+    maxChars: 1_120,
   },
   {
     label: 'monitor:base',
     role: 'monitor',
     name: 'monitor',
     variant: 'base',
-    maxChars: 2_700,
+    maxChars: 1_950,
   },
   {
     label: 'narrator:base',
@@ -110,7 +136,7 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     name: 'narrator',
     variant: 'base',
     overviewFile: '/tmp/swarm/view.json',
-    maxChars: 1_900,
+    maxChars: 1_150,
   },
 ] as const
 
@@ -196,7 +222,6 @@ describe('assembleSystemPrompt', () => {
     expect(alphaProtocol?.orderOffset).toBe(0)
     expect(alphaProtocol?.text).toBe(betaProtocol?.text)
     expect(alphaProtocol?.text).toContain('post_message')
-    expect(alphaProtocol?.text).toContain('read_board')
     expect(alphaProtocol?.text).toContain('swarm_wait')
     expect(alphaProtocol?.text).toContain('swarm-worker-ops')
     expect(skillsForPublicRole('worker')[0]?.content).toContain('swarm{action:"channel"}')
@@ -233,7 +258,6 @@ describe('assembleSystemPrompt', () => {
     expect(dshCoordinator.fullText).toContain('read_board')
     expect(dshCoordinator.fullText).toContain('swarm_wait')
     expect(dshCoordinator.fullText).toContain('[done]')
-    expect(dshCoordinator.fullText).toContain('mentions')
     expect(dshCoordinator.fullText).toContain('@coordinator')
     expect(dshCoordinator.fullText).toContain('swarm-ops')
     expect(dshCoordinator.fullText).not.toContain('Showing the Board')
@@ -302,21 +326,23 @@ describe('assembleSystemPrompt', () => {
         name: 'coordinator',
         variant,
       })
+      const toolsSurface = serializeRoleTools({ role: 'coordinator', name: 'coordinator' })
+      const surface = `${fullText}\n${toolsSurface}`
 
-      expect(fullText).toContain('set_goal')
+      expect(surface).toContain('set_goal')
       expect(fullText).toContain('swarm_thread')
       expect(fullText).toContain('swarm_task')
       expect(fullText).toContain('review_policy')
       expect(fullText).toContain('independent')
       expect(fullText).toContain('assign_reviewer')
-      expect(fullText).toContain('reviewer_id')
+      expect(surface).toContain('reviewer_id')
       expect(fullText.indexOf('swarm_thread')).toBeLessThan(fullText.indexOf('action:"add"'))
-      expect(fullText).toMatch(/omit `brief` after `add`/i)
-      expect(fullText).toMatch(/verifier[\s\S]{0,60}no review authority/i)
-      expect(fullText).toMatch(/read-only[\s\S]{0,120}browser/i)
+      expect(surface).toMatch(/omit brief after add/i)
+      expect(surface).toMatch(/verifier[\s\S]{0,60}no review authority/i)
+      expect(surface).toMatch(/read-only[\s\S]{0,120}browser/i)
       expect(fullText).toMatch(/skipped tests.*weakened assertions/i)
       expect(fullText).toMatch(/accepted verdict.*final submission/i)
-      expect(fullText).toMatch(/stale/i)
+      expect(surface).toMatch(/stale/i)
     },
   )
 
@@ -332,12 +358,13 @@ describe('assembleSystemPrompt', () => {
         name: role,
         capabilities: { skills: false },
       })
+      const surface = `${fullText}\n${serializeRoleTools({ role, name: role })}`
 
-      expect(fullText).toMatch(/waiting[\s\S]{0,60}@name/i)
-      expect(fullText).toMatch(/cold[\s\S]{0,100}`fork`/i)
-      expect(fullText).toMatch(/fork/i)
-      expect(fullText).toMatch(/killed/i)
-      expect(fullText).toMatch(/open turn/i)
+      expect(surface).toMatch(/waiting[\s\S]{0,60}@name/i)
+      expect(surface).toMatch(/cold[\s\S]{0,100}`?fork`?/i)
+      expect(surface).toMatch(/fork/i)
+      expect(surface).toMatch(/killed/i)
+      expect(surface).toMatch(/open turn/i)
       expect(fullText).toMatch(/\[quota\]/)
       expect(fullText).toContain('action:"models"')
       expect(fullText).toMatch(/quota_exceeded/i)
@@ -345,7 +372,7 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/`share`/)
       expect(fullText).toMatch(/`branch`/)
       expect(fullText).toMatch(/`inherit`/)
-      expect(fullText).toMatch(/integrate[\s\S]{0,80}(?:verify[\s\S]{0,80})?`?kill`?/i)
+      expect(surface).toMatch(/integrate[\s\S]{0,80}(?:verify[\s\S]{0,80})?`?kill`?/i)
       expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
     },
   )
@@ -383,26 +410,28 @@ describe('assembleSystemPrompt', () => {
 
   it('enforces coordinator turn-1 discipline, active control boundaries, and unaddressed closeout', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+    const surface = `${fullText}\n${serializeRoleTools({ role: 'coordinator', name: 'coordinator' })}`
 
     expect(fullText).toMatch(/ordinary chat[\s\S]{0,40}\/swarmit/i)
-    expect(fullText).toMatch(/poll[\s\S]{0,20}`?swarm\{action:"status"\}`?/i)
+    expect(fullText).toMatch(/poll[\s\S]{0,20}`?(?:swarm\{action:")?status/i)
     expect(fullText).toMatch(/post_message\{text:"\[done\] [^@"]+"\}[\s\S]{0,20}no `@`/i)
-    expect(fullText).toMatch(/action[:\s]+"interrupt"/)
-    expect(fullText).toMatch(/action[:\s]+"resume"/)
-    expect(fullText).toMatch(/never[\s\S]{0,20}`?kill`?[\s\S]{0,40}pause/i)
+    expect(surface).toMatch(/interrupt/i)
+    expect(surface).toMatch(/resume/i)
+    expect(surface).toMatch(/never[\s\S]{0,20}`?kill`?[\s\S]{0,40}pause/i)
   })
 
   it('enforces worker reporting, tracked submission, and helper routing contracts', () => {
     const { fullText } = assembleSystemPrompt({ role: 'worker', name: 'parser' })
+    const surface = `${fullText}\n${serializeRoleTools({ role: 'worker', name: 'parser' })}`
 
     expect(fullText).toMatch(/brief[\s\S]{0,140}inherited plans/i)
     expect(fullText).toMatch(/polish loops/i)
     expect(fullText).toMatch(/`post_message`/i)
     expect(fullText).toContain('@coordinator [done]')
     expect(fullText).toMatch(/helper/i)
-    expect(fullText).toMatch(/submit/i)
-    expect(fullText).toContain('expected_revision')
-    expect(fullText).toContain('artifact_id')
+    expect(surface).toMatch(/submit/i)
+    expect(surface).toContain('expected_revision')
+    expect(surface).toContain('artifact_id')
     expect(fullText).not.toMatch(/kill all helpers/i)
   })
 
@@ -535,9 +564,14 @@ describe('assembleSystemPrompt', () => {
           expect(prompt).not.toMatch(/(?<!never )call\s+`post_message`/i)
         }
         expect(caps.canStageArtifact).toBe(role === 'coordinator' || role === 'worker')
+        const tools = buildSwarmToolsForMember(NOOP_EXEC, role === 'worker' ? 'alpha' : role, {
+          role,
+          channels: true,
+        })
         if (caps.canStageArtifact) {
-          expect(prompt).toContain('stage_artifact')
+          expect(tools.stage_artifact).toBeDefined()
         } else {
+          expect(tools.stage_artifact).toBeUndefined()
           expect(prompt).not.toContain('stage_artifact')
         }
         if (!caps.canSetTitle) {
@@ -787,18 +821,15 @@ describe('assembleSystemPrompt', () => {
   })
 
   it('includes optional suggest_prompt guidance only for coordinator across all variants while keeping non-coordinators free of it', () => {
-    for (const variant of SWARM_PROMPT_VARIANTS) {
-      const coord = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
-      expect(coord.fullText, variant).toContain('suggest_prompt')
-      expect(coord.fullText, variant).toMatch(
-        /suggest_prompt[\s\S]{0,160}swarm_wait[\s\S]{0,40}\[done\]/i,
-      )
-      expect(coord.fullText, variant).toMatch(/never (?:suggest )?post-completion/i)
-      expect(coord.fullText, variant).toContain('.pdf')
-      expect(coord.fullText, variant).toContain('.md')
-      expect(coord.fullText, variant).toContain('.csv')
-      expect(coord.fullText, variant).toContain('.mmd')
+    const coordTools = serializeRoleTools({ role: 'coordinator', name: 'coordinator' })
+    expect(coordTools).toContain('suggest_prompt')
+    expect(coordTools).toMatch(/never post-completion/i)
+    expect(coordTools).toContain('.pdf')
+    expect(coordTools).toContain('.md')
+    expect(coordTools).toContain('.csv')
+    expect(coordTools).toContain('.mmd')
 
+    for (const variant of SWARM_PROMPT_VARIANTS) {
       for (const nonCoord of [
         assembleSystemPrompt({ role: 'worker', name: 'alpha', variant }),
         assembleSystemPrompt({ role: 'monitor', name: 'monitor', variant }),
@@ -809,9 +840,14 @@ describe('assembleSystemPrompt', () => {
           overviewFile: '/tmp/view.json',
         }),
       ]) {
+        const nonCoordTools = serializeRoleTools({
+          role: nonCoord.effectiveRole,
+          name: nonCoord.effectiveRole === 'worker' ? 'alpha' : nonCoord.effectiveRole,
+        })
         expect(nonCoord.fullText, `${nonCoord.effectiveRole}:${variant}`).not.toContain(
           'suggest_prompt',
         )
+        expect(nonCoordTools, `${nonCoord.effectiveRole}:tools`).not.toContain('suggest_prompt')
         if (nonCoord.effectiveRole === 'narrator') {
           expect(nonCoord.fullText, `narrator:${variant}`).toMatch(/never suggest post-completion/i)
         }

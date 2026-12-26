@@ -124,7 +124,7 @@ function selectProtocolFragments(
   variant: PromptVariant,
   capabilities: PromptCapabilities,
 ): readonly string[] {
-  const { shared, roles, capabilities: capFragments } = PROMPT_FRAGMENTS
+  const { roles, capabilities: capFragments } = PROMPT_FRAGMENTS
   const skillsEnabled = capabilities.skills !== false
   const inlineSkillBodies = skillsEnabled
     ? []
@@ -150,10 +150,6 @@ function selectProtocolFragments(
     return [
       core,
       lifecycle,
-      roles.coordinatorControl,
-      shared.boardTools,
-      roles.coordinatorStage,
-      shared.addressing,
       ...inlineSkillBodies,
       ...(capabilities.openBoard ? [capFragments.coordinatorOpenBoard] : []),
     ]
@@ -167,31 +163,15 @@ function selectProtocolFragments(
           : roles.workerCore,
       skillsEnabled,
     )
-    return [
-      workerCore,
-      shared.boardTools,
-      roles.workerStage,
-      shared.addressing,
-      ...inlineSkillBodies,
-    ]
+    return [workerCore, ...inlineSkillBodies]
   }
   if (publicRole === 'narrator') {
-    return [
-      adaptCoreForSkillsMode(roles.narratorCore, skillsEnabled),
-      ...inlineSkillBodies,
-      shared.boardTools,
-      shared.addressing,
-    ]
+    return [adaptCoreForSkillsMode(roles.narratorCore, skillsEnabled), ...inlineSkillBodies]
   }
-  const core = publicRole === 'verifier' ? roles.verifierCore : roles.monitorCore
-  return [
-    core,
-    shared.boardTools,
-    shared.addressing,
-    ...(capabilities.channels
-      ? [publicRole === 'verifier' ? capFragments.channels : capFragments.channelsObserver]
-      : []),
-  ]
+  if (publicRole === 'verifier') {
+    return [roles.verifierCore]
+  }
+  return [roles.monitorCore, ...(capabilities.channels ? [capFragments.channelsObserver] : [])]
 }
 
 function renderWorkerChannelsParagraph(
