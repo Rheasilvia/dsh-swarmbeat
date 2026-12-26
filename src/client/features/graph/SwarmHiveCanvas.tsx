@@ -2,11 +2,11 @@ import { memo, useMemo, useRef } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { CanvasZoomControls } from '@client/components/CanvasZoomControls'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
-import { formatViewBox } from '@client/domain/canvas-viewport'
+import { formatViewBox } from '@client/domain/viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import css from './SwarmHiveCanvas.module.css'
-import { hexPoints, layoutHexGrid } from '@client/features/graph/layout/hex-grid'
+import { hexPoints, layoutHexGrid } from '@client/features/graph/layout/hex'
 import type { HiveGroup, HiveSummary } from '@client/features/graph/layout/hive'
 
 export interface SwarmHiveCanvasProps {

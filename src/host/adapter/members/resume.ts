@@ -3,12 +3,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { getRoleCapabilities, isCoordinatorMember, type SwarmMemberRecord } from '@shared'
-import { lookupOptionalService, requireDshAgents } from '@host/dsh-compat'
-import type { DshAgentComposer } from '../agent-composer.ts'
+import { lookupOptionalService, requireDshAgents } from '@host/compat'
+import type { DshAgentComposer } from '../composer.ts'
 import { composeResumedAgentPreset } from './presets.ts'
 import { restoreTurnBoundary } from './control.ts'
 import type { DshAdapterRuntime } from '../runtime.ts'
-import type { DshSessionRegistry } from '../session-registry.ts'
+import type { DshSessionRegistry } from '../sessions.ts'
 
 export interface MemberAttachBaseDeps {
   readonly registry: DshSessionRegistry

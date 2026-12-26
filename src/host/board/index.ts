@@ -26,7 +26,7 @@ import {
   type BoardRateLimiter,
   type RateLimitDecision,
   type RateLimiterOptions,
-} from './messaging/rate-limiter.ts'
+} from './messaging/limiter.ts'
 import type { MountRecoveryReport } from './roster/recovery.ts'
 import {
   formatMonitorStatusMarkdown,
@@ -34,7 +34,7 @@ import {
   type StatusMemberRow,
   type StatusRenderOptions,
   type SwarmStatusRenderInput,
-} from './status-format.ts'
+} from './status.ts'
 import type {
   AddMemberInput,
   AppendPostInput,

@@ -37,9 +37,9 @@ import {
 } from './options.ts'
 import { isMemberBlockedAfterFinish } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
-import { MonitorTimerRegistry } from './monitor-timer.ts'
+import { MonitorTimerRegistry } from './monitor.ts'
 import { StageDiscoveryCoordinator } from './stage/discovery.ts'
-import { StallController } from './stall-controller.ts'
+import { StallController } from './stall.ts'
 import type { SwarmToolOutcome } from './commands/outcomes.ts'
 import {
   recordMemberTurnEnd,
@@ -47,11 +47,11 @@ import {
   type PreStepContext,
   type PreStepOutcome,
   type TurnStartOptions,
-} from './turn-state.ts'
+} from './turns.ts'
 import { WorkerSpawner } from './members/spawner.ts'
 import { MemberControl } from './members/control.ts'
 import { MemberRetireCoordinator } from './members/retire.ts'
-import { recordAdmittedMentions } from './working-mentions.ts'
+import { recordAdmittedMentions } from './mentions.ts'
 
 export class SwarmOrchestrator {
   readonly dir: string

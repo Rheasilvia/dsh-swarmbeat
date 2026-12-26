@@ -6,13 +6,10 @@ import {
   canOpenWorkerChat,
   colorForBoardAgent,
   resolveMemberDisplayState,
-} from '@client/domain/member-display'
-import {
-  deriveWorkerSurfaceSummary,
-  resolveSwarmDisplayTitle,
-} from '@client/domain/swarm-surface-state'
+} from '@client/domain/members'
+import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
 import { ChevronIcon } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmSessionSection.module.css'

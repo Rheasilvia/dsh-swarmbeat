@@ -35,7 +35,7 @@ import {
   toFingerprint,
   walkWorkspaceBaselineAsync,
   type WatchedWorkspaceEntry,
-} from './watch-scan.ts'
+} from './scanner.ts'
 
 export const DEFAULT_STAGE_WATCH_DEBOUNCE_MS = 175
 

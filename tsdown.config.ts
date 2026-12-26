@@ -108,7 +108,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       for (const [local, exported] of entries) {
         if (exported.composes.length > 0) {
           throw new Error(
-            `tsdown: ${packageId}: ${relPath} uses unsupported CSS composes on ".${local}". Import '@client/components/primitives.module.css' before local '*.module.css' and compose with cx() from '@client/components/class-names'.`,
+            `tsdown: ${packageId}: ${relPath} uses unsupported CSS composes on ".${local}". Import '@client/components/primitives.module.css' before local '*.module.css' and compose with cx() from '@client/components/cx'.`,
           )
         }
       }

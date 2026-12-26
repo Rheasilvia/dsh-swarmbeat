@@ -7,8 +7,8 @@ import {
   type SwarmProjectionSnapshot,
   type WorkstreamView,
 } from '@shared'
-import { extractLeadingBoardStatusTag } from './board-messages.ts'
-import { resolveMemberDisplayState } from './member-display.ts'
+import { extractLeadingBoardStatusTag } from './messages.ts'
+import { resolveMemberDisplayState } from './members.ts'
 
 export function workstreamIdForMember(name: string): string {
   return `ws-${name.replace(/[^a-z0-9-]/gu, '-') || 'member'}`

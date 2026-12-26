@@ -27,7 +27,7 @@ export {
   type SessionTokenUsageEntry,
   type SessionTokenUsageSnapshot,
   type TokenUsageBuckets,
-} from './domain/token-usage.ts'
+} from '@client/domain/usage'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
 export { deriveHiveSummary } from '@client/features/graph/layout/hive'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
@@ -52,7 +52,7 @@ export {
   type PromptSuggestionSessionDismissal,
   type ResolvedPromptSuggestion,
   type ResolvePromptSuggestionContext,
-} from '@client/domain/prompt-suggestion'
+} from '@client/domain/suggestions'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,
@@ -64,7 +64,7 @@ export {
   type SwarmExecutorSaveResult,
   type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
-} from '@client/features/session/settings/executor-catalog'
+} from '@client/features/session/settings/catalog'
 export {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
@@ -85,7 +85,7 @@ export {
   type CanvasViewport,
   type CanvasZoomControlsState,
   type ViewBoxRect,
-} from './domain/canvas-viewport.ts'
+} from '@client/domain/viewport'
 export {
   useCanvasLayoutState,
   useCanvasViewport,

@@ -23,8 +23,8 @@ import {
   isLeadingDoneBoardPost,
   tryNormalizeLoopback,
   tryNormalizeRelativeMediaPath,
-} from './post-candidates.ts'
-import { hasIgnoredStageWatchSegment } from './watch-scan.ts'
+} from './candidates.ts'
+import { hasIgnoredStageWatchSegment } from './scanner.ts'
 
 export { extractStageCandidatesFromPost, isLeadingDoneBoardPost }
 

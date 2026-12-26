@@ -13,7 +13,7 @@ import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './schemas.ts'
 import { expandKillMemberTargets } from '../helpers.ts'
-import { resolveRequestedModel } from '../members/model-selection.ts'
+import { resolveRequestedModel } from '../members/models.ts'
 import type { SwarmChannelActionResult, SwarmModelSwitchResultItem } from './outcomes.ts'
 
 export function requireMemberControl(
@@ -241,4 +241,4 @@ export async function executeChannelAction(
   }
 }
 
-export { executeBoardPost, executeReadBoard } from './post-actions.ts'
+export { executeBoardPost, executeReadBoard } from './posting.ts'

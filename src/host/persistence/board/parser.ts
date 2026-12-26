@@ -5,7 +5,7 @@ import type {
   BoardPostRecord,
   BoardRecord,
 } from '@shared'
-import { isPlainObject } from '../core/file-io.ts'
+import { isPlainObject } from '../core/files.ts'
 
 export type BoardLogCorruptReason =
   'invalid_utf8' | 'invalid_json' | 'invalid_shape' | 'duplicate_seq' | 'decreasing_seq'

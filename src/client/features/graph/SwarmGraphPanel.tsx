@@ -11,7 +11,7 @@ import {
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { reconcileOverviewWithSnapshot } from '@client/domain/workstream'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { useCanvasLayoutState } from '@client/hooks/useCanvasViewport'

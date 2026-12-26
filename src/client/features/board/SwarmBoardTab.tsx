@@ -2,9 +2,9 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { StageArtifactView, SwarmMemberView, TaskBoardSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
-import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
-import { cx } from '@client/components/class-names'
+import { resolveSwarmDisplayTitle } from '@client/domain/surface'
+import type { SessionTokenUsageSnapshot } from '@client/domain/usage'
+import { cx } from '@client/components/cx'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
@@ -26,7 +26,7 @@ import { SwarmStagePane, type StageDocumentRenderers } from '@client/features/st
 import { useBoardTasks } from '@client/features/overview/useHostTasks'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
 import { useSyncBannerText } from './useReconnectBannerGrace.ts'
-import { resolveRovingTabIndex } from './view-reducer.ts'
+import { resolveRovingTabIndex } from './reducer.ts'
 
 export type { SwarmBoardViewTab }
 

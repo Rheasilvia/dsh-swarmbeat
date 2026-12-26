@@ -21,7 +21,7 @@ import type {
 } from '../adapter.ts'
 import { validateBatchAddArgs, type SwarmAddArgs } from '../commands/schemas.ts'
 import { buildPlannedRequests, type PlannedMemberRequest } from '../helpers.ts'
-import { resolveAddModelSelection } from './model-selection.ts'
+import { resolveAddModelSelection } from './models.ts'
 
 export type SwarmAddPreflightErrorCode = Exclude<SwarmAddErrorCode, 'partial_failure'>
 

@@ -6,7 +6,7 @@ import type {
   BoardRecord,
 } from '@shared'
 import type { BoardEventsLog } from './events.ts'
-import { appendJsonLine, copyDefined, nowIso } from '../core/file-io.ts'
+import { appendJsonLine, copyDefined, nowIso } from '../core/files.ts'
 import {
   isControlRecord,
   parseBoardLogFile,

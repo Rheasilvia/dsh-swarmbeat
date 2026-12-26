@@ -9,7 +9,7 @@ import { createExecutorRoute } from './executor.ts'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse/stream.ts'
 import { lookupBoard } from './sse/protocol.ts'
 import { jsonResponse } from './response.ts'
-import { serveStageContent } from './stage-content.ts'
+import { serveStageContent } from './stage.ts'
 
 export type { SwarmLookupProvider }
 

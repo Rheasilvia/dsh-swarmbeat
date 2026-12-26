@@ -2,7 +2,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { StageArtifactView } from '@shared'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
@@ -26,7 +26,7 @@ import {
   activateStageHost,
   pickLatestStageArtifactId,
   runtimeToStageSelection,
-} from '@client/features/stage/selection-state'
+} from '@client/features/stage/selection'
 import { usePipManipulation } from './usePipManipulation.ts'
 import { useStageRuntime } from '@client/features/stage/useStageRuntime'
 

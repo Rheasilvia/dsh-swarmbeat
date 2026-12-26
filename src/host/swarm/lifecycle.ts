@@ -17,7 +17,7 @@ import {
   buildCoordinatorMetadataPatch,
   finishRound,
   reopenRound,
-} from './finish-reopen.ts'
+} from './completion.ts'
 import {
   hasTaskAssignmentThisRound,
   isMemberBlockedAfterFinish,

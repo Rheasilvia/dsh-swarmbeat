@@ -29,16 +29,16 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 
 - Drive `src/host/` and `src/shared/` tests strictly through public `@host/*` and `@shared/*` entry points with zero host test allowlists in `.dependency-cruiser.cjs`.
 - Route all host SQLite and board log/file storage through `@host/persistence` (`core/` → isolated `board/` and `sqlite/` domains); keep `src/host/service/` free of `node:fs`, `node:sqlite`, and `http/` imports, own inbound/outbound ports in `src/host/service/ports.ts`, wire concrete adapters and HTTP routes in `src/host/index.ts`, and keep `src/host/http/` free of direct `persistence/` imports. Use `SessionExecutor*` consistently across persistence, service, ports, and HTTP rather than `preferences` (which is reserved for client UI display preferences).
-- Keep DSH version probing and optional Cordis service lookups centralized in `src/host/dsh-compat.ts`, passing compat helpers explicitly into nested `src/host/adapter/fork/` modules instead of introducing deep relative imports.
+- Keep DSH version probing and optional Cordis service lookups centralized in `src/host/compat.ts` (`@host/compat`), passing compat helpers explicitly where needed instead of introducing deep relative imports.
 - Keep small 3–6 file flat groups un-nested (such as `src/host/agent/prompts/{capabilities,roles}/`) and omit parent-directory prefixes or suffixes on files inside subdirectory modules.
 
 ## Client Seams & Feature Locality (ADR-0021)
 
 - Drive all `src/client/` tests strictly through `@client` and `@client/{sync,prefs,ui}` with zero client test allowlists in `.dependency-cruiser.cjs`.
-- Reserve `src/client/domain/` for genuinely cross-feature pure modules (`locales/`, `prompt-suggestion/`, `board-messages.ts`, `workstream.ts`, `member-display.ts`, `swarm-surface-state.ts`, `canvas-viewport.ts`, `token-usage.ts`); keep single-feature pure `.ts` modules inside their owning `src/client/features/{board,overview,stage,graph,chat,session}/` directory.
+- Reserve `src/client/domain/` for genuinely cross-feature pure modules (`locales/`, `suggestions/`, `messages.ts`, `workstream.ts`, `members.ts`, `surface.ts`, `viewport.ts`, `usage.ts`); keep single-feature pure `.ts` modules inside their owning `src/client/features/{board,overview,stage,graph,chat,session}/` directory.
 - Respect the cross-feature unidirectional DAG enforced in `.dependency-cruiser.cjs`: `stage/`, `graph/`, `chat/`, and `session/` are isolated leaf features; `overview/` may import only `stage/`; `board/` composes `overview/`, `stage/`, and `graph/` and passes explicit state/action props rather than leaking `BoardViewContext` into leaf features.
 - Route all cross-layer imports of `state/board-sync/` and `state/preferences/` through their `index.ts` boundaries, and keep DSH slot registrations (`slots/`) and host bridges (`bridges/`) encapsulated inside `src/client/dsh/`.
-- Name modules after their concrete subdomain responsibility (for example, `board-sync/state-machine.ts`, `layout/topology.ts`, `apply-client-plugin.ts`) instead of opaque one-word names where context is ambiguous, and omit parent-directory prefixes or suffixes (including composite-directory tokens like `sync-*` under `board-sync/`) across `src/` and `playground/`.
+- Prefer directory-scoped single-word filenames (`directory/file.ts`, e.g., `board-sync/machine.ts`, `layout/topology.ts`, `dsh/apply.ts`) over hyphenated `xxx-yyy.ts` prefixes/suffixes, and omit parent-directory prefixes or suffixes (including composite-directory tokens like `sync-*` under `board-sync/`) across `src/` and `playground/`.
 
 ## Frontend Engineering Standards
 

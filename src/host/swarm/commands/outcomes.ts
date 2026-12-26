@@ -14,7 +14,7 @@ import type {
   TaskVerdict,
 } from '@shared'
 import type { SwarmModelCatalog } from '../adapter.ts'
-import type { SwarmMonitorToolOutcome } from '../stall-controller.ts'
+import type { SwarmMonitorToolOutcome } from '../stall.ts'
 import type { SwarmRetireToolOutcome } from '../members/retire.ts'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from '../members/preflight.ts'
 import type { SwarmAddPartialFailure, SwarmAddSuccess } from '../members/spawn.ts'

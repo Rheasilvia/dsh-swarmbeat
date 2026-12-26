@@ -17,11 +17,11 @@ import {
   type PromptSuggestionDismissalStore,
   type PromptSuggestionSessionDismissal,
   type ResolvePromptSuggestionContext,
-} from '@client/domain/prompt-suggestion'
+} from '@client/domain/suggestions'
 import { SwarmPromptFillButton } from '@client/features/session/SwarmPromptFillButton'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import type { BoardSyncState, BoardSyncStore } from '@client/state/board-sync'
-import { useSessionSwarmProjection } from '@client/dsh/bridges/host-projection-adapter'
+import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
 import {
   findComposerCardFromAnchor,
   focusComposerInputFromAnchor,

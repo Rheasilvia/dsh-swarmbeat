@@ -11,12 +11,12 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { CapturedForkCursor, ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
-import { readPersistedForkPrefix, type ForkPersistenceService } from './persisted-reader.ts'
+import { readPersistedForkPrefix, type ForkPersistenceService } from './reader.ts'
 import {
   normalizeCompletedTurnForkPrefix,
   normalizeValidatedForkPrefix,
   type NormalizedForkPrefix,
-} from './tail-normalization.ts'
+} from './normalize.ts'
 import { validateContiguousSessionEvents } from './validation.ts'
 
 export interface ForkCompat {

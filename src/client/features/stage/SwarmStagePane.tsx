@@ -8,7 +8,7 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { StageBrowserRail } from '@client/features/stage/chrome/StageBrowserRail'
@@ -28,7 +28,7 @@ import {
   STAGE_BROWSER_NARROW_PX,
   type StageBrowserFilter,
 } from '@client/features/stage/artifacts/browser'
-import type { StageSelectionState } from './selection-state.ts'
+import type { StageSelectionState } from './selection.ts'
 
 export interface SwarmStagePaneModel {
   readonly snapshot: SwarmProjectionSnapshot

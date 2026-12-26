@@ -1,5 +1,5 @@
 const HOST_OUTER =
-  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|dsh-compat)\\.ts$'
+  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
 
 module.exports = {
   forbidden: [
@@ -194,7 +194,7 @@ module.exports = {
     {
       name: 'host-engines-dag-persistence',
       comment:
-        'Host persistence layer may depend only on shared, platform, dsh-compat, Node built-ins, and external runtime types, never domain engines or outer host layers.',
+        'Host persistence layer may depend only on shared, platform, compat, Node built-ins, and external runtime types, never domain engines or outer host layers.',
       severity: 'error',
       from: { path: '^src/host/persistence/' },
       to: {
@@ -245,7 +245,7 @@ module.exports = {
       comment:
         'Session executor use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
       severity: 'error',
-      from: { path: '^src/host/service/session-executor\\.ts$' },
+      from: { path: '^src/host/service/executor\\.ts$' },
       to: { path: '^src/host/persistence/' },
     },
     {

@@ -56,7 +56,7 @@ export {
   type MemberLifecycleTransition,
   type MemberPostWakeDecision,
   type MemberTransitionResult,
-} from './member-lifecycle.ts'
+} from './lifecycle.ts'
 export {
   addressesChannel,
   addressesMember,
@@ -112,7 +112,7 @@ export {
   type ResolvedAddIdentity,
   type RoleCapabilities,
   type RoleTargetMember,
-} from './role-policy.ts'
+} from './roles.ts'
 export {
   createStageArtifactDedupeKey,
   defaultStageArtifactTitle,

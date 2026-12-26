@@ -8,14 +8,14 @@ import {
   type SwarmProjectionSnapshot,
   type TaskBoardSnapshot,
 } from '@shared'
-import { extractLeadingBoardStatusTag } from '@client/domain/board-messages'
+import { extractLeadingBoardStatusTag } from '@client/domain/messages'
 import {
   isHeldOrPausedDisplayState,
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
   type MemberDisplayRole,
   type MemberDisplayState,
-} from '@client/domain/member-display'
+} from '@client/domain/members'
 import {
   buildCurrentRoundDoneAgents,
   isEligibleWorkstreamOwner,

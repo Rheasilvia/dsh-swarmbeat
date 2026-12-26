@@ -7,7 +7,7 @@ import {
   type SwarmExecutorSaveResult,
   type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
-} from './executor-catalog.ts'
+} from './catalog.ts'
 
 const SAVE_NOTICE: Readonly<Record<SwarmExecutorSaveResult, SwarmLocaleKey>> = {
   saved: 'settings.executor.saved',

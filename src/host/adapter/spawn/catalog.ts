@@ -8,7 +8,7 @@ import type {
   SwarmModelsApiResponse,
 } from '@shared'
 import type { ModelCatalogQuery, SwarmModelCatalog, SwarmModelSelection } from '@host/swarm'
-import { lookupOptionalService, requireDshLlm } from '@host/dsh-compat'
+import { lookupOptionalService, requireDshLlm } from '@host/compat'
 
 export function toDshSelection(selection: SwarmModelSelection): ModelSelection {
   const { provider, model, reasoningEffort } = selection

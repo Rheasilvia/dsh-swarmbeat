@@ -2,21 +2,21 @@ import { memo, useId, useMemo, useRef, useState, type CSSProperties } from 'reac
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isCoordinatorMember } from '@shared'
 import { CanvasZoomControls } from '@client/components/CanvasZoomControls'
-import { formatViewBox, type Point2D } from '@client/domain/canvas-viewport'
+import { formatViewBox, type Point2D } from '@client/domain/viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import {
   isHeldOrPausedDisplayState,
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
-} from '@client/domain/member-display'
+} from '@client/domain/members'
 import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
 import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './layout/topology.ts'
-import { routeEdges } from './layout/edge-routing.ts'
+import { routeEdges } from '@client/features/graph/layout/edges'
 import { chainPointerHandler, useNodeDrag } from './useNodeDrag.ts'
 import type {
   GraphTimelineEdge,

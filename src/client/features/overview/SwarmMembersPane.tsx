@@ -5,9 +5,9 @@ import {
   canOpenWorkerChat,
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
-} from '@client/domain/member-display'
+} from '@client/domain/members'
 import { MemberAvatar } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmMembersPane.module.css'
 

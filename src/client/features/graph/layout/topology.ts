@@ -1,8 +1,8 @@
-import type { Point2D, ViewBoxRect } from '@client/domain/canvas-viewport'
-import { colorScaleForMember } from '@client/domain/member-display'
+import type { Point2D, ViewBoxRect } from '@client/domain/viewport'
+import { colorScaleForMember } from '@client/domain/members'
 import type { GraphTimelineNode } from '@client/features/graph/replay/timeline'
 
-export type { Point2D, ViewBoxRect } from '@client/domain/canvas-viewport'
+export type { Point2D, ViewBoxRect } from '@client/domain/viewport'
 
 export const GRAPH_PILL_HEIGHT = 36
 const DUAL_RING_MAX_SINGLE = 6

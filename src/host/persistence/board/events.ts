@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { BoardEventCutPhase, BoardEventRecord, BoardPostRecord } from '@shared'
-import { appendJsonLine, nowIso, readJsonLines } from '../core/file-io.ts'
+import { appendJsonLine, nowIso, readJsonLines } from '../core/files.ts'
 
 export const EVENTS_CHECKPOINT_INTERVAL = 250
 

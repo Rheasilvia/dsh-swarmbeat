@@ -1,4 +1,4 @@
-import { readBoundedStreamBytes } from '@client/features/stage/viewers/sandbox-templates'
+import { readBoundedStreamBytes } from './sandbox.ts'
 
 export const MAX_STAGE_TEXT_PREVIEW_BYTES = 512 * 1024
 export const MAX_CSV_PREVIEW_ROWS = 200

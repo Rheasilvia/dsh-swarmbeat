@@ -15,7 +15,7 @@ import {
   applySelectArtifactToRuntime,
   applyToggleLiveToRuntime,
   reconcileStageRuntime,
-} from './selection-state.ts'
+} from './selection.ts'
 
 export function resolveNonStagePriorTab(
   currentTab: SwarmBoardViewTab,

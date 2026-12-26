@@ -11,7 +11,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES, type SwarmDisplayCommand } from '@shared'
-import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/board-messages'
+import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/messages'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
 import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
@@ -24,8 +24,8 @@ import type { ComposerBridge } from '@client/dsh/bridges/composer'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
-import { isRecord, useSessionSwarmProjection } from '@client/dsh/bridges/host-projection-adapter'
-import type { SwarmSettingsController } from '@client/dsh/bridges/settings-controller'
+import { isRecord, useSessionSwarmProjection } from '@client/dsh/bridges/projection'
+import type { SwarmSettingsController } from '@client/dsh/bridges/settings'
 import {
   readOptionalLocaleString,
   withSlotErrorBoundary,

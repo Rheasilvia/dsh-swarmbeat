@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react'
-import { cx } from './class-names.ts'
+import { cx } from './cx.ts'
 import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './SlotErrorBoundary.module.css'

@@ -17,9 +17,9 @@ import type {
   SwarmTurnDelivery,
   SwitchModelOptions,
 } from '@host/swarm'
-import { requireDshAgents, requireDshLlm } from '../dsh-compat.ts'
+import { requireDshAgents, requireDshLlm } from '../compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
-import { DshAgentComposer } from './agent-composer.ts'
+import { DshAgentComposer } from './composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
 import {
   attachLiveDshMember,
@@ -42,9 +42,9 @@ import {
   toDshSelection,
 } from './spawn/catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
-import { DshSessionRegistry } from './session-registry.ts'
+import { DshSessionRegistry } from './sessions.ts'
 import { createDshForkCompat, spawnDshMember } from './spawn/strategies.ts'
-import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './wake.ts'
 
 export type { DshAdapterRuntime }
 

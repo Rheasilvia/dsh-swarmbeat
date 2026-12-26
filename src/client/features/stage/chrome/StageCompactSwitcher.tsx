@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { formatStageRevision, type StageArtifactView } from '@shared'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { StageFilterControls } from './StageFilterControls.tsx'

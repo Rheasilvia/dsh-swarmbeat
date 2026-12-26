@@ -7,7 +7,7 @@ import {
   SWARM_WORKSPACE_MODES,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import { SettingsSegmentedField, SettingsSwitchRow } from './SwarmSettingsControls.tsx'
 import css from './SwarmSettingsFields.module.css'

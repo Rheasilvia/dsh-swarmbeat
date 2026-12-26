@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from 'react'
 import type { Point2D, ViewBoxRect } from '@client/features/graph/layout/topology'
-import { capturePointer, clientDeltaToSvgDelta } from '@client/domain/canvas-viewport'
+import { capturePointer, clientDeltaToSvgDelta } from '@client/domain/viewport'
 
 const DRAG_THRESHOLD_PX = 4
 

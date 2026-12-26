@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom'
 import type { StageArtifactView } from '@shared'
 import type { SWARM_LOCALE_NAMESPACE, SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmStagePipWindow } from '@client/features/stage/pip/SwarmStagePipWindow'
-import { clearStagePlayingArtifact } from '@client/features/stage/selection-state'
+import { clearStagePlayingArtifact } from '@client/features/stage/selection'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncStore } from '@client/state/board-sync'
@@ -26,9 +26,9 @@ import {
   type ComposerBridge,
   type StageArtifactCitation,
 } from '@client/dsh/bridges/composer'
-import { useSessionSwarmProjection } from '@client/dsh/bridges/host-projection-adapter'
+import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
 import { withSlotErrorBoundary } from './registry.ts'
-import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage-renderers'
+import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type StagePipOverlaySlotProps = PropsRuntime<'conversation.input.overlay'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>

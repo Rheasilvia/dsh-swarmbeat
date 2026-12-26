@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { errorMessage } from '@host/platform'
 import { SwarmAddCodedError } from '@host/swarm'
-import { lookupOptionalService, type DshAgentPresetsService } from '@host/dsh-compat'
+import { lookupOptionalService, type DshAgentPresetsService } from '@host/compat'
 
 export function failBoundary(message: string, cause?: unknown): never {
   throw cause === undefined

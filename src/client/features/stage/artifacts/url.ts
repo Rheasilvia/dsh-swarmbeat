@@ -12,7 +12,7 @@ import {
   type Model3dFormat,
   type Model3dViewerLabels,
   type Model3dViewerOptions,
-} from '@client/features/stage/viewers/sandbox-templates'
+} from '@client/features/stage/viewers/sandbox'
 
 export {
   buildMermaidViewerSrcDoc,

@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState } from '@shared'
 import { canonicalizePath, isSamePath } from '@host/platform'
 import { SWARM_DENIED_BUILTIN_TOOLS } from '@host/plugins'
-import { lookupOptionalService, type DshSandboxPolicyService } from '@host/dsh-compat'
+import { lookupOptionalService, type DshSandboxPolicyService } from '@host/compat'
 
 export interface WritableRootGrantContext {
   readonly ctx: Context

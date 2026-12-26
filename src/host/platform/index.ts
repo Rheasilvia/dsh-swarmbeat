@@ -1,4 +1,4 @@
-export { isSqliteBusyError, KeyedAsyncLock, retrySqliteBusy } from './async-lock.ts'
+export { isSqliteBusyError, KeyedAsyncLock, retrySqliteBusy } from './lock.ts'
 export {
   canonicalizeExistingAncestor,
   excludeDirsForRoot,

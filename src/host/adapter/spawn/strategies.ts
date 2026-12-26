@@ -11,7 +11,7 @@ import {
   lookupOptionalService,
   requireDshAgents,
   requireDshSubagents,
-} from '@host/dsh-compat'
+} from '@host/compat'
 import { captureDelegatedBoundary } from './permissions.ts'
 import {
   extractForkSnapshotEvents,
@@ -20,7 +20,7 @@ import {
 } from '../fork/capture.ts'
 import { isForkBoundaryRejection } from '../fork/validation.ts'
 import { applyDshModelSelection, toDshSelection } from './catalog.ts'
-import type { DshSessionRegistry } from '../session-registry.ts'
+import type { DshSessionRegistry } from '../sessions.ts'
 
 export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
   return {

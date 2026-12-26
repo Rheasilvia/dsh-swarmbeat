@@ -3,11 +3,14 @@ import { useId, useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardWakeNotice } from '@client/components/BoardWakeNotice'
 import { ChevronIcon } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnTriggerView.module.css'
-import { resolveTurnTriggerViewModel, type TurnTriggerNodeData } from './turn-trigger-view-model.ts'
+import {
+  resolveTurnTriggerViewModel,
+  type TurnTriggerNodeData,
+} from '@client/features/chat/turn/trigger'
 
 export type SwarmTurnTriggerNodeData = TurnTriggerNodeData
 

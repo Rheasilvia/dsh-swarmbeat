@@ -1,12 +1,12 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MilestoneView, SwarmMemberView } from '@shared'
-import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-messages'
+import { formatClock, type AnnotatedBoardMessage } from '@client/domain/messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar } from '@client/components/MemberAvatar'
 import { ChevronIcon } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmMilestonesTimeline.module.css'
 import {
@@ -14,7 +14,7 @@ import {
   isDeterministicallyCollapsibleMilestone,
   normalizeMilestone,
   type NormalizedMilestoneItem,
-} from './milestone-timeline.ts'
+} from './milestones.ts'
 
 export interface SwarmMilestonesTimelineProps {
   readonly milestones: readonly MilestoneView[]

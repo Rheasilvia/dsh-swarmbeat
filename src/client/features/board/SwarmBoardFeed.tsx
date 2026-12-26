@@ -7,13 +7,13 @@ import {
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import type { TaskThread } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import { SwarmBoardControls } from './SwarmBoardControls.tsx'
 import css from './SwarmBoardFeed.module.css'
 import { BoardPostRow } from './SwarmBoardPostRow.tsx'
-import { filterBoardMessages } from './feed-filter.ts'
+import { filterBoardMessages } from './filter.ts'
 
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>

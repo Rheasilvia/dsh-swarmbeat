@@ -3,7 +3,7 @@ import {
   SWARM_RESERVED_CHANNELS,
   SWARM_RESERVED_NAMES,
 } from './constants.ts'
-import { seesAllChannels, type RoleTargetMember } from './role-policy.ts'
+import { seesAllChannels, type RoleTargetMember } from './roles.ts'
 
 const NAME_CHAR_PATTERN = /^[\p{L}\p{N}_-]$/u
 const NAME_START_CHAR_PATTERN = /^[\p{L}\p{N}]$/u

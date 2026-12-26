@@ -7,7 +7,7 @@ import {
   type DshApprovalService,
   type DshPermissionPresetsService,
   type DshSandboxPolicyService,
-} from '@host/dsh-compat'
+} from '@host/compat'
 import {
   applyAgentPreset,
   captureAgentPreset,

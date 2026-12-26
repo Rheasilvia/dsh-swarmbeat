@@ -9,9 +9,9 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
   resolvePromptSuggestion,
   type PromptSuggestionSessionDismissal,
-} from '@client/domain/prompt-suggestion'
-import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
-import { cx } from '@client/components/class-names'
+} from '@client/domain/suggestions'
+import { deriveWorkerSurfaceSummary } from '@client/domain/surface'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmInputPlaceholder.module.css'

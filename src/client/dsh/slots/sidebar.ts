@@ -3,7 +3,7 @@ import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-clie
 import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { StageArtifactView, SwarmMemberView } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
-import { resolveMemberSessionId } from '@client/domain/token-usage'
+import { resolveMemberSessionId } from '@client/domain/usage'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { SwarmBoardTab } from '@client/features/board/SwarmBoardTab'
 import { useBoardSync } from '@client/hooks/useBoardSync'
@@ -15,14 +15,14 @@ import {
   readSwarmProjection,
   sessionProjections,
   type SidebarTabView,
-} from '@client/dsh/bridges/host-projection-adapter'
+} from '@client/dsh/bridges/projection'
 import {
   createSessionsHolder,
   useSessionTokenUsage,
   type SessionsHolder,
-} from '@client/dsh/bridges/session-usage'
+} from '@client/dsh/bridges/usage'
 import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './registry.ts'
-import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage-renderers'
+import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>

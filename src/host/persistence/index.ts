@@ -58,7 +58,7 @@ export {
   readJsonStrict,
   type FitMessagesResult,
   type StrictJsonReadResult,
-} from './core/file-io.ts'
+} from './core/files.ts'
 export {
   createHostIo,
   HostIoService,

@@ -5,18 +5,15 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createElement } from 'react'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { resolveMemberDisplayState } from '@client/domain/member-display'
-import {
-  deriveWorkerSurfaceSummary,
-  resolveSwarmDisplayTitle,
-} from '@client/domain/swarm-surface-state'
+import { resolveMemberDisplayState } from '@client/domain/members'
+import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
 import {
   isRecord,
   readSessionList,
   readSwarmProjection,
   sessionProjections,
-} from '@client/dsh/bridges/host-projection-adapter'
+} from '@client/dsh/bridges/projection'
 import { withSlotErrorBoundary } from './registry.ts'
 
 export interface RegisterActivitySourceOptions {

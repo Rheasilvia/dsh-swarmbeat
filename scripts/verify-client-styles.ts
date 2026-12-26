@@ -230,7 +230,7 @@ export function auditClientCssSource(relPosix: string, source: string): ClientSt
       line: lineNumberAt(source, offset),
       rule: 'no-css-composes',
       detail:
-        'CSS "composes:" is not serialized by tsdown. Import "@client/components/primitives.module.css" before local "*.module.css" and combine classes with cx() from "@client/components/class-names".',
+        'CSS "composes:" is not serialized by tsdown. Import "@client/components/primitives.module.css" before local "*.module.css" and combine classes with cx() from "@client/components/cx".',
     })
   }
 
@@ -307,7 +307,7 @@ export function auditClientCssSource(relPosix: string, source: string): ClientSt
         file: relPosix,
         line: lineNumberAt(source, match.index),
         rule: 'duplicate-primitive-rule',
-        detail: `Selector ${JSON.stringify(selector)} duplicates primitives[${JSON.stringify(matched.name)}]. Import ${JSON.stringify(primImport)} before local "*.module.css" and compose via cx() from "@client/components/class-names".`,
+        detail: `Selector ${JSON.stringify(selector)} duplicates primitives[${JSON.stringify(matched.name)}]. Import ${JSON.stringify(primImport)} before local "*.module.css" and compose via cx() from "@client/components/cx".`,
       })
     }
   }

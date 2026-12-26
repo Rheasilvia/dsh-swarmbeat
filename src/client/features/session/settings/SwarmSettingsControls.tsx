@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmSettingsFields.module.css'
 

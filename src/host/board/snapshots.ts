@@ -16,7 +16,7 @@ import {
 } from '@shared'
 import { lastPostOfMember, readJson } from '@host/persistence'
 import { writeJsonAtomic } from '@host/platform'
-import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status.ts'
 import {
   postsFromMessages,
   summarizePostText,

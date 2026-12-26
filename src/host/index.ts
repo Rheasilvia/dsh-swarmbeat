@@ -16,7 +16,7 @@ import {
   buildSwarmToolsForMember,
   type BuildSwarmToolsOptions,
   type MemberToolSet,
-} from './plugins/tool-definitions.ts'
+} from './plugins/definitions.ts'
 import { AgySwarmService, type SwarmLookupProvider } from './service/index.ts'
 
 export {

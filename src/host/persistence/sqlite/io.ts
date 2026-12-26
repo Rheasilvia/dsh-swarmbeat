@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { KeyedAsyncLock, retrySqliteBusy, writeJsonAtomic } from '@host/platform'
-import { lookupOptionalService } from '@host/dsh-compat'
+import { lookupOptionalService } from '@host/compat'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

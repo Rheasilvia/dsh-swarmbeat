@@ -26,7 +26,7 @@ import {
 } from '@shared'
 import { isControlRecord, postsFromMessages, type PersistedSwarmStatus } from '@host/persistence'
 
-import type { BoardRateLimiter } from './messaging/rate-limiter.ts'
+import type { BoardRateLimiter } from './messaging/limiter.ts'
 
 export { isControlRecord, postsFromMessages, type PersistedSwarmStatus }
 

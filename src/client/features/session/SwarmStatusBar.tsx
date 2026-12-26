@@ -6,12 +6,9 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
-import {
-  deriveWorkerSurfaceSummary,
-  resolveSwarmDisplayTitle,
-} from '@client/domain/swarm-surface-state'
-import { cx } from '@client/components/class-names'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/members'
+import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { StageHostMode } from '@client/state/preferences'

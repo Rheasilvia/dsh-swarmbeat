@@ -1,6 +1,6 @@
 import { useLayoutEffect, type CSSProperties } from 'react'
-import { colorScaleForMember, type MemberDisplayRole } from '@client/domain/member-display'
-import { cx } from './class-names.ts'
+import { colorScaleForMember, type MemberDisplayRole } from '@client/domain/members'
+import { cx } from './cx.ts'
 import coordinatorSvg from './icons/bee-coordinator.svg?raw'
 import monitorSvg from './icons/bee-monitor.svg?raw'
 import narratorSvg from './icons/bee-narrator.svg?raw'

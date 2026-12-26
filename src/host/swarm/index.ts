@@ -49,12 +49,7 @@ import type {
   SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
 } from './commands/outcomes.ts'
-import type {
-  PreStepContext,
-  PreStepMessage,
-  PreStepOutcome,
-  TurnStartOptions,
-} from './turn-state.ts'
+import type { PreStepContext, PreStepMessage, PreStepOutcome, TurnStartOptions } from './turns.ts'
 
 export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 

@@ -5,7 +5,7 @@ import {
   parseRetryAfterMs,
   resolveSwarmApiBasePath,
   SSE_WATCHDOG_TIMEOUT_MS,
-} from '@client/state/board-sync/transport/reconnect-backoff'
+} from '@client/state/board-sync/transport/backoff'
 import {
   createSseStreamParser,
   decodeMultiplexedFrame,

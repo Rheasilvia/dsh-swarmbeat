@@ -12,7 +12,7 @@ import {
   type RuntimeStateFile,
 } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
-import { isPlainObject, readJsonStrict } from '../core/file-io.ts'
+import { isPlainObject, readJsonStrict } from '../core/files.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
 const WAKE_SET = new Set<string>(SWARM_WAKE_MODES)

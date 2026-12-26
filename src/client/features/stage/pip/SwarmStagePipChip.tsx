@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { formatStageRevision, type StageArtifactView } from '@shared'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'

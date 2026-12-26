@@ -8,7 +8,7 @@ import {
   PrevStepIcon,
   ToStartIcon,
 } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmGraphPanel.module.css'
 

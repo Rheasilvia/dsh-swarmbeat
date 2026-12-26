@@ -26,7 +26,7 @@ import {
   type SwarmAddFailure,
   type ValidatedAddPlan,
 } from './preflight.ts'
-import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
+import { buildForkSourceSpec, refreshForkSourceSpec } from './fork.ts'
 import type { PlannedMemberRequest } from '../helpers.ts'
 import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './workspaces.ts'
 

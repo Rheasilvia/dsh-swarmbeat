@@ -1,5 +1,5 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { clientInject, registerSwarmClientUi } from '@client/dsh/apply-client-plugin'
+import { clientInject, registerSwarmClientUi } from '@client/dsh/apply'
 
 export const inject = clientInject
 

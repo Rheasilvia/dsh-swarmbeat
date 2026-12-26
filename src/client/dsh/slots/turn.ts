@@ -14,11 +14,8 @@ import {
   createPromptSuggestionDismissalStore,
   resolvePromptSuggestion,
   type PromptSuggestionDismissalStore,
-} from '@client/domain/prompt-suggestion'
-import {
-  deriveWorkerSurfaceSummary,
-  type SwarmTurnPhaseMetadata,
-} from '@client/domain/swarm-surface-state'
+} from '@client/domain/suggestions'
+import { deriveWorkerSurfaceSummary, type SwarmTurnPhaseMetadata } from '@client/domain/surface'
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
@@ -38,7 +35,7 @@ import {
   readSwarmProjection,
   sessionProjections,
   useSessionSwarmProjection,
-} from '@client/dsh/bridges/host-projection-adapter'
+} from '@client/dsh/bridges/projection'
 import { withSlotErrorBoundary } from './registry.ts'
 
 const SWARM_TURN_STATE_NODE_KIND = 'agy-swarm-turn-state' as const

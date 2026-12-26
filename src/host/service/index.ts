@@ -9,4 +9,4 @@ export type {
   SwarmLookupProvider,
 } from './ports.ts'
 export { AgySwarmService } from './service.ts'
-export { createSessionExecutorService, type SessionExecutorService } from './session-executor.ts'
+export { createSessionExecutorService, type SessionExecutorService } from './executor.ts'

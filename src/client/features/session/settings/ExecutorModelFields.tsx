@@ -1,13 +1,13 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import {
   encodeExecutorModelKey,
   formatExecutorModelLabel,
   type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
-} from './executor-catalog.ts'
+} from './catalog.ts'
 import css from './SwarmSettingsFields.module.css'
 import type { useExecutorSettings } from './useExecutorSettings.ts'
 

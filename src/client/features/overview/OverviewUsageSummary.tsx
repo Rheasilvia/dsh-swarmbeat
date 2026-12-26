@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useState, type KeyboardEvent } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './OverviewUsageSummary.module.css'
 import {
@@ -10,7 +10,7 @@ import {
   totalTokenCount,
   type OverallTokenUsageSummary,
   type WorkstreamTokenUsageSummary,
-} from './usage-metrics.ts'
+} from './usage.ts'
 
 export type OverviewUsageSummaryProps =
   | {

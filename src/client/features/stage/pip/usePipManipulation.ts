@@ -7,7 +7,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { capturePointer } from '@client/domain/canvas-viewport'
+import { capturePointer } from '@client/domain/viewport'
 import type { StagePipGeometry, UiPreferencesStore } from '@client/state/preferences'
 import {
   applyPipCssVars,

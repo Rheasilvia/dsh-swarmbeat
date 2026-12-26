@@ -2,14 +2,10 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo } from 'react'
 import type { BoardSearchDirection } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmBoardFeed.module.css'
-import {
-  isQuickFilterEqual,
-  type BoardChannelFilter,
-  type BoardQuickFilter,
-} from './feed-filter.ts'
+import { isQuickFilterEqual, type BoardChannelFilter, type BoardQuickFilter } from './filter.ts'
 
 const ALL_CHANNELS_VALUE = '__all__'
 

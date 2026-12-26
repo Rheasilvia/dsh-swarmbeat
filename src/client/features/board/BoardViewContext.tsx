@@ -6,12 +6,12 @@ import type {
   SwarmMemberView,
   SwarmProjectionSnapshot,
 } from '@shared'
-import type { AnnotatedBoardMessage } from '@client/domain/board-messages'
-import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
+import type { AnnotatedBoardMessage } from '@client/domain/messages'
+import type { SessionTokenUsageSnapshot } from '@client/domain/usage'
 import type { BoardOverviewState } from '@client/state/board-sync'
 import type { SwarmStagePaneModel } from '@client/features/stage/SwarmStagePane'
-import type { BoardChannelFilter, BoardQuickFilter } from './feed-filter.ts'
-import type { StageSelectionState } from '@client/features/stage/selection-state'
+import type { BoardChannelFilter, BoardQuickFilter } from './filter.ts'
+import type { StageSelectionState } from '@client/features/stage/selection'
 
 export interface BoardViewState {
   readonly snapshot: SwarmProjectionSnapshot

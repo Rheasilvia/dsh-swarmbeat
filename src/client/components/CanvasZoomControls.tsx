@@ -3,9 +3,9 @@ import {
   CANVAS_ZOOM_MAX,
   CANVAS_ZOOM_MIN,
   type CanvasZoomControlsState,
-} from '@client/domain/canvas-viewport'
+} from '@client/domain/viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from './class-names.ts'
+import { cx } from './cx.ts'
 import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './CanvasZoomControls.module.css'

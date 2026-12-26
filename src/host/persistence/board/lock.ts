@@ -4,7 +4,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { canonicalizePath, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError } from '../core/diagnostics.ts'
-import { ensureDir, isPlainObject, nowIso, readJsonStrict } from '../core/file-io.ts'
+import { ensureDir, isPlainObject, nowIso, readJsonStrict } from '../core/files.ts'
 
 interface LockPayload {
   readonly ownerId: string

@@ -6,16 +6,16 @@ import {
   canOpenWorkerChat,
   colorForBoardAgent,
   resolveMemberDisplayRole,
-} from '@client/domain/member-display'
+} from '@client/domain/members'
 import {
   aggregateOverallTokenUsage,
   aggregateWorkstreamTokenUsage,
   findSharedWorkstreamOwners,
-} from './usage-metrics.ts'
+} from './usage.ts'
 import { matchWorkstreamOwners, reconcileOverviewWithSnapshot } from '@client/domain/workstream'
 import { renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import { HostTaskOverview } from './HostTaskOverview.tsx'
 import { OverviewUsageSummary } from './OverviewUsageSummary.tsx'
@@ -27,7 +27,7 @@ import {
   workstreamStateLocaleKey,
   type OverviewPaneActions,
   type OverviewPaneState,
-} from './snapshot-summary.ts'
+} from './summary.ts'
 
 export type { OverviewPaneActions, OverviewPaneState }
 

@@ -8,7 +8,7 @@ import {
   type SwarmRegisteredCommand,
 } from '@shared'
 import type { Board } from '@host/board'
-import { lookupOptionalService } from '@host/dsh-compat'
+import { lookupOptionalService } from '@host/compat'
 import {
   createSessionExecutorRepository,
   hasPersistedBoardData,
@@ -19,7 +19,7 @@ import {
 } from '@host/persistence'
 import { errorMessage } from '@host/platform'
 import type { SwarmOrchestrator } from '@host/swarm'
-import { ColdBoardCache } from './board-cache.ts'
+import { ColdBoardCache } from './cache.ts'
 import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
@@ -28,7 +28,7 @@ import {
 } from '../config.ts'
 import { registerSwarmProjection } from '../projection.ts'
 import type { SessionExecutorPort, SwarmLookupProvider } from './ports.ts'
-import { createSessionExecutorService, type SessionExecutorService } from './session-executor.ts'
+import { createSessionExecutorService, type SessionExecutorService } from './executor.ts'
 import {
   assertUnmountedMemberResumeAllowed,
   enqueueCoordinatorGoal,
@@ -37,7 +37,7 @@ import {
   isSafeSwarmId,
   mountSwarmEntry,
   type SwarmEntry,
-} from './swarm-mount.ts'
+} from './mount.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

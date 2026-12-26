@@ -9,7 +9,7 @@ import {
 } from '@shared'
 import { loadValidatedBoardMetadata } from './metadata.ts'
 import { isBoardStorageError, type BoardDiagnostic } from '../core/diagnostics.ts'
-import { isPlainObject, nowIso, readJsonStrict } from '../core/file-io.ts'
+import { isPlainObject, nowIso, readJsonStrict } from '../core/files.ts'
 
 const BOARD_STAMP_FILES = [
   'board.jsonl',

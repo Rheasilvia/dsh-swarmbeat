@@ -8,7 +8,7 @@ import {
 import { BoardStorageError, type BoardEventsLog, type BoardLog } from '@host/persistence'
 import type { ChannelRegistry } from './channels.ts'
 import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
-import type { BoardRateLimiter } from './rate-limiter.ts'
+import type { BoardRateLimiter } from './limiter.ts'
 import type { BoardReceiptStore } from './receipts.ts'
 import type { BoardRoster } from '../roster/store.ts'
 import * as queries from '../queries.ts'

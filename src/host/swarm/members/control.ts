@@ -3,7 +3,7 @@ import { isCoordinatorMember, type MemberManualPause, type SwarmMemberRecord } f
 import type { Board } from '@host/board'
 import type { WakeEngine } from '@host/wake'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-import { collectPendingMentions } from '../working-mentions.ts'
+import { collectPendingMentions } from '../mentions.ts'
 
 const fields = {
   name: z

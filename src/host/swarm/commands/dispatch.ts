@@ -27,7 +27,7 @@ import {
   SwarmStatusArgsSchema,
   SwarmTitleArgsSchema,
 } from './schemas.ts'
-import { buildBoardToolCommands } from './board-tools.ts'
+import { buildBoardToolCommands } from './tools.ts'
 import { assertSwarmToolAllowedWhenFinished, DISPATCH_TURN_NOTE } from '../helpers.ts'
 import {
   SwarmRetireArgsSchema,
@@ -35,14 +35,14 @@ import {
   type SwarmRetireToolOutcome,
 } from '../members/retire.ts'
 import { MemberControlSchema, type MemberControl } from '../members/control.ts'
-import { availableModels } from '../members/model-selection.ts'
+import { availableModels } from '../members/models.ts'
 import type { SwarmLifecycle } from '../lifecycle.ts'
 import { executeKillMembers, executeSwitchModel, executeChannelAction } from './actions.ts'
 import {
   SwarmMonitorArgsSchema,
   type StallController,
   type SwarmMonitorToolOutcome,
-} from '../stall-controller.ts'
+} from '../stall.ts'
 import { reviewAction } from '../tasks/review.ts'
 import { executeTaskAction, SwarmTaskArgsSchema } from '../tasks/actions.ts'
 import type {
@@ -56,7 +56,7 @@ import type {
   SwarmTitleToolOutcome,
   SwarmToolOutcome,
 } from './outcomes.ts'
-import type { TurnStateTracker } from '../turn-state.ts'
+import type { TurnStateTracker } from '../turns.ts'
 import type { SwarmAddOutcome } from '../members/spawn.ts'
 import type { WorkerSpawner } from '../members/spawner.ts'
 

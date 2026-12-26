@@ -2,7 +2,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useRef } from 'react'
 import type { SwarmExecutorModelConfig, SwarmSessionExecutorSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import {
@@ -11,7 +11,7 @@ import {
   type SwarmExecutorSaveResult,
   type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
-} from './executor-catalog.ts'
+} from './catalog.ts'
 import { ExecutorModelFields } from './ExecutorModelFields.tsx'
 import { SwarmSettingsFields } from './SwarmSettingsFields.tsx'
 import css from './SwarmSettingsPopover.module.css'

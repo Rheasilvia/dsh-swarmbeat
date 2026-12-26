@@ -28,7 +28,7 @@ Because SwarmBeat backs **Workers** with native DSH subagent sessions (`ctx.suba
 
 ### 3. Kernel `board.finished === true` defense-in-depth (`wakeableAfterFinish` exception)
 
-- Keep **Narrator**'s existing `wakeableAfterFinish: true` settlement window ([role-policy.ts](../../src/shared/role-policy.ts)) so it can finish its final `read_board` / `view.json` / `swarm_wait` pass after `[done]`.
+- Keep **Narrator**'s existing `wakeableAfterFinish: true` settlement window ([role-policy.ts](../../src/shared/roles.ts)) so it can finish its final `read_board` / `view.json` / `swarm_wait` pass after `[done]`.
 - For all non-`wakeableAfterFinish` roles while `board.finished === true`: `onTurnStart`, `onTurnEnd`, `handleTurnError`, `handleTurnAborted`, `acceptUserInput`, and `recordAdmittedMentions` are strict no-ops, `checkStop` allows stopping immediately, and `dispatchToolCommand` throws an error instructing the caller to **Reopen** via `/swarmit`.
 - For `wakeableAfterFinish` (**Narrator**) while `board.finished === true`: allow only read-only `read_board`, `swarm_wait`, and `swarm` (`status` | `models`), rejecting all mutating `swarm` actions.
 

@@ -9,9 +9,9 @@ import {
   type TaskState,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { resolveMemberDisplayRole } from '@client/domain/member-display'
+import { resolveMemberDisplayRole } from '@client/domain/members'
 import { MemberAvatar } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import p from '@client/components/primitives.module.css'
 import css from './HostTaskOverview.module.css'
 import oc from './SwarmOverviewPane.module.css'

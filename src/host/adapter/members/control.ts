@@ -2,11 +2,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { MemberManualPause, SwarmMemberRecord } from '@shared'
-import { flushLiveSession, flushSessionPersistence, lookupOptionalService } from '@host/dsh-compat'
+import { flushLiveSession, flushSessionPersistence, lookupOptionalService } from '@host/compat'
 import type { ForkCompat } from '../fork/capture.ts'
 import { findLatestRealTurnEndIndex } from '../fork/validation.ts'
 import type { DshAdapterRuntime } from '../runtime.ts'
-import type { DshSessionRegistry } from '../session-registry.ts'
+import type { DshSessionRegistry } from '../sessions.ts'
 
 type Resolve = (member: SwarmMemberRecord) => Agent | null
 

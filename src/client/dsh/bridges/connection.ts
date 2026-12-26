@@ -1,6 +1,6 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { BoardSyncStore } from '@client/state/board-sync'
-import { disposeOptionalHandle, isRecord, readOptionalService } from './host-projection-adapter.ts'
+import { disposeOptionalHandle, isRecord, readOptionalService } from './projection.ts'
 
 interface SubscribableSnapshot {
   readonly getSnapshot: () => unknown

@@ -10,7 +10,7 @@ import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
-import { isRecord } from '@client/dsh/bridges/host-projection-adapter'
+import { isRecord } from '@client/dsh/bridges/projection'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {

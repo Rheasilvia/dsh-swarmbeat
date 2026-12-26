@@ -1,8 +1,8 @@
 import {
   createMultiplexCoordinator,
   readSnapshotSettled,
-} from '@client/state/board-sync/transport/stream-multiplexer'
-import { SwarmSyncSession } from './swarm-session.ts'
+} from '@client/state/board-sync/transport/multiplexer'
+import { SwarmSyncSession } from './session.ts'
 import { createFetchBoardTransport } from '@client/state/board-sync/transport/sse/client'
 import {
   buildLoadingState,
