@@ -10,8 +10,7 @@ import type {
   TaskThread,
   TaskVerdict,
 } from '@shared'
-import type { BoardEventsLog } from '../storage/events-log.ts'
-import { nowIso, readJsonStrict } from '../storage/fs-store.ts'
+import { nowIso, readJsonStrict, type BoardEventsLog } from '@host/persistence'
 import {
   assertExpectedRevision,
   buildCreatedTaskRecord,

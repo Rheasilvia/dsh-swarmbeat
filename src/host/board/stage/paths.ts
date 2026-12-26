@@ -15,7 +15,7 @@ import {
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactView,
 } from '@shared'
-import { isPlainObject, readJson } from '../storage/fs-store.ts'
+import { isPlainObject, readJson } from '@host/persistence'
 import type { MutableMemberRecord } from '../types.ts'
 
 export interface PersistedArtifactFingerprint {

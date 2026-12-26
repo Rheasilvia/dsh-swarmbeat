@@ -1,7 +1,6 @@
 import {
   NATIVE_MEMBER_KEYS,
   WorkspaceDescriptorSchema,
-  type BoardControlRecord,
   type BoardPostKind,
   type BoardPostRecord,
   type BoardRecord,
@@ -25,10 +24,11 @@ import {
   type SwarmWakeMode,
   type WorkspaceDescriptor,
 } from '@shared'
+import { isControlRecord, postsFromMessages, type PersistedSwarmStatus } from '@host/persistence'
 
 import type { BoardRateLimiter } from './messaging/rate-limiter.ts'
 
-export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished' | 'corrupt'
+export { isControlRecord, postsFromMessages, type PersistedSwarmStatus }
 
 export interface BoardOptions {
   readonly dir: string
@@ -289,14 +289,6 @@ export function summarizePostText(text: string): string {
       .find((line) => line.length > 0) ?? ''
   if (firstLine.length <= 140) return firstLine
   return `${firstLine.slice(0, 139)}…`
-}
-
-export function isControlRecord(record: BoardRecord): record is BoardControlRecord {
-  return 'control' in record
-}
-
-export function postsFromMessages(messages: readonly BoardRecord[]): readonly BoardPostRecord[] {
-  return messages.filter((record): record is BoardPostRecord => !isControlRecord(record))
 }
 
 export interface LookupRequestInput {

@@ -3,8 +3,8 @@ import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSyn
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { canonicalizePath, writeJsonAtomic } from '@host/platform'
-import { BoardStorageError } from '../diagnostics.ts'
-import { ensureDir, isPlainObject, nowIso, readJsonStrict } from './fs-store.ts'
+import { BoardStorageError } from './diagnostics.ts'
+import { ensureDir, isPlainObject, nowIso, readJsonStrict } from './file-io.ts'
 
 interface LockPayload {
   readonly ownerId: string

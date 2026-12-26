@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { hasControlChar, type BoardPostKind, type BoardPostRecord, type BoardRecord } from '@shared'
-import { BoardStorageError } from '../diagnostics.ts'
+import { BoardStorageError } from '@host/persistence'
 import { isControlRecord } from '../types.ts'
 
 export const MAX_REQUEST_ID_LENGTH = 128

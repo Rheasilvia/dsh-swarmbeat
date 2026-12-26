@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   DeliveryOutcomeStatus,
@@ -8,7 +7,7 @@ import type {
   RecipientReadStatus,
   SwarmMemberRecord,
 } from '@shared'
-import { appendJsonLine, nowIso } from '../storage/fs-store.ts'
+import { appendJsonLine, nowIso, readJsonLines } from '@host/persistence'
 import type { MutableMemberRecord } from '../types.ts'
 
 interface ReceiptTargetsEvent {
@@ -93,10 +92,8 @@ const OUTCOME_RANK: Readonly<Record<DeliveryOutcomeStatus, number>> = {
 }
 
 function readReceiptEvents(filePath: string): ReceiptEvent[] {
-  if (!existsSync(filePath)) return []
-  const raw = readFileSync(filePath, 'utf8')
   const events: ReceiptEvent[] = []
-  for (const line of raw.split('\n')) {
+  for (const line of readJsonLines(filePath)) {
     const trimmed = line.trim()
     if (trimmed.length === 0) continue
     try {

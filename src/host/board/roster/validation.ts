@@ -5,7 +5,7 @@ import {
   SWARM_MAX_POST_BYTES,
   type SwarmMemberRecord,
 } from '@shared'
-import { byteLength } from '../storage/fs-store.ts'
+import { byteLength } from '@host/persistence'
 import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from '../types.ts'
 
 export function addressText(post: { text: string; directed_brief?: true }): string {

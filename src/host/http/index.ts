@@ -1,6 +1,1 @@
-export {
-  registerSwarmHttpRoutes,
-  type SwarmHttpRouteOptions,
-  type SwarmLookupProvider,
-} from './api.ts'
-export { jsonResponse } from './stage-content.ts'
+export { registerSwarmHttpRoutes, type SwarmHttpRouteOptions } from './api.ts'

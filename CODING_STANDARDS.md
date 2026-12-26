@@ -28,6 +28,7 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 ## Host Seams & Naming Hygiene (ADR-0020)
 
 - Drive `src/host/` and `src/shared/` tests strictly through public `@host/*` and `@shared/*` entry points with zero host test allowlists in `.dependency-cruiser.cjs`.
+- Route all host SQLite and board log/file storage through `@host/persistence` (`runtime/` → `codecs/` → `repositories/`); keep `src/host/service/` free of `node:fs`, `node:sqlite`, and `http/` imports, own inbound/outbound ports in `src/host/service/ports.ts`, wire concrete adapters and HTTP routes in `src/host/index.ts`, and keep `src/host/http/` free of direct `persistence/` imports. Use `SessionExecutor*` consistently across persistence, service, ports, and HTTP rather than `preferences` (which is reserved for client UI display preferences).
 - Keep DSH version probing and optional Cordis service lookups centralized in `src/host/dsh-compat.ts`, passing compat helpers explicitly into nested `src/host/adapter/fork/` modules instead of introducing deep relative imports.
 - Keep small 3–6 file flat groups un-nested (such as `src/host/agent/prompts/{capabilities,roles}/`) and omit parent-directory prefixes or suffixes on files inside subdirectory modules.
 

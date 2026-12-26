@@ -9,7 +9,7 @@ import {
   readFileSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
-import { BoardStorageError, type BoardDiagnosticFileCategory } from '../diagnostics.ts'
+import { BoardStorageError, type BoardDiagnosticFileCategory } from './diagnostics.ts'
 
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
@@ -127,4 +127,21 @@ export function fitMessagesNewest<T>(
   maxBytes: number,
 ): FitMessagesResult<T> {
   return fitMessagesInOrder(messages, maxBytes, true)
+}
+
+export function copyDefined<T extends object, K extends keyof T>(
+  src: T,
+  keys: readonly K[],
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const out: { [P in K]?: Exclude<T[P], undefined> } = {}
+  for (const key of keys) {
+    const val = src[key]
+    if (val !== undefined) out[key] = val as Exclude<T[typeof key], undefined>
+  }
+  return out
+}
+
+export function readJsonLines(filePath: string): readonly string[] {
+  if (!existsSync(filePath)) return []
+  return readFileSync(filePath, 'utf8').split(/\r?\n/u)
 }

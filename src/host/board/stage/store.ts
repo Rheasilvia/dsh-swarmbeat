@@ -10,8 +10,7 @@ import {
   type SwarmWorkspaceMode,
   type TaskEvidenceRef,
 } from '@shared'
-import type { BoardEventsLog } from '../storage/events-log.ts'
-import { nowIso } from '../storage/fs-store.ts'
+import { nowIso, type BoardEventsLog } from '@host/persistence'
 import type { ArtifactMutationEvent } from '../tasks/verdicts.ts'
 import {
   hasLiveArtifactTarget,

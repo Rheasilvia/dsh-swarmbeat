@@ -15,7 +15,7 @@ import {
   type SwarmPromptSuggestionView,
   type SwarmStallAlert,
 } from '@shared'
-import { nowIso, readJson } from '../storage/fs-store.ts'
+import { copyDefined, nowIso, readJson } from '@host/persistence'
 import { parseRuntimeWorkspaces, type AddMemberInput, type MutableMemberRecord } from '../types.ts'
 
 function readNonEmptyPath(value: unknown): string | undefined {
@@ -96,17 +96,7 @@ export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecor
   }
 }
 
-export function copyDefined<T extends object, K extends keyof T>(
-  src: T,
-  keys: readonly K[],
-): { [P in K]?: Exclude<T[P], undefined> } {
-  const out: { [P in K]?: Exclude<T[P], undefined> } = {}
-  for (const key of keys) {
-    const val = src[key]
-    if (val !== undefined) out[key] = val as Exclude<T[typeof key], undefined>
-  }
-  return out
-}
+export { copyDefined }
 
 const CREATED_OPT_KEYS = [
   'thread_id',

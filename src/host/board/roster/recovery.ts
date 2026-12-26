@@ -1,21 +1,12 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   applyMemberLifecycleTransition,
   deriveMemberState,
-  getRoleCapabilities,
   isCoordinatorMember,
-  normalizeLegacyMemberRole,
-  TaskBoardSnapshotSchema,
   type MemberLifecyclePatch,
   type MemberLifecycleTransition,
-  type SwarmMemberRole,
-  type TaskBoardSnapshot,
 } from '@shared'
-import { isPlainObject, nowIso, readJsonStrict } from './fs-store.ts'
-import { isBoardStorageError, type BoardDiagnostic } from '../diagnostics.ts'
-import { loadValidatedBoardMetadata } from '../roster/metadata.ts'
-import type { MutableMemberRecord, PersistedSwarmStatus } from '../types.ts'
+import { nowIso } from '@host/persistence'
+import type { MutableMemberRecord } from '../types.ts'
 
 export interface MountRecoveryReport {
   readonly recovered: boolean
@@ -37,111 +28,6 @@ const EMPTY_RECOVERY_REPORT: MountRecoveryReport = Object.freeze({
   live: [],
   hasStoppedWorkers: false,
 })
-
-export interface PersistedSwarmMemberLookup {
-  readonly name: string
-  readonly role: SwarmMemberRole
-  readonly killed: boolean
-  readonly retired: boolean
-  readonly finished: boolean
-  readonly wakeableAfterFinish: boolean
-}
-
-function readMemberMap(raw: unknown): Readonly<Record<string, unknown>> {
-  if (!isPlainObject(raw)) return {}
-  const members = raw['members']
-  return isPlainObject(members) ? members : {}
-}
-
-function safeNormalizeRole(raw: unknown): SwarmMemberRole {
-  try {
-    return normalizeLegacyMemberRole(raw)
-  } catch {
-    return 'worker'
-  }
-}
-
-export interface PersistedSwarmStatusReport {
-  readonly status: PersistedSwarmStatus
-  readonly diagnostic?: BoardDiagnostic
-}
-
-function hasPersistedBoardFiles(dir: string): boolean {
-  return ['members.json', 'runtime.json', 'board.jsonl'].some((f) => existsSync(join(dir, f)))
-}
-
-function loadBoardMetadataForInspection(dir: string, swarmId: string) {
-  return loadValidatedBoardMetadata({
-    dir,
-    membersFile: join(dir, 'members.json'),
-    runtimeFile: join(dir, 'runtime.json'),
-    swarmId,
-    defaultCreatedAt: nowIso(),
-  })
-}
-
-export function inspectPersistedSwarmMemberBySession(
-  dir: string,
-  sessionId: string,
-): PersistedSwarmMemberLookup | null {
-  const trimmedSessionId = sessionId.trim()
-  if (trimmedSessionId.length === 0 || !hasPersistedBoardFiles(dir)) return null
-  const metadata = loadBoardMetadataForInspection(dir, 'lookup')
-  const indexByLower = (raw: unknown) => {
-    const map = new Map<string, Readonly<Record<string, unknown>>>()
-    for (const [key, value] of Object.entries(readMemberMap(raw))) {
-      if (isPlainObject(value)) map.set(key.toLowerCase(), value)
-    }
-    return map
-  }
-  const rosterByLower = indexByLower(metadata.roster)
-  const runtimeByLower = indexByLower(metadata.runtime)
-  const finished = metadata.runtime.finished === true
-  for (const name of new Set([...rosterByLower.keys(), ...runtimeByLower.keys()])) {
-    const nat = rosterByLower.get(name)
-    const rt = runtimeByLower.get(name)
-    if (
-      rt?.['dsh_session_id'] !== trimmedSessionId &&
-      nat?.['conversation_id'] !== trimmedSessionId
-    ) {
-      continue
-    }
-    const role = safeNormalizeRole(nat?.['role'])
-    return {
-      name,
-      role,
-      killed: nat?.['killed'] === true,
-      retired: rt?.['retired'] === true,
-      finished,
-      wakeableAfterFinish: getRoleCapabilities({ name, role }).wakeableAfterFinish,
-    }
-  }
-  return null
-}
-
-export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusReport {
-  if (!hasPersistedBoardFiles(dir)) return { status: 'missing' }
-  try {
-    const metadata = loadBoardMetadataForInspection(dir, 'status')
-    const tasksPath = join(dir, 'tasks.json')
-    if (existsSync(tasksPath)) {
-      readJsonStrict<TaskBoardSnapshot>(tasksPath, 'tasks', (raw) => {
-        const parsed = TaskBoardSnapshotSchema.safeParse(raw)
-        return parsed.success ? parsed.data : null
-      })
-    }
-    return { status: metadata.runtime.finished === true ? 'finished' : 'unfinished' }
-  } catch (error) {
-    if (isBoardStorageError(error)) {
-      return { status: 'corrupt', diagnostic: error.diagnostic }
-    }
-    throw error
-  }
-}
-
-export function readPersistedSwarmStatus(dir: string): PersistedSwarmStatus {
-  return inspectPersistedSwarmStatus(dir).status
-}
 
 function applyTransitionIfChanged(
   member: MutableMemberRecord,

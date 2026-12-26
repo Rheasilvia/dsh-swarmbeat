@@ -1,32 +1,13 @@
-import { statSync } from 'node:fs'
-import { join } from 'node:path'
 import { Board } from '@host/board'
+import { readBoardFilesStamp } from '@host/persistence'
 
 const MAX_COLD_BOARD_CACHE_ENTRIES = 4
-const STAMP_FILES = [
-  'board.jsonl',
-  'members.json',
-  'runtime.json',
-  'stage.json',
-  'tasks.json',
-] as const
 
 interface ColdBoardCacheEntry {
   readonly swarmId: string
   readonly fallbackWorkspaceRoot: string
   readonly stamp: string
   readonly board: Board
-}
-
-function readBoardFileStamp(dir: string): string {
-  return STAMP_FILES.map((fileName) => {
-    try {
-      const st = statSync(join(dir, fileName))
-      return `${String(st.mtimeMs)}:${String(st.size)}`
-    } catch {
-      return 'm'
-    }
-  }).join('|')
 }
 
 export class ColdBoardCache {
@@ -43,7 +24,7 @@ export class ColdBoardCache {
     readonly fallbackWorkspaceRoot?: string
   }): Board {
     const fallbackKey = input.fallbackWorkspaceRoot ?? ''
-    const stamp = readBoardFileStamp(input.dir)
+    const stamp = readBoardFilesStamp(input.dir)
     const existing = this.entries.get(input.dir)
     if (existing !== undefined) {
       if (

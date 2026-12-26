@@ -9,8 +9,8 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
+import { fitMessages, fitMessagesNewest } from '@host/persistence'
 import { addressText } from './roster/validation.ts'
-import { fitMessages, fitMessagesNewest } from './storage/fs-store.ts'
 import {
   postsFromMessages,
   type BoardReadView,

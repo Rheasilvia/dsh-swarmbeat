@@ -1,9 +1,7 @@
 import { join } from 'node:path'
+import { BoardEventsLog, BoardLog, BoardStorageError, BoardWriterLease } from '@host/persistence'
 import { ChannelRegistry } from './messaging/channels.ts'
-import { BoardStorageError } from './diagnostics.ts'
-import { BoardEventsLog } from './storage/events-log.ts'
 import { RequestIdIndex } from './messaging/idempotency.ts'
-import { BoardLog } from './storage/log.ts'
 import type { BoardRateLimiter } from './messaging/rate-limiter.ts'
 import { sharedRateLimiter } from './messaging/rate-limiter.ts'
 import { BoardReceiptStore } from './messaging/receipts.ts'
@@ -13,7 +11,6 @@ import { BoardStageStore } from './stage/store.ts'
 import { collectAcceptedEvidence } from './tasks/verdicts.ts'
 import { BoardTaskStore } from './tasks/store.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
-import { BoardWriterLease } from './storage/writer-lock.ts'
 import { findCurrentRoundStartSeq } from './messaging/posting.ts'
 import type {
   MemberLifecycleTransition,

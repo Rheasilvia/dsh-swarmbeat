@@ -5,7 +5,7 @@ import type {
   BoardPostRecord,
   BoardRecord,
 } from '@shared'
-import { isPlainObject } from './fs-store.ts'
+import { isPlainObject } from '../runtime/file-io.ts'
 
 export type BoardLogCorruptReason =
   'invalid_utf8' | 'invalid_json' | 'invalid_shape' | 'duplicate_seq' | 'decreasing_seq'
@@ -162,4 +162,12 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
     endsWithNewline,
     hasCorruptChannelHint,
   }
+}
+
+export function isControlRecord(record: BoardRecord): record is BoardControlRecord {
+  return 'control' in record
+}
+
+export function postsFromMessages(messages: readonly BoardRecord[]): readonly BoardPostRecord[] {
+  return messages.filter((record): record is BoardPostRecord => !isControlRecord(record))
 }

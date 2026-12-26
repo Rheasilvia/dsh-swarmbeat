@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
@@ -9,24 +7,28 @@ import {
   SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
-import { isBoardStorageError, readPersistedSwarmStatus, type Board } from '@host/board'
+import type { Board } from '@host/board'
+import { lookupOptionalService } from '@host/dsh-compat'
+import {
+  createSessionExecutorRepository,
+  hasPersistedBoardData,
+  isBoardStorageError,
+  readPersistedSwarmStatus,
+  resolveHostIo,
+  type HostIo,
+} from '@host/persistence'
 import { errorMessage } from '@host/platform'
 import type { SwarmOrchestrator } from '@host/swarm'
-import { ColdBoardCache } from './cold-cache.ts'
+import { ColdBoardCache } from './board-cache.ts'
 import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
   type SwarmPluginConfig,
   type SwarmPluginConfigSource,
 } from '../config.ts'
-import { lookupOptionalService } from '../dsh-compat.ts'
-import {
-  createExecutorPreferenceManager,
-  type ExecutorPreferenceManager,
-} from './executor-preferences.ts'
-import { registerSwarmHttpRoutes, type SwarmLookupProvider } from '../http/index.ts'
-import { resolveHostIo, type HostIo } from './io.ts'
 import { registerSwarmProjection } from '../projection.ts'
+import type { SessionExecutorPort, SwarmLookupProvider } from './ports.ts'
+import { createSessionExecutorService, type SessionExecutorService } from './session-executor.ts'
 import {
   assertUnmountedMemberResumeAllowed,
   enqueueCoordinatorGoal,
@@ -35,7 +37,7 @@ import {
   isSafeSwarmId,
   mountSwarmEntry,
   type SwarmEntry,
-} from './mount.ts'
+} from './swarm-mount.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -55,7 +57,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly teardowns: Array<() => void> = []
   private ioRuntime: HostIo | null = null
   private ownsIo = false
-  private executorPrefs: ExecutorPreferenceManager | null = null
+  private sessionExecutor: SessionExecutorService | null = null
   private disposed = false
 
   constructor(ctx: Context, config: SwarmPluginConfigSource) {
@@ -71,14 +73,21 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     const resolvedIo = resolveHostIo(this.ctx)
     this.ioRuntime = resolvedIo.io
     this.ownsIo = resolvedIo.owned
-    const prefs = createExecutorPreferenceManager(this.ctx, resolvedIo.io, (agent) =>
-      this.isRoot(agent),
+    const executor = createSessionExecutorService(
+      this.ctx,
+      resolvedIo.io.hasProfile()
+        ? {
+            repository: createSessionExecutorRepository(resolvedIo.io),
+            confirmSessionDurable: (agent, signal) =>
+              resolvedIo.io.confirmSessionDurable(agent, signal),
+          }
+        : null,
+      (agent) => this.isRoot(agent),
     )
-    this.executorPrefs = prefs
+    this.sessionExecutor = executor
     this.teardowns.push(
-      () => prefs.dispose(),
+      () => executor.dispose(),
       registerSwarmProjection(this.ctx),
-      registerSwarmHttpRoutes(this.ctx, this),
       this.ctx.on('agent/created', async ({ agent, source }) => {
         let isRoot: boolean
         try {
@@ -122,7 +131,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (!isSafeSwarmId(swarmId)) return null
     const trimmed = swarmId.trim()
     const dir = resolveSwarmRootDir(this.cfg, trimmed)
-    if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
+    if (!hasPersistedBoardData(dir)) {
       this.cold.delete(dir)
       return null
     }
@@ -154,11 +163,8 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     return swarmId !== undefined ? (this.swarms.get(swarmId)?.orchestrator ?? null) : null
   }
 
-  handleExecutorRequest(request: Request): Promise<Response> {
-    return (
-      this.executorPrefs?.handleRequest(request) ??
-      Promise.resolve(Response.json({ error: 'Executor' }, { status: 503 }))
-    )
+  getSessionExecutor(): SessionExecutorPort | null {
+    return this.sessionExecutor
   }
 
   assertRootSessionForSettings(agent: Agent): void {
@@ -315,8 +321,8 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       rootAgent,
       autoRehydrate: options.autoRehydrate === true,
       getExecutorModelConfig: () => {
-        if (this.executorPrefs === null) throw new Error('Executor settings are unavailable')
-        return this.executorPrefs.lookup(rootAgent)
+        if (this.sessionExecutor === null) throw new Error('Executor settings are unavailable')
+        return this.sessionExecutor.lookup(rootAgent)
       },
       isInactiveRoot: () => this.isInactive(rootAgent),
       onChildRegistered: (childId) => {
@@ -375,7 +381,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       }
     }
     for (const entry of this.swarms.values()) this.closeEntry(entry)
-    this.executorPrefs = null
+    this.sessionExecutor = null
     if (this.ownsIo && this.ioRuntime !== null) {
       void this.ioRuntime.dispose()
     }

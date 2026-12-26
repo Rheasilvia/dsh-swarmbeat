@@ -4,9 +4,7 @@ import {
   type SwarmChannelInfo,
   type SwarmMemberRecord,
 } from '@shared'
-import { byteLength } from '../storage/fs-store.ts'
-import { BoardStorageError } from '../diagnostics.ts'
-import type { BoardLog } from '../storage/log.ts'
+import { BoardStorageError, byteLength, type BoardLog } from '@host/persistence'
 import type { BoardRoster } from '../roster/store.ts'
 import {
   isControlRecord,

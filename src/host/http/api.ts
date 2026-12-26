@@ -4,17 +4,13 @@ import { listDshSettingsModels } from '@host/adapter'
 import { isBoardStorageError, type Board, type ReadBoardOptions } from '@host/board'
 import { errorMessage } from '@host/platform'
 import type { BoardPostKind, BoardSearchDirection } from '@shared'
-import type { SwarmOrchestrator } from '@host/swarm'
+import type { SwarmLookupProvider } from '../service/index.ts'
+import { createExecutorRoute } from './executor.ts'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
 import { lookupBoard } from './sse-protocol.ts'
 import { jsonResponse, serveStageContent } from './stage-content.ts'
 
-export interface SwarmLookupProvider {
-  getSwarm(swarmId?: string | null): SwarmOrchestrator | null
-  getBoard?(swarmId?: string | null): Board | null
-  onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void
-  handleExecutorRequest?(request: Request): Promise<Response>
-}
+export type { SwarmLookupProvider }
 
 export interface SwarmHttpRouteOptions {
   readonly heartbeatIntervalMs?: number
@@ -207,14 +203,7 @@ export function registerSwarmHttpRoutes(
           return jsonResponse({ error: 'Model catalog is unavailable.' }, request.method, 503)
         }
       }),
-      {
-        path: '/api/agy-swarm/executor',
-        methods: ['GET', 'HEAD', 'POST'],
-        requestBody: 'buffered',
-        fetch: (request: Request) =>
-          provider.handleExecutorRequest?.(request) ??
-          Promise.resolve(jsonResponse({ error: 'Executor' }, 'GET', 503)),
-      },
+      createExecutorRoute(() => provider.getSessionExecutor?.() ?? null),
       createDirectReadOnlyRoute('/api/agy-swarm/events', (request, url) =>
         sseHub.handleRequest(request, url),
       ),

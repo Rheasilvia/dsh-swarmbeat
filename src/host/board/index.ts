@@ -1,20 +1,25 @@
-import { Board } from './board.ts'
 import {
   BoardEventsLog,
-  EVENTS_CHECKPOINT_INTERVAL,
-  type BoardEventsPage,
-} from './storage/events-log.ts'
-import { BoardTaskStore } from './tasks/store.ts'
-import {
   BoardStorageError,
   buildBoardDiagnostic,
+  EVENTS_CHECKPOINT_INTERVAL,
+  inspectPersistedSwarmMemberBySession,
+  inspectPersistedSwarmStatus,
   isBoardStorageError,
+  readPersistedSwarmStatus,
   type BoardDiagnostic,
   type BoardDiagnosticCode,
   type BoardDiagnosticFileCategory,
-} from './diagnostics.ts'
-import type { BoardLogDiagnostics } from './storage/log.ts'
-import type { BoardLogCorruptReason, BoardLogCorruptSegment } from './storage/log-parser.ts'
+  type BoardEventsPage,
+  type BoardLogCorruptReason,
+  type BoardLogCorruptSegment,
+  type BoardLogDiagnostics,
+  type PersistedSwarmMemberLookup,
+  type PersistedSwarmStatus,
+  type PersistedSwarmStatusReport,
+} from '@host/persistence'
+import { Board } from './board.ts'
+import { BoardTaskStore } from './tasks/store.ts'
 import type { UpsertStageArtifactInput, UpsertStageArtifactResult } from './stage/store.ts'
 import {
   RateLimiter,
@@ -22,14 +27,7 @@ import {
   type RateLimitDecision,
   type RateLimiterOptions,
 } from './messaging/rate-limiter.ts'
-import {
-  inspectPersistedSwarmMemberBySession,
-  inspectPersistedSwarmStatus,
-  readPersistedSwarmStatus,
-  type MountRecoveryReport,
-  type PersistedSwarmMemberLookup,
-  type PersistedSwarmStatusReport,
-} from './storage/recovery.ts'
+import type { MountRecoveryReport } from './roster/recovery.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -44,7 +42,6 @@ import type {
   BoardOptions,
   BoardSnapshot,
   MemberMetadataPatch,
-  PersistedSwarmStatus,
   ReadBoardOptions,
   ReadBoardResult,
 } from './types.ts'

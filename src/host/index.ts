@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { DshAgentAdapter, type DshAdapterRuntime, type DshAgentAdapterOptions } from '@host/adapter'
+import { HostIoService } from '@host/persistence'
 import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
@@ -10,17 +11,13 @@ import {
   type SwarmVolatilePluginConfig,
   type SwarmVolatileRef,
 } from './config.ts'
-import {
-  registerSwarmHttpRoutes,
-  type SwarmHttpRouteOptions,
-  type SwarmLookupProvider,
-} from './http/index.ts'
+import { registerSwarmHttpRoutes, type SwarmHttpRouteOptions } from './http/index.ts'
 import {
   buildSwarmToolsForMember,
   type BuildSwarmToolsOptions,
   type MemberToolSet,
 } from './plugins/tool-definitions.ts'
-import { AgySwarmService, HostIoService } from './service/index.ts'
+import { AgySwarmService, type SwarmLookupProvider } from './service/index.ts'
 
 export {
   AgySwarmService,
@@ -51,4 +48,8 @@ export const Config = SwarmPluginConfigSchema
 export function apply(ctx: Context, config: SwarmPluginConfigSource): void {
   ctx.plugin(HostIoService)
   ctx.plugin(AgySwarmService, config)
+  ctx.inject(['agySwarm'], (scope) => {
+    const disposeRoutes = registerSwarmHttpRoutes(scope, scope.agySwarm)
+    scope.effect(() => disposeRoutes)
+  })
 }

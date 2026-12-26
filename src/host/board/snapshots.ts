@@ -14,8 +14,8 @@ import {
   type SwarmProjectionSnapshot,
   type SwarmStatusSnapshot,
 } from '@shared'
+import { lastPostOfMember, readJson } from '@host/persistence'
 import { writeJsonAtomic } from '@host/platform'
-import { readJson } from './storage/fs-store.ts'
 import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import {
   postsFromMessages,
@@ -25,7 +25,6 @@ import {
   type MutableMemberRecord,
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './messaging/channels.ts'
-import { lastPostOfMember } from './storage/log.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
 import { copyDefined } from './roster/hydration.ts'
 

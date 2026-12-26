@@ -1,7 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BoardEventCutPhase, BoardEventRecord, BoardPostRecord } from '@shared'
-import { appendJsonLine, nowIso } from './fs-store.ts'
+import { appendJsonLine, nowIso, readJsonLines } from '../runtime/file-io.ts'
 
 export const EVENTS_CHECKPOINT_INTERVAL = 250
 
@@ -43,9 +42,7 @@ export class BoardEventsLog {
   }
 
   #load(): void {
-    if (!existsSync(this.filePath)) return
-    const raw = readFileSync(this.filePath, 'utf8')
-    const lines = raw.split(/\r?\n/u)
+    const lines = readJsonLines(this.filePath)
     for (const line of lines) {
       const trimmed = line.trim()
       if (trimmed.length === 0) continue

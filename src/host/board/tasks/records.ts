@@ -12,9 +12,7 @@ import {
   type TaskRecord,
   type TaskThread,
 } from '@shared'
-import { BoardStorageError } from '../diagnostics.ts'
-import type { BoardEventsLog } from '../storage/events-log.ts'
-import { nowIso } from '../storage/fs-store.ts'
+import { BoardStorageError, nowIso, type BoardEventsLog } from '@host/persistence'
 
 export interface PendingTaskEvent extends BoardEventRecord {
   readonly prev_task?: TaskRecord

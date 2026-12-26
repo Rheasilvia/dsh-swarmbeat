@@ -93,6 +93,17 @@ module.exports = {
       },
     },
     {
+      name: 'host-persistence-entrypoint-boundary',
+      comment:
+        'Only src/host/persistence/index.ts is public; internal storage, log, and SQLite modules are private to src/host/persistence/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/persistence/' },
+      to: {
+        path: '^src/host/persistence/',
+        pathNot: '^src/host/persistence/index\\.ts$',
+      },
+    },
+    {
       name: 'host-board-entrypoint-boundary',
       comment:
         'Only src/host/board/index.ts is public; internal modules are private to src/host/board/.',
@@ -156,7 +167,7 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|board|wake|workspace|swarm|adapter|http|service)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter|http|service)/index\\.ts$',
       },
     },
     {
@@ -181,12 +192,62 @@ module.exports = {
       },
     },
     {
+      name: 'host-engines-dag-persistence',
+      comment:
+        'Host persistence layer may depend only on shared, platform, dsh-compat, Node built-ins, and external runtime types, never domain engines or outer host layers.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/' },
+      to: {
+        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
+      },
+    },
+    {
+      name: 'host-persistence-internal-dag-runtime',
+      comment:
+        'Persistence runtime primitives must not depend on upper codecs or repositories sublayers.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/runtime/' },
+      to: { path: '^src/host/persistence/(codecs|repositories)/' },
+    },
+    {
+      name: 'host-persistence-internal-dag-codecs',
+      comment:
+        'Persistence codecs may depend on runtime primitives, never on concrete repositories.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/codecs/' },
+      to: { path: '^src/host/persistence/repositories/' },
+    },
+    {
       name: 'host-engines-dag-board',
       comment:
-        'Host board engine may depend only on shared and platform, never wake, workspace, swarm, or outer host modules.',
+        'Host board engine may depend only on shared, platform, and persistence, never wake, workspace, swarm, or outer host modules.',
       severity: 'error',
       from: { path: '^src/host/board/' },
       to: { path: `^src/host/(wake|workspace|swarm)/|${HOST_OUTER}` },
+    },
+    {
+      name: 'host-service-no-io-or-http-direct',
+      comment:
+        'Host application service layer must not import node:fs, node:sqlite, or src/host/http/; inbound adapters depend inward on service ports and all storage I/O routes through @host/persistence.',
+      severity: 'error',
+      from: { path: '^src/host/service/' },
+      to: { path: '^node:(fs|fs/promises|sqlite)$|^src/host/http/' },
+    },
+    {
+      name: 'host-service-executor-pure-ports',
+      comment:
+        'Session executor use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
+      severity: 'error',
+      from: { path: '^src/host/service/session-executor\\.ts$' },
+      to: { path: '^src/host/persistence/' },
+    },
+    {
+      name: 'host-http-no-persistence-direct',
+      comment:
+        'Host HTTP transport layer must not import persistence or node:sqlite directly; go through SwarmLookupProvider and Board facades.',
+      severity: 'error',
+      from: { path: '^src/host/http/' },
+      to: { path: '^src/host/persistence/|^node:sqlite$' },
     },
     {
       name: 'host-engines-dag-workspace',

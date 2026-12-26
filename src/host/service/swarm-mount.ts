@@ -12,7 +12,7 @@ import {
   DshAgentAdapter,
   type DshAdapterRuntime,
 } from '@host/adapter'
-import { inspectPersistedSwarmMemberBySession } from '@host/board'
+import { inspectPersistedSwarmMemberBySession } from '@host/persistence'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {

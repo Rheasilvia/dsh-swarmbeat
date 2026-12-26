@@ -13,10 +13,9 @@ import {
   type SwarmPromptSuggestionView,
   type SwarmStallAlert,
 } from '@shared'
+import { loadValidatedBoardMetadata, nowIso } from '@host/persistence'
 import { writeJsonAtomic } from '@host/platform'
-import { nowIso } from '../storage/fs-store.ts'
-import { loadValidatedBoardMetadata } from './metadata.ts'
-import { recoverRosterOnMount, type MountRecoveryReport } from '../storage/recovery.ts'
+import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
 import {
   buildCreatedMemberRecord,
   buildRuntimeStatePayload,

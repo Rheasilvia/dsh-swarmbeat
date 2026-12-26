@@ -1,8 +1,12 @@
-export {
-  HostIoService,
-  resolveHostIo,
-  runSqliteTx,
-  type HostIo,
-  type SqliteWriteOptions,
-} from './io.ts'
+export type {
+  SaveSessionExecutorInput,
+  SessionExecutorOutcome,
+  SessionExecutorPort,
+  SessionExecutorRepositoryPort,
+  SessionExecutorRuntimePorts,
+  SessionExecutorSnapshot,
+  SessionExecutorValidator,
+  SwarmLookupProvider,
+} from './ports.ts'
 export { AgySwarmService } from './service.ts'
+export { createSessionExecutorService, type SessionExecutorService } from './session-executor.ts'
