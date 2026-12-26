@@ -88,7 +88,7 @@ async function run() {
         'The board button covers the coordinator waiting status',
       )
     }
-    assert.equal(await page.getByTestId('swarm-slot-error-fallback').count(), 0)
+    assert.equal(await page.getByText(/Swarm view failed to render|Swarm 视图渲染失败/).count(), 0)
     await page.screenshot({
       path: join(output, step + '.png'),
       animations: 'disabled',

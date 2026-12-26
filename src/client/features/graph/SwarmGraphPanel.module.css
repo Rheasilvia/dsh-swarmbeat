@@ -18,18 +18,20 @@
   box-sizing: border-box;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   color: var(--swarm-label-2);
   cursor: pointer;
   padding: 0;
 }
 
-.transportBtn:hover:not(:disabled) {
+.transportBtn:hover:not(:disabled),
+.resetBtn:hover:not(:disabled) {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
 
-.transportBtn:disabled {
+.transportBtn:disabled,
+.resetBtn:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -50,7 +52,7 @@
   box-sizing: border-box;
   padding: 0 9px;
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   color: var(--swarm-label-2);
   font-size: 11px;
   font-weight: 600;
@@ -59,7 +61,7 @@
 
 .liveBtn[aria-pressed='true'] {
   border-color: var(--swarm-success);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .liveDot {
@@ -109,7 +111,7 @@
 .modeBtn[aria-pressed='true'] {
   background: var(--swarm-surface-2);
   color: var(--swarm-label-1);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--swarm-elevation-xs);
 }
 
 .switchBtn {
@@ -166,7 +168,7 @@
   padding: 0 6px;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   color: var(--swarm-label-2);
   font-size: 11px;
   cursor: pointer;
@@ -180,20 +182,10 @@
   padding: 0 8px;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   color: var(--swarm-label-2);
   font-size: 11px;
   cursor: pointer;
-}
-
-.resetBtn:hover:not(:disabled) {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
-}
-
-.resetBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .previewEmpty {

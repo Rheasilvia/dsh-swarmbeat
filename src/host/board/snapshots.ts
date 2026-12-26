@@ -14,9 +14,9 @@ import {
   type SwarmProjectionSnapshot,
   type SwarmStatusSnapshot,
 } from '@shared'
+import { lastPostOfMember, readJson } from '@host/persistence'
 import { writeJsonAtomic } from '@host/platform'
-import { readJson } from './fs-store.ts'
-import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status.ts'
 import {
   postsFromMessages,
   summarizePostText,
@@ -24,10 +24,9 @@ import {
   type BoardSnapshot,
   type MutableMemberRecord,
 } from './types.ts'
-import { homeChannelOfMember, listChannelInfos } from './channels.ts'
-import { lastPostOfMember } from './log.ts'
+import { homeChannelOfMember, listChannelInfos } from './messaging/channels.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
-import { copyDefined } from './roster-hydration.ts'
+import { copyDefined } from './roster/hydration.ts'
 
 const MEMBER_VIEW_OPTIONAL_KEYS = [
   'thread_id',
@@ -127,28 +126,39 @@ function buildMemberView(
   }
 }
 
-export function buildStatusSnapshot(state: BoardReadView): SwarmStatusSnapshot {
+function buildMembersSummary(state: BoardReadView) {
   const allMembers = [...state.membersMap.values()]
-  const killedCount = allMembers.filter((m) => m.killed).length
   const posts = postsFromMessages(state.records)
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
-  const rows: SwarmMemberView[] = allMembers
-    .filter((m) => !m.killed)
-    .map((m) => buildMemberView(state, m, posts, decoratedCache))
+  const members = allMembers.map((m) => buildMemberView(state, m, posts, decoratedCache))
+  const live = members.filter((m) => !m.killed)
+  const killed = allMembers.length - live.length
+  return {
+    allMembers,
+    posts,
+    members,
+    live,
+    killed,
+    counts: {
+      members: allMembers.length,
+      live: live.length,
+      waiting: live.filter((r) => r.state === 'waiting').length,
+      working: live.filter((r) => r.state === 'working').length,
+      killed,
+    },
+  }
+}
+
+export function buildStatusSnapshot(state: BoardReadView): SwarmStatusSnapshot {
+  const { live, killed, counts } = buildMembersSummary(state)
   return {
     title: state.title,
     head: state.head,
     tail_from_seq: state.head,
     finished: state.finished,
-    killedCount,
-    counts: {
-      members: allMembers.length,
-      live: rows.length,
-      waiting: rows.filter((row) => row.state === 'waiting').length,
-      working: rows.filter((row) => row.state === 'working').length,
-      killed: killedCount,
-    },
-    members: rows,
+    killedCount: killed,
+    counts,
+    members: live,
   }
 }
 
@@ -215,12 +225,8 @@ export function buildBoardSnapshot(state: BoardReadView): BoardSnapshot {
 }
 
 export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSnapshot {
-  const allMembers = [...state.membersMap.values()]
-  const visible = postsFromMessages(state.records)
+  const { allMembers, posts: visible, members, counts } = buildMembersSummary(state)
   const latest = visible[visible.length - 1]
-  const decoratedCache = new Map<number, DecoratedBoardMessage>()
-  const members = allMembers.map((m) => buildMemberView(state, m, visible, decoratedCache))
-  const live = members.filter((m) => !m.killed)
   const roundStartSeq = state.roundStartSeq ?? 0
   const hasLiveMonitor = allMembers.some(
     (m) => !m.killed && m.retired !== true && isMonitorMember(m),
@@ -231,13 +237,7 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     head: state.head,
     ...(roundStartSeq > 0 ? { round_start_seq: roundStartSeq } : {}),
     finished: state.finished,
-    counts: {
-      members: allMembers.length,
-      live: live.length,
-      waiting: live.filter((r) => r.state === 'waiting').length,
-      working: live.filter((r) => r.state === 'working').length,
-      killed: allMembers.length - live.length,
-    },
+    counts,
     members,
     channels: listChannelInfos(state.channelsMap, state.membersMap),
     latest_post:

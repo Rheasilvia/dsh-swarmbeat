@@ -25,7 +25,7 @@
 }
 
 .root:focus-visible {
-  border-radius: var(--dsw-radius-sm, 4px);
+  border-radius: var(--swarm-radius-sm);
 }
 
 .chevron {

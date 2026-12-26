@@ -3,7 +3,7 @@ import {
   SWARM_RESERVED_CHANNELS,
   SWARM_RESERVED_NAMES,
 } from './constants.ts'
-import { seesAllChannels, type RoleTargetMember } from './role-policy.ts'
+import { seesAllChannels, type RoleTargetMember } from './roles.ts'
 
 const NAME_CHAR_PATTERN = /^[\p{L}\p{N}_-]$/u
 const NAME_START_CHAR_PATTERN = /^[\p{L}\p{N}]$/u
@@ -121,7 +121,7 @@ function transformInlineCode(line: string, mode: 'strip' | 'mask'): string {
   return result
 }
 
-function transformCode(text: string, mode: 'strip' | 'mask'): string {
+function transformCode(text: string, mode: 'strip' | 'mask' | 'fences'): string {
   const lines = text.split('\n')
   let activeFence: string | null = null
   const out: string[] = []
@@ -131,16 +131,16 @@ function transformCode(text: string, mode: 'strip' | 'mask'): string {
       if (isFenceClose(line, activeFence)) {
         activeFence = null
       }
-      out.push(mode === 'mask' ? '\0'.repeat(line.length) : '')
+      if (mode !== 'fences') out.push(mode === 'mask' ? '\0'.repeat(line.length) : '')
       continue
     }
     const fence = isFenceStart(line)
     if (fence !== null) {
       activeFence = fence
-      out.push(mode === 'mask' ? '\0'.repeat(line.length) : '')
+      if (mode !== 'fences') out.push(mode === 'mask' ? '\0'.repeat(line.length) : '')
       continue
     }
-    out.push(transformInlineCode(line, mode))
+    out.push(mode === 'fences' ? line : transformInlineCode(line, mode))
   }
 
   return out.join('\n')
@@ -148,6 +148,10 @@ function transformCode(text: string, mode: 'strip' | 'mask'): string {
 
 export function stripCode(text: string): string {
   return transformCode(text, 'strip')
+}
+
+export function stripFencedCode(text: string): string {
+  return transformCode(text.replace(/\r\n/gu, '\n'), 'fences')
 }
 
 interface TextRune {
@@ -211,69 +215,39 @@ export function parseMentions(text: string, options: ParseMentionsOptions = {}):
     const lastRune = chars[end - 1]
     if (lastRune === undefined) continue
     const rawName = text.slice(startRune.start, lastRune.end).toLowerCase()
+    idx = end - 1
 
     if (sharp) {
       if (rawName === 'main') {
         ordered.push({ type: 'main-channel', value: 'main' })
-        idx = end - 1
-        continue
+      } else if (CHANNEL_NAME_PATTERN.test(rawName) && rawName !== 'all' && rawName !== 'here') {
+        if (channelNames.has(rawName) || options.acceptUnknownChannels === true) {
+          channels.push(rawName)
+          ordered.push({ type: 'channel', value: rawName })
+        } else {
+          const unknownChannel = `#${rawName}`
+          unknown.push(unknownChannel)
+          ordered.push({ type: 'unknown', value: unknownChannel })
+        }
       }
-      if (!CHANNEL_NAME_PATTERN.test(rawName) || rawName === 'all' || rawName === 'here') {
-        idx = end - 1
-        continue
-      }
-      if (channelNames.has(rawName) || options.acceptUnknownChannels === true) {
-        channels.push(rawName)
-        ordered.push({ type: 'channel', value: rawName })
-      } else {
-        const unknownChannel = `#${rawName}`
-        unknown.push(unknownChannel)
-        ordered.push({ type: 'unknown', value: unknownChannel })
-      }
-      idx = end - 1
       continue
     }
 
-    if (inCode) {
-      idx = end - 1
-      continue
-    }
-
-    if (isNonMentionSuffix(rawName, chars, end)) {
-      idx = end - 1
-      continue
-    }
+    if (inCode || isNonMentionSuffix(rawName, chars, end)) continue
 
     if (rawName === 'all') {
       all = true
       ordered.push({ type: 'all', value: 'all' })
-      idx = end - 1
-      continue
-    }
-
-    if (rosterNames.has(rawName)) {
+    } else if (rosterNames.has(rawName) || matchGroupMembers(rawName, rosterNames).length > 0) {
       names.push(rawName)
       ordered.push({ type: 'name', value: rawName })
-      idx = end - 1
-      continue
-    }
-
-    const isGroup = matchGroupMembers(rawName, rosterNames).length > 0
-    if (isGroup) {
-      names.push(rawName)
-      ordered.push({ type: 'name', value: rawName })
-      idx = end - 1
-      continue
-    }
-
-    if (PLACEHOLDER_SET.has(rawName)) {
+    } else if (PLACEHOLDER_SET.has(rawName)) {
       placeholders.push(rawName)
       ordered.push({ type: 'placeholder', value: rawName })
     } else {
       unknown.push(rawName)
       ordered.push({ type: 'unknown', value: rawName })
     }
-    idx = end - 1
   }
 
   return {
@@ -303,58 +277,39 @@ export function matchGroupMembers(
   return matches
 }
 
-function baseNameOf(name: string): string {
-  return name.replace(GROUP_MEMBER_TAIL_PATTERN, '')
-}
-
 export function addressesMember(
   parsed: Pick<ParsedMentions, 'names' | 'all'> | null | undefined,
   member: MentionTargetMember | null | undefined,
 ): boolean {
-  if (parsed === null || parsed === undefined || member === null || member === undefined) {
-    return false
-  }
+  if (!parsed || !member) return false
   if (parsed.all) return true
   const lower = member.name.toLowerCase()
-  const base = baseNameOf(lower)
-  if (parsed.names.includes(lower)) return true
-  if (base.length > 0 && parsed.names.includes(base)) return true
-  return false
+  const base = lower.replace(GROUP_MEMBER_TAIL_PATTERN, '')
+  return parsed.names.includes(lower) || (base.length > 0 && parsed.names.includes(base))
 }
 
 export function addressesChannel(
   parsed: ParsedMentions | null | undefined,
   member: MentionTargetMember | null | undefined,
 ): boolean {
-  if (
-    parsed === null ||
-    parsed === undefined ||
-    member === null ||
-    member === undefined ||
-    parsed.channels.length === 0
-  ) {
-    return false
-  }
+  if (!parsed || !member || parsed.channels.length === 0) return false
   if (seesAllChannels(member)) return true
   const subscribed = new Set((member.channels ?? []).map((ch) => ch.toLowerCase()))
   return parsed.channels.some((ch) => subscribed.has(ch.toLowerCase()))
 }
 
-function isReservedMemberName(name: string): boolean {
+export function isValidMemberName(name: string): boolean {
   const lower = name.toLowerCase()
   return (
-    (SWARM_RESERVED_NAMES as readonly string[]).includes(lower) || lower.startsWith('coordinator-')
+    WORKER_NAME_PATTERN.test(name) &&
+    !(SWARM_RESERVED_NAMES as readonly string[]).includes(lower) &&
+    !lower.startsWith('coordinator-')
   )
 }
 
-export function isValidMemberName(name: string): boolean {
-  return WORKER_NAME_PATTERN.test(name) && !isReservedMemberName(name)
-}
-
-function isReservedChannelName(name: string): boolean {
-  return (SWARM_RESERVED_CHANNELS as readonly string[]).includes(name.toLowerCase())
-}
-
 export function isValidChannelName(name: string): boolean {
-  return CHANNEL_NAME_PATTERN.test(name) && !isReservedChannelName(name)
+  return (
+    CHANNEL_NAME_PATTERN.test(name) &&
+    !(SWARM_RESERVED_CHANNELS as readonly string[]).includes(name.toLowerCase())
+  )
 }

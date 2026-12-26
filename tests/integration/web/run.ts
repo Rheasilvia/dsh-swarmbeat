@@ -14,6 +14,7 @@ import { verifyFeedback } from './feedback.ts'
 import { listen } from './provider.ts'
 import { verifyRolesAndVerdicts } from './role-verdict.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
+import { verifyBlankSettings, verifySettingsRuntime } from './settings.ts'
 
 const [cliArg, tarArg, outArg, revision] = process.argv.slice(2)
 assert(
@@ -89,7 +90,7 @@ async function run() {
   const plugin = (action: string, target: string) =>
     invoke('plugin', '--profile', 'web', action, target)
 
-  async function start(page: Page) {
+  async function start(page: Page): Promise<string> {
     assert(!interrupted, 'Run interrupted')
     const child = spawn(
       executable,
@@ -122,6 +123,7 @@ async function run() {
     await page.goto(url)
     const { button } = view(page)
     await button('Plugins').waitFor()
+    return url
   }
 
   browser = await chromium.launch({
@@ -144,7 +146,7 @@ async function run() {
   tab.on('pageerror', (e) => errors.push(e.name))
   async function record(step: string) {
     assert.deepEqual(errors, [])
-    assert.equal(await tab.getByTestId('swarm-slot-error-fallback').count(), 0)
+    assert.equal(await tab.getByText(/Swarm view failed to render|Swarm 视图渲染失败/).count(), 0)
     await tab.screenshot({ path: join(output, step + '.png'), animations: 'disabled' })
     steps.push(step)
     console.log('OK', step)
@@ -163,17 +165,31 @@ async function run() {
   checkArchiveSource(source.dependencies['dsh-swarmbeat'], tarball)
   report['plugin'] = manifest
   console.log({ version, manifest, sha256 })
+  const settingsEvidence: Record<string, unknown> = {}
+  report['settings'] = settingsEvidence
   await start(tab)
-  await startReview(tab, workspace, provider, record)
+  await startReview(tab, workspace, provider, record, () =>
+    verifyBlankSettings(tab, dshHome, output, settingsEvidence),
+  )
   await review(tab, provider, record)
   await toggle(tab, record)
   await tab.goto('about:blank')
   await stopHost()
-  await start(tab)
+  const restartedUrl = await start(tab)
   await history(tab, provider, record)
   await record('second-round')
   report['feedback'] = await verifyFeedback(tab, provider, workspace, output)
   await verifyRolesAndVerdicts(tab, provider, workspace, output, report)
+  await verifySettingsRuntime(
+    tab,
+    browser,
+    restartedUrl,
+    provider,
+    workspace,
+    dshHome,
+    output,
+    settingsEvidence,
+  )
   await tab.goto('about:blank')
   await stopHost()
   plugin('remove', 'dsh-swarmbeat')

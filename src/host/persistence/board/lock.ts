@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto'
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { canonicalizePath, writeJsonAtomic } from '@host/platform'
+import { BoardStorageError } from '../core/diagnostics.ts'
+import { ensureDir, isPlainObject, nowIso, readJsonStrict } from '../core/files.ts'
+
+interface LockPayload {
+  readonly ownerId: string
+  readonly pid: number
+  readonly hostname?: string
+  readonly startedAt: string
+}
+
+const ACTIVE_WRITABLE_OWNERS = new Map<string, BoardWriterLease>()
+const LOCAL_HOSTNAME = hostname()
+
+function parseLockPayload(raw: string): LockPayload | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    if (
+      typeof record['ownerId'] !== 'string' ||
+      record['ownerId'].length === 0 ||
+      typeof record['pid'] !== 'number' ||
+      !Number.isInteger(record['pid']) ||
+      record['pid'] <= 0
+    ) {
+      return null
+    }
+    return {
+      ownerId: record['ownerId'],
+      pid: record['pid'],
+      ...(typeof record['hostname'] === 'string' ? { hostname: record['hostname'] } : {}),
+      startedAt: typeof record['startedAt'] === 'string' ? record['startedAt'] : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === 'EPERM'
+  }
+}
+
+function lockErr(code: 'board_locked' | 'unreadable_file', msg: string): never {
+  throw new BoardStorageError(code, 'lock', msg)
+}
+
+function readExistingLock(
+  lockPath: string,
+): { readonly raw: string; readonly payload: LockPayload | null } | null {
+  try {
+    const raw = readFileSync(lockPath, 'utf8')
+    return { raw, payload: parseLockPayload(raw) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    lockErr('unreadable_file', 'Cannot read board writer lock file.')
+  }
+}
+
+function writeLockExclusive(lockPath: string, payload: LockPayload): void {
+  const fd = openSync(lockPath, 'wx')
+  try {
+    writeFileSync(fd, JSON.stringify(payload), 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export class BoardWriterLease {
+  readonly canonicalDir: string
+  readonly lockPath: string
+  readonly ownerId: string
+  #released = false
+
+  private constructor(canonicalDir: string, lockPath: string, ownerId: string) {
+    this.canonicalDir = canonicalDir
+    this.lockPath = lockPath
+    this.ownerId = ownerId
+  }
+
+  static acquire(dir: string): BoardWriterLease {
+    const canonicalDir = canonicalizePath(dir)
+    if (ACTIVE_WRITABLE_OWNERS.has(canonicalDir)) {
+      lockErr(
+        'board_locked',
+        'Board is already locked by an active writable instance in this process.',
+      )
+    }
+
+    ensureDir(dir)
+    const lockPath = join(canonicalDir, '.writer.lock')
+    const ownerId = randomUUID()
+    const payload: LockPayload = {
+      ownerId,
+      pid: process.pid,
+      hostname: LOCAL_HOSTNAME,
+      startedAt: nowIso(),
+    }
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        writeLockExclusive(lockPath, payload)
+        const lease = new BoardWriterLease(canonicalDir, lockPath, ownerId)
+        ACTIVE_WRITABLE_OWNERS.set(canonicalDir, lease)
+        return lease
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          lockErr('unreadable_file', 'Cannot acquire board writer lock file.')
+        }
+        const existing = readExistingLock(lockPath)
+        if (existing === null) continue
+        const lockHost = existing.payload?.hostname
+        const sameHost = lockHost === undefined || lockHost === LOCAL_HOSTNAME
+        const alive = existing.payload === null || !sameHost || isProcessAlive(existing.payload.pid)
+        if (alive) {
+          lockErr('board_locked', 'Board is currently locked by another active writable process.')
+        }
+        const recheck = readExistingLock(lockPath)
+        if (recheck !== null && recheck.raw === existing.raw) {
+          try {
+            unlinkSync(lockPath)
+          } catch (unlinkError) {
+            if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') {
+              lockErr('board_locked', 'Failed to clear stale board writer lock.')
+            }
+          }
+        }
+      }
+    }
+
+    lockErr('board_locked', 'Board is currently locked by another active writable instance.')
+  }
+
+  assertHeld(): void {
+    if (this.#released) lockErr('board_locked', 'Board writer lease has already been released.')
+    const existing = readExistingLock(this.lockPath)
+    if (existing?.payload?.ownerId !== this.ownerId) {
+      lockErr('board_locked', 'Board writer lease ownership was lost.')
+    }
+  }
+
+  release(): void {
+    if (this.#released) return
+    this.#released = true
+    if (ACTIVE_WRITABLE_OWNERS.get(this.canonicalDir) === this) {
+      ACTIVE_WRITABLE_OWNERS.delete(this.canonicalDir)
+    }
+    if (!existsSync(this.lockPath)) return
+    try {
+      const existing = readExistingLock(this.lockPath)
+      if (existing?.payload?.ownerId === this.ownerId) {
+        unlinkSync(this.lockPath)
+      }
+    } catch {
+      return
+    }
+  }
+}
+
+export interface SeqFloorState {
+  readonly floor: number
+  readonly skipped: readonly number[]
+  readonly committed: number
+  readonly hasCommitted: boolean
+}
+
+export function readSeqFloorState(dir: string): SeqFloorState {
+  const result = readJsonStrict<SeqFloorState>(
+    join(dir, 'seq-floor.json'),
+    'seq_floor',
+    (parsed) => {
+      const isNonNegInt = (v: unknown): v is number =>
+        typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+      if (!isPlainObject(parsed)) return null
+      const floor = parsed['floor']
+      const rawCommitted = parsed['committed']
+      const rawSkipped = parsed['skipped']
+      if (
+        !isNonNegInt(floor) ||
+        (rawCommitted !== undefined && !isNonNegInt(rawCommitted)) ||
+        (rawSkipped !== undefined &&
+          (!Array.isArray(rawSkipped) || !rawSkipped.every((n) => isNonNegInt(n) && n > 0)))
+      ) {
+        return null
+      }
+      return {
+        floor,
+        skipped: (rawSkipped as number[] | undefined) ?? [],
+        committed: rawCommitted ?? 0,
+        hasCommitted: rawCommitted !== undefined,
+      }
+    },
+  )
+  return result.found ? result.value : { floor: 0, skipped: [], committed: 0, hasCommitted: false }
+}
+
+export function writeSeqFloorState(
+  dir: string,
+  floor: number,
+  skipped: readonly number[],
+  committed = 0,
+): void {
+  const payload = {
+    floor,
+    ...(committed > 0 ? { committed } : {}),
+    ...(skipped.length > 0 ? { skipped: [...new Set(skipped)].sort((a, b) => a - b) } : {}),
+  }
+  writeJsonAtomic(join(dir, 'seq-floor.json'), payload)
+}

@@ -134,7 +134,7 @@ export class Desktop {
     const baselineKeepalives = this.keepaliveCount
     while (Date.now() < deadline) {
       assert.equal(
-        await page.locator('[data-testid="swarm-board-sync-banner"]').count(),
+        await page.getByRole('status').and(page.locator('[data-stream]')).count(),
         0,
         'Unexpected reconnect banner during quiet period',
       )

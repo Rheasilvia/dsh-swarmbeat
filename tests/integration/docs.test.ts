@@ -228,14 +228,12 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/DETAIL.zh.md',
     'docs/releases.md',
     'docs/releases.zh.md',
-    'docs/fork-evaluation.md',
-    'docs/harbor-evaluation.md',
     'docs/profile-matrix.md',
-    'docs/specs/harbor-evaluation-infrastructure.md',
     'docs/specs/protocol-calibration-285mb.md',
     'docs/specs/reel-stage-ux.md',
     'docs/specs/resilient-board-stream.md',
-    'docs/specs/scheduling-policy-evaluation.md',
+    'docs/adr/0017-explicit-forks-and-transcript-boundaries.md',
+    'docs/adr/0018-harbor-evaluation-architecture-and-adoption-gates.md',
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
     'docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md',
@@ -255,7 +253,6 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/agents/triage-labels.md',
     '.agents/skills/dsh-compatibility/SKILL.md',
     '.agents/skills/dsh-integration-test/SKILL.md',
-    '.agents/skills/harbor-evaluation/SKILL.md',
     '.agents/skills/project-docs/SKILL.md',
     '.agents/skills/release/SKILL.md',
     '.agents/skills/swarm-protocol/SKILL.md',
@@ -310,8 +307,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.3.1') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.3.1')
+  const pkg = z.object({ version: z.literal('0.3.2') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.3.2')
 
   for (const file of readmes) {
     const guide = read(file)

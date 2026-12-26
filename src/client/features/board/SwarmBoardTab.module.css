@@ -66,7 +66,7 @@
 
 .statusBadge[data-finished='true'] {
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .tablist {
@@ -125,7 +125,7 @@
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--dsw-alias-label-primary, currentColor);
+  background: var(--swarm-label-1);
 }
 
 .tabButton:focus-visible {
@@ -170,8 +170,8 @@
   min-width: 24px;
   padding: 4px 10px;
   border: 0.5px solid var(--swarm-border-2);
-  background: var(--dsw-alias-bg-layer-2, transparent);
-  color: var(--swarm-accent);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;

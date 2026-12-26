@@ -1,9 +1,9 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
+import { deriveWorkerSurfaceSummary } from '@client/domain/surface'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnTailWaiting.module.css'
@@ -39,7 +39,6 @@ export function SwarmTurnTailWaiting({
   return (
     <output
       className={cx(tokensCss['swarmTokens'], primitives['row'], primitives['minW0'], css['root'])}
-      data-testid="swarm-turn-tail-waiting"
       aria-live="polite"
     >
       <span className={cx(primitives['inlineRow'], primitives['shrink0'], css['glyph'])}>
@@ -51,7 +50,6 @@ export function SwarmTurnTailWaiting({
       {elapsed !== null ? (
         <span
           className={cx(primitives['shrink0'], primitives['mono'], primitives['tabular'])}
-          data-testid="swarm-turn-tail-elapsed"
           aria-hidden="true"
         >
           {elapsed}

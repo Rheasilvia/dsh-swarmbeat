@@ -5,12 +5,10 @@ import {
   type SwarmMemberView,
   type SwarmProjectionSnapshot,
 } from '@shared'
-import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
-import {
-  colorForBoardAgent,
-  resolveBoardAuthorAppearance,
-  type MemberDisplayRole,
-} from '@client/domain/member-display'
+import { extractLeadingBoardStatusTag, type AnnotatedBoardMessage } from '@client/domain/messages'
+import { colorForBoardAgent, resolveBoardAuthorAppearance } from '@client/domain/members'
+
+export type { AnnotatedBoardMessage }
 
 const LONG_CHAR_THRESHOLD = 320
 const LONG_LINE_THRESHOLD = 6
@@ -24,19 +22,6 @@ export type BoardQuickFilter =
   | { readonly kind: 'checkpoint' }
   | { readonly kind: 'done' }
   | { readonly kind: 'agent'; readonly agent: string }
-
-export interface AnnotatedBoardMessage {
-  readonly message: DecoratedBoardMessage
-  readonly statusTag: '[done]' | '[checkpoint]' | null
-  readonly displayBody: string
-  readonly collapsible: boolean
-  readonly accent: string
-  readonly displayRole: MemberDisplayRole | null
-  readonly killed: boolean
-  readonly lowerAgent: string
-  readonly lowerText: string
-  readonly seqToken: string
-}
 
 export interface BoardMessageFilterCriteria {
   readonly channel: BoardChannelFilter

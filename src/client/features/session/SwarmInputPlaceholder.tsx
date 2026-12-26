@@ -9,9 +9,9 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
   resolvePromptSuggestion,
   type PromptSuggestionSessionDismissal,
-} from '@client/domain/prompt-suggestion'
-import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
-import { cx } from '@client/components/class-names'
+} from '@client/domain/suggestions'
+import { deriveWorkerSurfaceSummary } from '@client/domain/surface'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmInputPlaceholder.module.css'
@@ -47,7 +47,6 @@ export function SwarmInputPlaceholder({
   if (suggestion !== null) {
     return (
       <span
-        data-testid="swarm-input-placeholder"
         data-mode="suggestion"
         data-origin={suggestion.origin}
         data-seq={String(suggestion.seq)}
@@ -58,9 +57,7 @@ export function SwarmInputPlaceholder({
           css['suggestion'],
         )}
       >
-        <span data-testid="swarm-input-suggestion-text" className={primitives['ellipsis']}>
-          {suggestion.text}
-        </span>
+        <span className={primitives['ellipsis']}>{suggestion.text}</span>
         <kbd
           aria-hidden="true"
           className={cx(primitives['shrink0'], primitives['mono'], css['keycap'])}
@@ -75,7 +72,7 @@ export function SwarmInputPlaceholder({
   const mode = resolveInputPlaceholderMode(snapshot)
   if (mode === 'none') return null
   return (
-    <span data-testid="swarm-input-placeholder" data-mode={mode}>
+    <span data-mode={mode}>
       {mode === 'workers-running'
         ? t('input.placeholder.workersRunning')
         : t('input.placeholder.coordinatorWorking')}

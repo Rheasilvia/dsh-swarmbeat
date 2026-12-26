@@ -39,34 +39,34 @@ export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePlu
     enabled: z
       .boolean()
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.enabled)
-      .description('Enable /swarmit and /beat activations in root sessions.')
+      .description('Enable /swarmit activations.')
       .volatile(),
     dataDir: z
       .string()
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir)
-      .description('Directory for newly activated swarm boards and state.')
+      .description('Swarm data directory.')
       .volatile(),
     maxLiveWorkers: z
       .natural()
       .min(SWARM_MAX_LIVE_WORKERS_MIN)
       .max(SWARM_MAX_LIVE_WORKERS_MAX)
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers)
-      .description('Maximum concurrent live workers per swarm (1-32).')
+      .description('Max live workers per swarm (1-32).')
       .volatile(),
     defaultWorkspaceMode: z
       .union([...SWARM_WORKSPACE_MODES])
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode)
-      .description('Default workspace mode for fresh workers omitting workspace.')
+      .description('Default worker workspace mode.')
       .volatile(),
     channels: z
       .boolean()
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.channels)
-      .description('Enable board channels for newly activated swarms.')
+      .description('Enable board channels.')
       .volatile(),
     variant: z
       .union([...SWARM_PROMPT_VARIANTS])
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.variant)
-      .description('Coordinator prompt variant for newly activated swarms.')
+      .description('Coordinator prompt variant.')
       .volatile(),
   })
 
@@ -85,19 +85,15 @@ function unwrapConfigField<T>(value: T | SwarmVolatileRef<T> | undefined, fallba
 }
 
 export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPluginConfig {
+  const read = <K extends keyof SwarmPluginConfig>(key: K): SwarmPluginConfig[K] =>
+    unwrapConfigField(source[key], SWARM_PLUGIN_CONFIG_DEFAULTS[key])
   return {
-    enabled: unwrapConfigField(source.enabled, SWARM_PLUGIN_CONFIG_DEFAULTS.enabled),
-    dataDir: unwrapConfigField(source.dataDir, SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir),
-    maxLiveWorkers: unwrapConfigField(
-      source.maxLiveWorkers,
-      SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers,
-    ),
-    defaultWorkspaceMode: unwrapConfigField(
-      source.defaultWorkspaceMode,
-      SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode,
-    ),
-    channels: unwrapConfigField(source.channels, SWARM_PLUGIN_CONFIG_DEFAULTS.channels),
-    variant: unwrapConfigField(source.variant, SWARM_PLUGIN_CONFIG_DEFAULTS.variant),
+    enabled: read('enabled'),
+    dataDir: read('dataDir'),
+    maxLiveWorkers: read('maxLiveWorkers'),
+    defaultWorkspaceMode: read('defaultWorkspaceMode'),
+    channels: read('channels'),
+    variant: read('variant'),
   }
 }
 

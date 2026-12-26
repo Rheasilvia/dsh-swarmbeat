@@ -83,6 +83,81 @@ The All-A board refactor replaces flat task lists, permanent banners and split r
 
 Before adjusting any budget, we deleted `HistoricalCutBar.tsx`, `.postTargets`, `.directionBar`, `.clearButton` and the unused `board.clearFilters` key, reused overview pill/button classes in `HostTaskOverview`, unified `--swarm-warn-bg` and `--swarm-error-bg` tokens, converted longhand CSS transitions to explicit shorthands, and deduplicated repeated Zod primitives in `src/shared/{stream,wire,view}-schema*.ts`. That reclaimed 4,432 bytes raw in `lib/client.js` (509,396 B -> 505,008 B raw, 140,812 B at gzip level 9) and ~1.05 KB raw in `lib/index.js`. Raise the `lib/client.js` budget to `515,000 B` raw and `144,000 B` at gzip level 9 and align the packed tarball cap to `310,000 B` (measured `303,307 B` via `pnpm pack`, matching the §6 proportionality rule), while keeping host (`368,000 / 108,000 B`), prompts (`11,500 B`), commands and tools limits unchanged.
 
+### 9. PR-1 task reads, bounded wake handoff, and Stage file-identity persistence
+
+Following `fa6930f84a5df865be0a004d1dc4b7e10d3264a7` (where `lib/index.js` used `107,972` of `108,000` gzip-9 bytes), PR-1 adds three host reliability changes:
+
+- Bounded `task get` projections (returning `task`, latest verdict, and at most two distinct submissions referenced by `active_submission_id` and that verdict), unfiltered and intersection-filtered `task list` without internal `assign_requests`, and flat task arguments validated alongside legacy `payload`.
+- Bounded wake excerpts (`<= 900` UTF-16 units per post, `<= 3,500` total, serialized `UserMessage <= 1,300 B` on `14,563 B` single-post fixtures), omitted-mention cursor protection across author replies, separate queue/turn-entry/read tracking in `WakeHandoffTracker` (`handoff.ts`) with lost-handoff recovery, and response-time `read_seq`/`queued`/`suppressed`/`unresolved` snapshots on `post_message`.
+- Persisted Stage `(generationId, sha256, identity)` fingerprints in `stage.json` (`openContainedFile` single-fd read) so explicit same-file republishes keep approval (`unchanged: true`) while edits and same-byte atomic replacements rotate generation and invalidate acceptance once across restarts.
+
+Before adjusting any budget, we applied:
+
+- `outputOptions: { comments: false }` on host entry builds in `tsdown.config.ts` (stripping 130 `/* @__PURE__ */` comments; `-2,083 B` raw / `-163 B` gz9).
+- Removal of seven zero-reference host exports (`readJsonLines`, `isBoardKeyMounted`, `isDirWritableLocked`, `readSeqFloor`, `writeSeqFloor`, `SwarmChannelOpSchema`, `resolveWorkerPromptChannels`) and two zero-caller internal methods (`MonitorTimerRegistry.resumeLive`, `StallController.onReopen`).
+- Deduplication and consolidation across `isExistingDirectory`, `excludeDirsForRoot`, `isPlainObject`, `openContainedFile`, `stage.ts` (`#loc`/`#reconcile`), `board.ts` namespace imports, `delivery.ts` unified single/multi-post loop, `handoff.ts`, `task-actions.ts`, `tool-schemas.ts`, and `view-schema.ts` `actionPair` (`-4,715 B` raw / `-712 B` gz9 total on `lib/index.js` vs initial PR-1 build, and `-451 B` raw / `-45 B` gz9 on `lib/client.js` vs `fa6930f`).
+
+Rejected alternatives (measured on Node `v24.22.3`):
+
+- Splitting `SwarmPromptSuggestionViewSchema` and `StageArtifact{Kind,View}Schema` into leaf files saved `0 B` in `lib/index.js` and added `+166 B` raw / `+48 B` gz9 to `lib/client.js` (reverted).
+- `esbuild` re-minification (`target: 'node24'`, `legalComments: 'none'`) cut raw to `367,175 B` but worsened gzip-9 to `113,895 B` (`+2,463 B` worse than Rolldown).
+- Rolldown `treeshake.manualPureFunctions` saved only `17 B` raw / `7 B` gz9 because chained `.transform(...)` calls remain opaque.
+- Removing `reminder`/`text`/`note` from `buildDeferredWaitResult` increased trunk gzip-9 from `107,972 B` to `107,973 B` (`+1 B`).
+- Externalizing host runtime logic or weakening recovery/safety checks violates the single-bundle plugin contract.
+
+Measured parent vs PR-1 candidate (Node `v24.22.3`, `pnpm 12.21.0`, gzip level 9):
+
+| Artifact                 | Parent `fa6930f` | Candidate PR-1 | Signed delta |                Limit |
+| ------------------------ | ---------------: | -------------: | -----------: | -------------------: |
+| `lib/index.js` raw       |          357,574 |        364,374 |       +6,800 |  368,000 (unchanged) |
+| `lib/index.js` gzip-9    |          107,972 |        110,720 |       +2,748 | **111,000** (+3,000) |
+| `lib/client.js` raw      |          504,762 |        504,311 |         -451 |  515,000 (unchanged) |
+| `lib/client.js` gzip-9   |          141,242 |        141,197 |          -45 |  144,000 (unchanged) |
+| `lib/commands.js` raw    |            1,720 |          1,720 |            0 |    2,000 (unchanged) |
+| `lib/commands.js` gzip-9 |              837 |            837 |            0 |    1,000 (unchanged) |
+| `lib/tools.js` raw       |              167 |            167 |            0 |      256 (unchanged) |
+| `lib/tools.js` gzip-9    |              148 |            148 |            0 |      256 (unchanged) |
+| `lib/prompts.br`         |           11,120 |         11,231 |         +111 |   11,500 (unchanged) |
+| Packed `.tgz`            |          303,595 |        306,571 |       +2,976 |  310,000 (unchanged) |
+
+With operator approval, raise only the `lib/index.js` gzip-9 limit from `108,000 B` to `111,000 B` and keep all other nine artifact limits unchanged.
+
+### 10. PR-2 Executor model settings, board-independent catalog, and startup fixes
+
+Following PR-1 (`8c35136`, where `lib/index.js` used `110,720` of `111,000` gzip-9 bytes and packed `.tgz` used `306,571` of `310,000` bytes), PR-2 adds profile-wide volatile Executor model and effort settings across host, client, and documentation:
+
+- Volatile `executorProvider`, `executorModel`, and `executorEffort` settings sampled once per `swarm add` batch across all active boards in the profile (leaving Coordinator on DSH's native selector and existing members unchanged), removal of `provider`/`model` arguments from `SwarmAddArgsSchema` (explicitly rejecting them with `invalid_request` directing callers to `/swarmit settings` or `swarm model`), board-independent `GET`/`HEAD` `/api/agy-swarm/models` with provider and metadata failure isolation, distinct model-facing (`subagentModelSelection` disabled denies non-parent switches) vs user-settings (`forSettings`) route policy semantics matching DSH `0.3.0-rc.5`, fresh-helper-of-forked-parent startup without `agent has no active runtime owner`, and Verifier read-only sandbox confinement (`forceReadOnlySandbox` and reserved `run_code` guard).
+- Client `/swarmit settings` `ExecutorModelFields` with provider-qualified slash-safe keys, effort-choice validation, unavailable saved selection recovery, `Reset` to inherited base, and bilingual locales/docs (`locale/{en,zh}.json`, `README*.md`, `docs/DETAIL*.md`, [ADR-0024](0024-in-chat-settings-and-volatile-profile-config.md)).
+
+Before adjusting any budget, we applied zero-behavior-loss simplifications:
+
+- Separated `src/shared/models-schema.ts` from `wire-schemas.ts` (avoiding pulling client-only Zod schemas into `lib/index.js`) and validated host catalog responses inline in `listDshSettingsModels` while preserving `SwarmModelsApiResponseSchema` for client and tests.
+- Consolidated shared helpers (`errorMessage` in `src/host/platform/fs.ts`, `jsonResponse` in `src/host/stage-content.ts`, `createDirectReadOnlyRoute` in `src/host/http-api.ts`, `formatReasoning` in `model-catalog.ts`, `volatileStr` and `read` in `config.ts`, `failSettings` in `model-selection.ts`, `fail()` in `persisted-reader.ts`, shared Zod schemas in `task-actions.ts`/`task-verdict-actions.ts`, and `post_message` description deduplication in `tool-definitions.ts`).
+- Removed dead client code (`UiPreferencesSchema` in `src/client/state/preferences/store.ts` and `filterAndSortTableRows` in `src/client/features/board/stage-data-parser.ts`), simplified `settings-draft.ts`, and removed legacy `add.provider`/`add.model` branches and redundant role-prompt settings prose (`-2,970 B` raw / `-386 B` gz9 on `lib/index.js` and `-1,053 B` on `.tgz` vs initial PR-2 build).
+
+Rejected alternatives (measured on Node `v24.22.3`):
+
+- Splitting `omitUndefined` out of `stream-schemas.ts` saved `0 B` because `src/host/projection.ts` imports `SwarmProjectionSnapshotSchema` (reverted).
+- Stripping `lib/types/index.d.ts` (`74,440 B` raw / `13.78 kB` gz9) would break Cordis `agySwarm` module augmentation for downstream consumers.
+- Externalizing host runtime dependencies or weakening catalog/confinement/startup checks violates the single-bundle plugin contract.
+
+Measured PR-1 parent vs PR-2 candidate (Node `v24.22.3`, `pnpm 12.21.0`, gzip level 9):
+
+| Artifact                 | PR-1 `8c35136` | Candidate PR-2 | Signed delta |                Limit |
+| ------------------------ | -------------: | -------------: | -----------: | -------------------: |
+| `lib/index.js` raw       |        364,374 |        366,704 |       +2,330 |  368,000 (unchanged) |
+| `lib/index.js` gzip-9    |        110,720 |        111,780 |       +1,060 | **112,000** (+1,000) |
+| `lib/client.js` raw      |        504,311 |        513,694 |       +9,383 |  515,000 (unchanged) |
+| `lib/client.js` gzip-9   |        141,197 |        143,713 |       +2,516 |  144,000 (unchanged) |
+| `lib/commands.js` raw    |          1,720 |          1,720 |            0 |    2,000 (unchanged) |
+| `lib/commands.js` gzip-9 |            837 |            837 |            0 |    1,000 (unchanged) |
+| `lib/tools.js` raw       |            167 |            167 |            0 |      256 (unchanged) |
+| `lib/tools.js` gzip-9    |            148 |            148 |            0 |      256 (unchanged) |
+| `lib/prompts.br`         |         11,231 |         11,236 |           +5 |   11,500 (unchanged) |
+| Packed `.tgz`            |        306,571 |        311,040 |       +4,469 | **312,000** (+2,000) |
+
+With operator approval, raise `lib/index.js` gzip-9 from `111,000 B` to `112,000 B` and packed `.tgz` from `310,000 B` to `312,000 B`, and keep all other eight artifact limits unchanged.
+
 ## Consequences
 
 - Existing v1 boards and 15-field `members.json` files continue loading read-only without rewriting legacy files; corrupted metadata fails loudly with preserved originals.

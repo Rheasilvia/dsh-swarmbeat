@@ -19,7 +19,7 @@ export async function verifyFeedback(
   workspace: string,
   output: string,
 ) {
-  const { activate, bar, button, send, tab, input, text } = view(page)
+  const { activate, bar, board, button, send, tab, input, text } = view(page)
   const root = () => model.next('coordinator')
   const worker = () => model.next('defaults')
   const park = async (message: string) => {
@@ -96,22 +96,30 @@ export async function verifyFeedback(
   assert(Number.isSafeInteger(revision))
   await button('Open Swarm Board').click()
   await tab('Stage').click()
-  const meta = page.getByTestId('swarm-stage-meta-bar')
+  const pane = page.locator('[data-stage-host="pane"]')
+  const citeButton = page.getByRole('button', { name: /^(Cite|引用到输入框)$/ })
+  const cite = pane.getByRole('button', { name: /^(Cite|引用到输入框)$/ })
+  const meta = page
+    .locator('[data-stage-host="pane"]:not([data-compact="true"])')
+    .filter({ has: citeButton })
   await meta.getByText('@defaults', { exact: true }).waitFor()
   await meta.getByText('r' + revision, { exact: true }).waitFor()
   await input.fill('Preserve my notes')
-  const cite = page.getByTestId('swarm-stage-cite')
   await cite.click()
   const oldDraft = await input.innerText()
   assert(oldDraft.includes('r' + revision + ', @defaults'))
   writeFileSync(join(workspace, path), 'Revised preview with corrected dimensions')
   await meta.getByText('Updated', { exact: true }).waitFor()
   await meta.getByText('r' + (revision + 1), { exact: true }).waitFor()
-  await page.getByTestId('swarm-stage-artifact-tab').filter({ hasText: 'HEAD v6' }).waitFor()
+  await pane.getByRole('region', { name: 'HEAD v6', exact: true }).waitFor()
   assert.equal(await input.innerText(), oldDraft)
-  await page.getByTestId('swarm-stage-pop-out').click()
-  const pip = page.getByTestId('swarm-stage-pip-window')
-  const restore = page.getByTestId('swarm-stage-pip-expand-chip')
+  await pane.getByRole('button', { name: /^(Pop out to PiP|弹出画中画)$/ }).click()
+  const pip = page
+    .getByRole('region', { name: /^(PiP|画中画)$/ })
+    .and(page.locator('[data-stage-host="pip"]'))
+  const restore = page
+    .getByRole('button', { name: /^(Restore PiP size|还原尺寸)$/ })
+    .and(page.locator('[data-pip-focus="expand-chip"]'))
   await restore.or(pip).first().waitFor()
   if (await restore.isVisible()) await restore.click()
   await pip.getByText('Updated', { exact: true }).waitFor()
@@ -119,7 +127,7 @@ export async function verifyFeedback(
     .getByText('r' + (revision + 1), { exact: true })
     .first()
     .waitFor()
-  await pip.getByRole('button', { name: 'Cite', exact: true }).press('Enter')
+  await pip.getByRole('button', { name: /^(Cite|引用到输入框)$/ }).press('Enter')
   const newDraft = await input.innerText()
   assert(
     newDraft.startsWith(oldDraft.trimEnd()) &&
@@ -133,7 +141,7 @@ export async function verifyFeedback(
     mask: [page.getByText(/token=|\/Users\/|\/tmp\/|\/home\//)],
   })
   if (await restore.isVisible()) await restore.click()
-  await page.getByTestId('swarm-stage-pip-expand').click()
+  await pip.getByRole('button', { name: /^(Maximize PiP|最大化画中画)$/ }).click()
   await meta.getByText('@defaults', { exact: true }).waitFor()
   staged.call('post_message', { text: '@coordinator [done] Applied the corrections.' })
   ;(await worker()).say('Verification complete.')
@@ -143,13 +151,12 @@ export async function verifyFeedback(
   assert(final.result.includes('"revision":' + (revision + 2)))
   await meta.getByText('@coordinator', { exact: true }).waitFor()
   await meta.getByText('r' + (revision + 2), { exact: true }).waitFor()
-  await pip.getByTestId('swarm-stage-artifact-tab').filter({ hasText: 'HEAD v7' }).waitFor()
+  await pip.getByRole('region', { name: 'HEAD v7', exact: true }).waitFor()
   await pip.getByText('Revised preview with corrected dimensions', { exact: true }).waitFor()
   assert.equal(await input.innerText(), newDraft)
-  const pane = page.getByTestId('swarm-stage-pane')
-  await page.getByTestId('swarm-stage-pip-dock').click()
-  await page
-    .getByTestId('swarm-stage-meta-bar')
+  await pip.getByRole('button', { name: /^(Board Tab|看板 Tab)$/ }).click()
+  await board
+    .locator('[data-stage-host="pane"]:not([data-compact="true"])')
     .getByText('@coordinator', { exact: true })
     .waitFor()
   await pane.getByText('Revised preview with corrected dimensions', { exact: true }).waitFor()
@@ -162,7 +169,7 @@ export async function verifyFeedback(
     stageVersion: z.number().int().nonnegative(),
     artifacts: z.array(z.object({ target: z.string() })),
   })
-  const empty = page.getByTestId('swarm-stage-empty')
+  const empty = pane.getByRole('status').filter({ hasText: /No staged artifacts yet|暂无舞台产物/ })
   const observe = async (label: string) => {
     const snapshot = stage.parse(JSON.parse(readFileSync(manifest, 'utf8')))
     const remaining = snapshot.artifacts.filter((item) => item.target === path).length

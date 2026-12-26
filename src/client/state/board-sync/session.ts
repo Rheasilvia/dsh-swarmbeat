@@ -10,8 +10,8 @@ import {
   type SyncSessionEffect,
   type SyncSessionEvent,
   type SyncSessionState,
-} from './model.ts'
-import { formatZodIssue, parseOverviewResult, parseStageResult, parseWithSchema } from './parse.ts'
+} from './projection.ts'
+import { formatZodIssue, parseOverviewResult, parseStageResult, parseWithSchema } from './wire.ts'
 import type { BoardSyncState, BoardTransport } from './types.ts'
 
 export class SwarmSyncSession {

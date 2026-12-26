@@ -21,12 +21,14 @@ export interface WakeSettlementDeps {
     afterSeq: number,
     options?: { readonly mentionsOnly?: boolean; readonly maxSeq?: number },
   ) => readonly DecoratedBoardMessage[]
+  readonly handedOffSeqs?: (member: SwarmMemberRecord) => ReadonlySet<number>
   readonly cancelPendingTimer: (name: string) => void
   readonly wake: (
     name: string,
     context?: {
       readonly reason?: string
       readonly triggerSeq?: number | null
+      readonly excludeSeqs?: ReadonlySet<number>
     },
   ) => Promise<WakeDelivery | null>
 }
@@ -108,10 +110,13 @@ export function checkMemberStop(deps: WakeSettlementDeps, name: string): StopChe
     deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
       ? member.wait_since
       : undefined
-  const unread = deps.unreadFor(member, Math.max(member.last_read_seq, 0), {
-    mentionsOnly: true,
-    ...(maxSeq !== undefined ? { maxSeq } : {}),
-  })
+  const excluded = deps.handedOffSeqs?.(member)
+  const unread = deps
+    .unreadFor(member, Math.max(member.last_read_seq, 0), {
+      mentionsOnly: true,
+      ...(maxSeq !== undefined ? { maxSeq } : {}),
+    })
+    .filter((post) => !excluded?.has(post.seq))
   const firstUnread = unread[0]
   if (firstUnread === undefined) {
     return { allow: true }
@@ -129,10 +134,15 @@ async function wakeTurnMessages(
   name: string,
   messages: readonly DecoratedBoardMessage[],
   reason: string,
+  excludeSeqs?: ReadonlySet<number>,
 ): Promise<SettleTurnResult> {
   const last = messages[messages.length - 1]
   if (last !== undefined) {
-    const delivered = await deps.wake(name, { reason, triggerSeq: last.seq })
+    const delivered = await deps.wake(name, {
+      reason,
+      triggerSeq: last.seq,
+      ...(excludeSeqs !== undefined && excludeSeqs.size > 0 ? { excludeSeqs } : {}),
+    })
     if (!delivered) return { action: 'none' }
   }
   return { action: 'woke', messages }
@@ -144,71 +154,64 @@ export async function settleMemberAfterTurn(
   options: SettleTurnOptions = {},
 ): Promise<SettleTurnResult> {
   const member = deps.board.member(name)
-  if (member === null || member.killed || options.finished === true) {
+  if (
+    member === null ||
+    member.killed ||
+    options.finished === true ||
+    member.paused ||
+    member.phase === 'failed'
+  ) {
     return { action: 'none' }
   }
-  if (member.paused || member.phase === 'failed') {
-    return { action: 'none' }
+  const parkDefault = (mentionsOnly: boolean): void => {
+    deps.board.transitionMember(member.name, {
+      type: 'park',
+      since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
+      mentionsOnly,
+    })
   }
+  const isWaiting = deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
   if (options.bypassParkGuard === true) {
-    if (deriveMemberState(member) !== 'waiting' || member.wake_mode === 'working') {
-      deps.board.transitionMember(member.name, {
-        type: 'park',
-        since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
-        mentionsOnly: !isNarratorMember(member),
-      })
-    }
+    if (!isWaiting) parkDefault(!isNarratorMember(member))
     return { action: 'parked', bypassed: true }
   }
   if (options.boardToolsLocked !== true) {
     const guard = checkMemberStop(deps, member.name)
     if (!guard.allow) {
-      const lastUnread = guard.unread[guard.unread.length - 1]
       const delivered = await deps.wake(member.name, {
         reason: 'park_guard',
-        triggerSeq: lastUnread?.seq ?? null,
+        triggerSeq: guard.unread.at(-1)?.seq ?? null,
       })
-      if (!delivered) return { action: 'none' }
-      return {
-        action: 'woke',
-        blocked: true,
-        messages: guard.unread,
-        note: guard.note,
-      }
+      return delivered
+        ? { action: 'woke', blocked: true, messages: guard.unread, note: guard.note }
+        : { action: 'none' }
     }
   }
   if (options.deferredPark === true) {
-    deps.board.transitionMember(member.name, {
-      type: 'park',
-      since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
-      mentionsOnly: options.deferredMentionsOnly !== false,
-    })
+    parkDefault(options.deferredMentionsOnly !== false)
     return { action: 'parked' }
   }
-  if (deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working') {
+  const excluded = deps.handedOffSeqs?.(member)
+  const filterUnread = (after: number, mentionsOnly: boolean) =>
+    deps.unreadFor(member, after, { mentionsOnly }).filter((post) => !excluded?.has(post.seq))
+  if (isWaiting) {
     const mentionsOnly = member.wake_mode !== 'anything'
-    const pendingAfterWait = deps.unreadFor(member, member.wait_since, { mentionsOnly })
-    if (pendingAfterWait.length > 0) {
-      return wakeTurnMessages(
-        deps,
-        member.name,
-        pendingAfterWait,
-        mentionsOnly ? 'mention' : 'anything',
-      )
-    }
-    return { action: 'parked' }
+    const pendingAfterWait = filterUnread(member.wait_since, mentionsOnly)
+    return pendingAfterWait.length > 0
+      ? wakeTurnMessages(
+          deps,
+          member.name,
+          pendingAfterWait,
+          mentionsOnly ? 'mention' : 'anything',
+          excluded,
+        )
+      : { action: 'parked' }
   }
-  const unread = deps.unreadFor(member, Math.max(member.last_read_seq, 0), {
-    mentionsOnly: false,
-  })
+  const unread = filterUnread(Math.max(member.last_read_seq, 0), false)
   const notified = new Set(member.notified_seqs)
   if (unread.some((post) => !notified.has(post.seq))) {
-    return wakeTurnMessages(deps, member.name, unread, 'turn_end')
+    return wakeTurnMessages(deps, member.name, unread, 'turn_end', excluded)
   }
-  deps.board.transitionMember(member.name, {
-    type: 'park',
-    since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
-    mentionsOnly: !isNarratorMember(member),
-  })
+  parkDefault(!isNarratorMember(member))
   return { action: 'parked' }
 }

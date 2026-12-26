@@ -634,10 +634,17 @@ describe('multiplexed board stream & leader coordination', () => {
         )
       })
       await waitFor(() => {
-        expect(document.querySelector('[data-finished="false"]')).not.toBeNull()
+        const runningBadge = screen
+          .getAllByRole('status')
+          .find((el) => el.textContent === 'Running')
+        expect(runningBadge).toHaveAttribute('data-finished', 'false')
         expect(screen.getByRole('tab', { name: 'Board' })).toHaveTextContent('5')
       })
-      expect(document.querySelector('[data-stream="reconnecting"]')).toBeNull()
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((el) => el.getAttribute('data-stream') === 'reconnecting'),
+      ).toBe(false)
     } finally {
       disposeEffects()
     }

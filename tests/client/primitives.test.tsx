@@ -39,14 +39,14 @@ describe('shared primitives and unified roster state', () => {
     )
 
     expect(onError).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('swarm-slot-error-fallback')).toHaveTextContent('Localized fallback')
+    expect(screen.getByRole('alert')).toHaveTextContent('Localized fallback')
 
     rerender(
-      <SlotErrorBoundary fallback={(err) => <span data-testid="custom-fb">{err.message}</span>}>
+      <SlotErrorBoundary fallback={(err) => <span role="alert">{err.message}</span>}>
         <BrokenWidget />
       </SlotErrorBoundary>,
     )
-    expect(screen.getByTestId('custom-fb')).toHaveTextContent('boom')
+    expect(screen.getByRole('alert')).toHaveTextContent('boom')
   })
 
   it('syncs data-state attribute with finished/paused state across SwarmStatusBar and SwarmSessionSection', async () => {
@@ -74,7 +74,7 @@ describe('shared primitives and unified roster state', () => {
       </div>,
     )
 
-    const statusBar = screen.getByTestId('swarm-status-bar')
+    const statusBar = screen.getByRole('region', { name: /\(Running\)/ })
     const apiChipBar = within(statusBar).getByText('@api').closest('[data-state]')
     const webChipBar = within(statusBar).getByText('@web').closest('[data-state]')
     expect(apiChipBar).toHaveAttribute('data-state', 'done')
@@ -82,7 +82,7 @@ describe('shared primitives and unified roster state', () => {
     expect(apiChipBar).toHaveTextContent('done')
     expect(webChipBar).toHaveTextContent('paused')
 
-    const section = screen.getByTestId('swarm-session-section')
+    const section = screen.getByRole('region', { name: 'Swarm' })
     await user.click(within(section).getByRole('button', { expanded: false }))
     expect(within(section).getByText('@api').closest('[data-state]')).toHaveAttribute(
       'data-state',
@@ -119,10 +119,12 @@ describe('shared primitives and unified roster state', () => {
       </div>,
     )
     expect(
-      within(screen.getByTestId('swarm-status-bar')).getByText('@web').closest('[data-state]'),
+      within(screen.getByRole('region', { name: /\(Running\)/ }))
+        .getByText('@web')
+        .closest('[data-state]'),
     ).toHaveAttribute('data-state', 'stopping')
     expect(
-      within(screen.getByTestId('swarm-session-section')).getByText('stopping'),
+      within(screen.getByRole('region', { name: 'Swarm' })).getByText('stopping'),
     ).toBeInTheDocument()
 
     const unconfirmedSnap = {
@@ -138,10 +140,12 @@ describe('shared primitives and unified roster state', () => {
       </div>,
     )
     expect(
-      within(screen.getByTestId('swarm-status-bar')).getByText('@web').closest('[data-state]'),
+      within(screen.getByRole('region', { name: /\(Running\)/ }))
+        .getByText('@web')
+        .closest('[data-state]'),
     ).toHaveAttribute('data-state', 'unconfirmed')
     expect(
-      within(screen.getByTestId('swarm-session-section')).getByText('stop unconfirmed'),
+      within(screen.getByRole('region', { name: 'Swarm' })).getByText('stop unconfirmed'),
     ).toBeInTheDocument()
   })
 
@@ -158,15 +162,19 @@ describe('shared primitives and unified roster state', () => {
       'Cursor: you have read up to #2. Use read_board{since:2} to page, then swarm_wait{since:<last seq you read>} when you are done.',
     ].join('\n')
 
-    render(
+    const { container } = render(
       <span>
         <SwarmLegacyWakeBubble raw={raw} interactive t={createClientTranslator('en')} />
       </span>,
     )
 
-    const card = screen.getByTestId('swarm-legacy-wake-card')
-    await user.click(within(card).getByRole('button', { expanded: false }))
-    expect(within(card).getByTestId('swarm-legacy-wake-parsed')).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { expanded: false })
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const parsed = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(parsed).not.toBeNull()
+    expect(within(parsed!).getByText('Heading')).toBeInTheDocument()
+    const card = container.firstElementChild!
     expect(card.querySelector('div, p, pre, ul, ol, li, h5, section')).toBeNull()
   })
 
@@ -180,7 +188,7 @@ describe('shared primitives and unified roster state', () => {
       if (shouldThrow) {
         throw new Error('transient crash')
       }
-      return <span data-testid="recovered-child">{label}</span>
+      return <span>{label}</span>
     }
 
     const { rerender } = render(
@@ -194,11 +202,11 @@ describe('shared primitives and unified roster state', () => {
       </SlotErrorBoundary>,
     )
 
-    expect(screen.getByTestId('swarm-slot-error-fallback')).toHaveTextContent('Failed')
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed')
     shouldThrow = false
-    await user.click(screen.getByTestId('swarm-slot-error-retry'))
+    await user.click(screen.getByRole('button', { name: 'Retry now' }))
     expect(onReset).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('recovered-child')).toHaveTextContent('ok-a')
+    expect(screen.getByText('ok-a')).toBeInTheDocument()
 
     shouldThrow = true
     rerender(
@@ -211,7 +219,7 @@ describe('shared primitives and unified roster state', () => {
         <FlakyChild label="crash-again" />
       </SlotErrorBoundary>,
     )
-    expect(screen.getByTestId('swarm-slot-error-fallback')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
 
     shouldThrow = false
     rerender(
@@ -224,7 +232,7 @@ describe('shared primitives and unified roster state', () => {
         <FlakyChild label="ok-b" />
       </SlotErrorBoundary>,
     )
-    expect(screen.getByTestId('recovered-child')).toHaveTextContent('ok-b')
+    expect(screen.getByText('ok-b')).toBeInTheDocument()
   })
 
   it('passes axe-core A11y checks across shared primitives and card states', async () => {
@@ -264,7 +272,7 @@ describe('shared primitives and unified roster state', () => {
     )
 
     await expectNoA11yViolations(container)
-    const section = screen.getByTestId('swarm-session-section')
+    const section = screen.getByRole('region', { name: 'Swarm' })
     await user.click(within(section).getByRole('button', { expanded: false }))
     await expectNoA11yViolations(container)
   })
@@ -314,10 +322,13 @@ describe('shared primitives and unified roster state', () => {
       </div>,
     )
 
-    const rows = screen.getAllByTestId('swarm-board-wake-row')
-    expect(rows[0]).toHaveTextContent('3 updates · @greet, @verifier, @system (#3–#5)')
-    await user.click(within(rows[0]!).getByRole('button', { expanded: false }))
-    const panel = within(rows[0]!).getByTestId('swarm-board-wake-parsed')
+    const multiToggle = screen.getByRole('button', {
+      name: /3 updates · @greet, @verifier, @system \(#3–#5\)/,
+    })
+    expect(multiToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(multiToggle)
+    expect(multiToggle).toHaveAttribute('aria-expanded', 'true')
+    const panel = document.getElementById(multiToggle.getAttribute('aria-controls') ?? '')!
     expect(panel).toHaveTextContent('@coordinator greet.mjs created.')
     expect(within(panel).getByText('#review')).toBeInTheDocument()
     expect(panel).toHaveTextContent('Normal note with [done] later')
@@ -328,13 +339,16 @@ describe('shared primitives and unified roster state', () => {
     expect(greetMeta).toHaveTextContent('[done]')
     expect(verifierMeta).toHaveTextContent('[checkpoint]')
     expect(systemMeta).not.toHaveTextContent('[done]')
-    const systemDot = systemMeta.querySelector('span')!
+    const systemDot = systemMeta.firstElementChild!
     expect(systemDot).toHaveStyle({ backgroundColor: 'rgb(217, 119, 6)' })
 
-    expect(rows[1]).toHaveTextContent('#2 @echo: [done] verified pass')
-    expect(screen.queryByTestId('swarm-legacy-wake-card')).toBeNull()
-    expect(screen.queryByTestId('swarm-legacy-wake-inline')).toBeNull()
-    expect(screen.getByText('[board] hello team, quick note').tagName).toBe('SPAN')
+    expect(
+      screen.getByRole('button', { name: /#2 @echo: \[done\] verified pass/ }),
+    ).toBeInTheDocument()
+    const casual = screen.getByText('[board] hello team, quick note')
+    expect(casual.tagName).toBe('SPAN')
+    expect(casual.closest('button')).toBeNull()
+    expect(casual.closest('[data-surface]')).toBeNull()
 
     const harness = applyClientPlugin()
     try {
@@ -374,10 +388,11 @@ describe('shared primitives and unified roster state', () => {
       expect(avatar.querySelector('span')?.className).toMatch(/tagBar/)
     }
 
-    const tagAvatar = container.querySelector('[data-member-role="verifier"]')
-    expect(tagAvatar).not.toBeNull()
+    const tagLabel = screen.getByText('@verifier')
+    const tagWrapper = tagLabel.parentElement
+    const tagAvatar = tagLabel.previousElementSibling
+    expect(tagAvatar).toHaveAttribute('data-member-role', 'verifier')
     expect(tagAvatar).toHaveStyle({ '--avatar-tag-h': '13px' })
-    const tagWrapper = tagAvatar?.parentElement
     expect(tagWrapper?.className).toMatch(/swarmTokens/)
     expect(tagWrapper?.className).toMatch(/pill/)
     expect(tagWrapper?.className).toMatch(/identityTag/)

@@ -151,7 +151,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
       />,
     )
 
-    const hostSection = screen.getByTestId('host-task-overview')
+    const hostSection = screen.getByRole('region', { name: 'Host-tracked tasks' })
     expect(within(hostSection).getByText(/37\.5%/)).toBeTruthy()
     expect(within(hostSection).getAllByText(/3\/8/).length).toBeGreaterThanOrEqual(1)
     expect(within(hostSection).getByText(/beta/)).toBeTruthy()
@@ -163,7 +163,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     expect(doneToggle.getAttribute('aria-expanded')).toBe('true')
     expect(within(hostSection).getByText('Completed d1')).toBeTruthy()
 
-    const commentary = screen.getByTestId('narrator-commentary-section')
+    const commentary = screen.getByRole('region', { name: 'Narrator commentary' })
     const narratorToggle = within(commentary).getByRole('button', { name: /Narrator commentary/i })
     expect(narratorToggle).toHaveAttribute('aria-expanded', 'false')
     expect(within(commentary).queryByText(/ALL 8 TASKS 100% DONE!/)).toBeNull()
@@ -212,7 +212,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
         t={createClientTranslator('en')}
       />,
     )
-    const hostSection = screen.getByTestId('host-task-overview')
+    const hostSection = screen.getByRole('region', { name: 'Host-tracked tasks' })
     expect(within(hostSection).getAllByText('In progress').length).toBeGreaterThanOrEqual(1)
     expect(within(hostSection).queryByText(/sub-stale/)).toBeNull()
   })
@@ -232,7 +232,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-stall-banner')).toHaveTextContent(/Stall alert/i)
+    expect(screen.getByRole('button', { name: /Stall alert/i })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Retired' })).toBeInTheDocument()
     expect(screen.getByText('@worker-retired')).toBeInTheDocument()
     await expectNoA11yViolations(container)
@@ -249,7 +249,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
         t={createClientTranslator('zh')}
       />,
     )
-    expect(screen.getByTestId('swarm-stall-banner')).toHaveTextContent('停滞提示')
+    expect(screen.getByRole('button', { name: /停滞提示/ })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '已退场' })).toBeInTheDocument()
     await expectNoA11yViolations(container)
   })
@@ -347,7 +347,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
       />,
     )
 
-    const hostSection = screen.getByTestId('host-task-overview')
+    const hostSection = screen.getByRole('region', { name: 'Host-tracked tasks' })
     expect(within(hostSection).getByRole('button', { name: /Seed Fixtures/i })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -356,24 +356,27 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
       'aria-expanded',
       'true',
     )
-    const commentary = screen.getByTestId('narrator-commentary-section')
-    const usage = screen.getByTestId('swarm-overview-overall-usage')
+    const commentary = screen.getByRole('region', { name: 'Narrator commentary' })
+    const usage = screen.getByRole('button', { name: /tokens ·/ })
     expect(commentary.contains(usage)).toBe(false)
 
-    await user.click(screen.getByTestId('swarm-stall-banner'))
-    const disclosure = screen.getByTestId('swarm-stall-disclosure')
-    expect(disclosure).toHaveTextContent('All active members have waited for 20m')
+    await user.click(screen.getByRole('button', { name: /Stall alert/i }))
+    const disclosure = screen
+      .getAllByRole('status')
+      .find((el) => el.textContent?.includes('All active members have waited for 20m'))
+    expect(disclosure).toBeDefined()
     expect(disclosure).not.toHaveTextContent('(20m)')
 
     await user.click(within(hostSection).getByRole('button', { name: 'Posts (3)' }))
-    expect(screen.getByTestId('swarm-board-thread-focus')).toHaveTextContent('Parser Contract (3)')
-    const receiptsBtn = within(screen.getAllByTestId('swarm-board-post')[1]!).getByRole('button', {
+    expect(screen.getByText('Thread · Parser Contract (3)')).toBeInTheDocument()
+    const targetPost = screen.getAllByRole('article')[1]!
+    const receiptsBtn = within(targetPost).getByRole('button', {
       name: 'Receipts',
     })
     await user.click(receiptsBtn)
-    expect(await screen.findByTestId('board-delivery-drawer')).toHaveTextContent('failed')
+    expect(await within(targetPost).findByText('failed')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Exit' }))
-    expect(screen.queryByTestId('swarm-board-thread-focus')).toBeNull()
+    expect(screen.queryByText(/^Thread ·/)).toBeNull()
 
     await user.click(screen.getByRole('button', { name: '@api-owner' }))
     expect(screen.getByRole('button', { name: '← All' })).toBeInTheDocument()
@@ -381,15 +384,14 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     await user.click(screen.getByRole('button', { name: '← All' }))
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    expect(screen.getByTestId('swarm-graph-sector-th-parser')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-node-api-reviewer')).toHaveAttribute(
-      'aria-label',
-      expect.stringContaining('verifier'),
-    )
-    expect(screen.getByTestId('swarm-graph-node-worker-retired')).toHaveAttribute(
-      'data-retired',
-      'true',
-    )
+    const graphPanel = screen.getByRole('tabpanel', { name: 'Graph' })
+    expect(within(graphPanel).getByText('Parser Contract')).toBeInTheDocument()
+    expect(
+      within(graphPanel).getByRole('graphics-symbol', { name: /^@api-reviewer / }),
+    ).toHaveAttribute('aria-label', expect.stringContaining('verifier'))
+    expect(
+      within(graphPanel).getByRole('graphics-symbol', { name: /^@worker-retired / }),
+    ).toHaveAttribute('data-retired', 'true')
     const hive = deriveHiveSummary({
       snapshot: planC.snapshot,
       messages: planC.messages,
@@ -399,12 +401,10 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     })
     const stageGroup = hive.groups.find((g) => g.threadId === 'th-stage')
     expect(stageGroup?.members.some((m) => m.id === 'audit-check')).toBe(true)
-    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
-    await user.click(screen.getByTestId('swarm-hive-hex-th-stage'))
-    await user.click(screen.getByTestId('swarm-graph-filter-thread'))
-    expect(screen.getByTestId('swarm-board-thread-focus')).toHaveTextContent(
-      'Stage Evidence & Replay (2)',
-    )
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
+    await user.click(screen.getByRole('graphics-symbol', { name: /Stage Evidence & Replay/ }))
+    await user.click(screen.getByRole('button', { name: 'Filter thread' }))
+    expect(screen.getByText('Thread · Stage Evidence & Replay (2)')).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Members' }))
     expect(screen.getByText(/independent acceptance is blocked/i)).toBeInTheDocument()

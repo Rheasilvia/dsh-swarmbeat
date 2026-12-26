@@ -1,5 +1,7 @@
 import type { Message } from '@deepseek-ai/dsh-llm'
 import {
+  buildSessionHeader,
+  checkSessionLog,
   deriveEventMessage,
   KNOWN_SESSION_EVENT_TYPES,
   TOOL_NOT_STARTED,
@@ -9,38 +11,19 @@ import {
   type SessionId,
   type SessionLogOffset,
   type SessionMessageProjection,
-  type SessionSeq,
-  type SurfaceTransitionValidator,
 } from '@deepseek-ai/dsh-session'
+import { foldSurface, validateSessionLog } from '@deepseek-ai/dsh-session-store'
+import { errorMessage } from '@host/platform'
 import { SwarmAddCodedError } from '@host/swarm'
 
-export interface ForkValidationCompat {
-  readonly buildSessionHeader: (id: SessionId, isSeeded: boolean) => SessionHeader
-  readonly checkSessionLog: (
-    id: SessionId,
-    header: SessionHeader,
-    events: readonly SessionEvent[],
-    inheritedEventCount: SessionLogOffset,
-  ) => {
-    readonly header: SessionHeader
-    readonly inheritedEventCount: SessionLogOffset
-    readonly events: readonly SessionEvent[]
-  }
-  readonly validateSessionLog: (
-    header: SessionHeader,
-    events: readonly SessionEvent[],
-    inheritedEventCount: SessionLogOffset,
-    surfaceValidator: SurfaceTransitionValidator | undefined,
-    projections: readonly SessionMessageProjection[],
-  ) => void
-  readonly foldSessionSurface: (
-    events: readonly SessionEvent[],
-    projections: readonly SessionMessageProjection[],
-  ) => {
-    readonly nodes: readonly SessionSeq[]
-    readonly projectedMessages: ReadonlyMap<SessionSeq, Message>
-  }
-  readonly isNonNegativeSafeInt: (value: unknown) => value is number
+export function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+  )
+}
+
+export function buildForkHeader(id: SessionId, isSeeded: boolean): SessionHeader {
+  return buildSessionHeader(id, { isSeeded })
 }
 
 export type ContiguousEventsResult =
@@ -49,6 +32,11 @@ export type ContiguousEventsResult =
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isSyntheticReason(data: unknown): boolean {
+  const reason = isRecord(data) ? data['reason'] : undefined
+  return isRecord(reason) && (reason['kind'] === 'interrupted' || reason['kind'] === 'forked')
 }
 
 function validateContiguousEventAt(
@@ -63,15 +51,7 @@ function validateContiguousEventAt(
   })
   if (!isRecord(entry)) return bad()
   const { type, seq, time, ignorable, data } = entry
-  if (
-    typeof type !== 'string' ||
-    type.length === 0 ||
-    typeof seq !== 'number' ||
-    !Number.isSafeInteger(seq) ||
-    seq < 0
-  ) {
-    return bad()
-  }
+  if (typeof type !== 'string' || type.length === 0 || !isNonNegativeSafeInt(seq)) return bad()
   if (seq !== expectedSeq) {
     return {
       ok: false,
@@ -79,9 +59,7 @@ function validateContiguousEventAt(
     }
   }
   if (
-    typeof time !== 'number' ||
-    !Number.isSafeInteger(time) ||
-    time < 0 ||
+    !isNonNegativeSafeInt(time) ||
     data === undefined ||
     (ignorable !== undefined && ignorable !== true)
   ) {
@@ -142,30 +120,29 @@ function isSyntheticToolResult(event: SessionEvent): boolean {
 }
 
 function isSyntheticTurnEnd(event: SessionEvent): boolean {
-  if (event.type !== 'turn/end') return false
-  if (event.ignorable === true) return true
-  const data = event.data as unknown
-  if (!isRecord(data)) return false
-  const reason = data['reason']
-  if (!isRecord(reason)) return false
-  return reason['kind'] === 'interrupted' || reason['kind'] === 'forked'
+  return event.type === 'turn/end' && (event.ignorable === true || isSyntheticReason(event.data))
 }
 
 function isRepairMarker(event: SessionEvent): boolean {
   if (event.ignorable !== true) return false
   const type = event.type as string
-  if (type.includes('repair')) return true
-  if (event.type === 'step/end' || event.type === 'tool/result') return true
-  if (isSyntheticTurnEnd(event) || isSyntheticToolResult(event)) return true
+  if (
+    type.includes('repair') ||
+    event.type === 'step/end' ||
+    event.type === 'tool/result' ||
+    event.type === 'turn/end'
+  ) {
+    return true
+  }
   const data = event.data as unknown
-  if (isRecord(data)) {
-    if (data['repair'] === true || data['synthetic'] === true || data['kind'] === 'repair') {
-      return true
-    }
-    const reason = data['reason']
-    if (isRecord(reason) && (reason['kind'] === 'interrupted' || reason['kind'] === 'forked')) {
-      return true
-    }
+  if (
+    isRecord(data) &&
+    (data['repair'] === true ||
+      data['synthetic'] === true ||
+      data['kind'] === 'repair' ||
+      isSyntheticReason(data))
+  ) {
+    return true
   }
   return !KNOWN_SESSION_EVENT_TYPES.has(event.type) && !type.startsWith('plugin:')
 }
@@ -209,10 +186,7 @@ export function findLatestRealTurnEndIndex(events: readonly SessionEvent[]): num
   return events.findLastIndex(isRecordedTurnEnd)
 }
 
-export function collectTurnEndKinds(
-  events: readonly SessionEvent[],
-  compat: ForkValidationCompat,
-): ReadonlyMap<number, string> {
+export function collectTurnEndKinds(events: readonly SessionEvent[]): ReadonlyMap<number, string> {
   const kinds = new Map<number, string>()
   let openTurnStartIndex: number | null = null
   let openTurn: number | null = null
@@ -222,7 +196,7 @@ export function collectTurnEndKinds(
     if (event.type === 'turn/start') {
       const data: unknown = event.data
       const turn = isRecord(data) ? data['turn'] : undefined
-      if (!compat.isNonNegativeSafeInt(turn)) {
+      if (!isNonNegativeSafeInt(turn)) {
         throw new Error(`turn/start at seq ${String(event.seq)} has invalid turn number`)
       }
       if (openTurnStartIndex !== null) {
@@ -237,7 +211,7 @@ export function collectTurnEndKinds(
       const turn = isRecord(data) ? data['turn'] : undefined
       const reason = isRecord(data) ? data['reason'] : undefined
       const kind = isRecord(reason) ? reason['kind'] : undefined
-      if (!compat.isNonNegativeSafeInt(turn) || typeof kind !== 'string' || kind.length === 0) {
+      if (!isNonNegativeSafeInt(turn) || typeof kind !== 'string' || kind.length === 0) {
         throw new Error(`turn/end at seq ${String(event.seq)} has malformed data`)
       }
       if (openTurnStartIndex === null || openTurn !== turn) {
@@ -253,37 +227,29 @@ export function collectTurnEndKinds(
   return kinds
 }
 
-export function assertStepBoundaryShape(
-  event: SessionEvent,
-  compat: ForkValidationCompat,
-): {
+export function assertStepBoundaryShape(event: SessionEvent): {
   readonly turn: number
   readonly step: number
 } {
   const data: unknown = event.data
   if (
     !isRecord(data) ||
-    !compat.isNonNegativeSafeInt(data['turn']) ||
-    !compat.isNonNegativeSafeInt(data['step'])
+    !isNonNegativeSafeInt(data['turn']) ||
+    !isNonNegativeSafeInt(data['step'])
   ) {
     throw new Error(`${event.type} at seq ${String(event.seq)} has malformed data`)
   }
   return { turn: data['turn'], step: data['step'] }
 }
 
-export function assertToolCallShape(
-  event: SessionEvent,
-  compat: ForkValidationCompat,
-): {
+export function assertToolCallShape(event: SessionEvent): {
   readonly turn: number
   readonly step: number
   readonly callId: string
 } {
-  const data: unknown = event.data
+  const { turn, step } = assertStepBoundaryShape(event)
+  const data = event.data as unknown as Record<string, unknown>
   if (
-    !isRecord(data) ||
-    !compat.isNonNegativeSafeInt(data['turn']) ||
-    !compat.isNonNegativeSafeInt(data['step']) ||
     typeof data['callId'] !== 'string' ||
     data['callId'].length === 0 ||
     typeof data['name'] !== 'string' ||
@@ -292,7 +258,7 @@ export function assertToolCallShape(
   ) {
     throw new Error(`tool/call at seq ${String(event.seq)} has malformed data`)
   }
-  return { turn: data['turn'], step: data['step'], callId: data['callId'] }
+  return { turn, step, callId: data['callId'] }
 }
 
 export function assertKnownEventTypes(events: readonly SessionEvent[]): void {
@@ -308,9 +274,8 @@ export function assertKnownEventTypes(events: readonly SessionEvent[]): void {
 export function assertSurfaceToolCallPairing(
   events: readonly SessionEvent[],
   projections: readonly SessionMessageProjection[],
-  compat: ForkValidationCompat,
 ): void {
-  const folded = compat.foldSessionSurface(events, projections)
+  const folded = foldSurface(events, projections)
   const pendingSurfaceCalls = new Set<string>()
   for (const seq of folded.nodes) {
     const event = events[Number(seq)]
@@ -319,16 +284,18 @@ export function assertSurfaceToolCallPairing(
     }
     const msg: Message | null = deriveEventMessage(event, folded.projectedMessages)
     if (msg === null) continue
-    if (msg.role === 'assistant') {
+    if (msg.role === 'assistant' || msg.role === 'user') {
       if (pendingSurfaceCalls.size > 0) {
-        throw new Error('assistant message followed unanswered tool-call blocks on surface')
+        throw new Error(`${msg.role} message followed unanswered tool-call blocks on surface`)
       }
-      for (const block of msg.content) {
-        if (block.type === 'tool-call') {
-          if (pendingSurfaceCalls.has(block.id)) {
-            throw new Error(`duplicate tool-call id ${JSON.stringify(block.id)} on surface`)
+      if (msg.role === 'assistant') {
+        for (const block of msg.content) {
+          if (block.type === 'tool-call') {
+            if (pendingSurfaceCalls.has(block.id)) {
+              throw new Error(`duplicate tool-call id ${JSON.stringify(block.id)} on surface`)
+            }
+            pendingSurfaceCalls.add(block.id)
           }
-          pendingSurfaceCalls.add(block.id)
         }
       }
     } else if (msg.role === 'tool') {
@@ -336,10 +303,6 @@ export function assertSurfaceToolCallPairing(
         throw new Error(`orphan tool result ${JSON.stringify(msg.toolCallId)} on surface`)
       }
       pendingSurfaceCalls.delete(msg.toolCallId)
-    } else if (msg.role === 'user') {
-      if (pendingSurfaceCalls.size > 0) {
-        throw new Error('user message followed unanswered tool-call blocks on surface')
-      }
     }
   }
   if (pendingSurfaceCalls.size > 0) {
@@ -353,15 +316,14 @@ export function validateForkSessionPrefix(
   events: readonly SessionEvent[],
   inheritedEventCount: SessionLogOffset,
   projections: readonly SessionMessageProjection[],
-  compat: ForkValidationCompat,
 ): readonly SessionEvent[] {
-  const checked = compat.checkSessionLog(sessionId, header, events, inheritedEventCount)
+  const checked = checkSessionLog(sessionId, header, events, inheritedEventCount, 'snapshot')
   assertKnownEventTypes(checked.events)
-  compat.validateSessionLog(
+  validateSessionLog(
     checked.header,
     checked.events,
     checked.inheritedEventCount,
-    undefined,
+    undefined as never,
     projections,
   )
   return Object.freeze(checked.events)
@@ -381,6 +343,6 @@ export function isForkBoundaryRejection(error: unknown): boolean {
     }
   }
   return /seeded session|inherited event count|parentSource|fork parent|fork boundary|cannot restore preset/i.test(
-    error instanceof Error ? error.message : String(error),
+    errorMessage(error),
   )
 }

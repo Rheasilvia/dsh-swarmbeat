@@ -62,6 +62,18 @@ function renderSidebarBoardSlot(
   return { rendered, useTabInfoSpy }
 }
 
+const USAGE_TRIGGER_NAME = /tokens ·|Token usage unavailable|暂无 token 用量/u
+
+function getOverallOverviewCard(container: HTMLElement): HTMLElement {
+  const card = within(container).getByRole('heading', { level: 3 }).closest('article')
+  if (card === null) throw new Error('Expected overview hero article')
+  return card
+}
+
+function getUsageTrigger(scope: HTMLElement): HTMLElement {
+  return within(scope).getByRole('button', { name: USAGE_TRIGGER_NAME })
+}
+
 describe('sidebar slot tokenUsage adapter', () => {
   afterEach(() => {
     cleanup()
@@ -157,21 +169,19 @@ describe('sidebar slot tokenUsage adapter', () => {
       await user.click(overviewTab)
 
       await waitFor(() => {
-        expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-        ).toBeInTheDocument()
+        expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toBeInTheDocument()
       })
 
-      const overallUsage = within(rendered.container).getByTestId('swarm-overview-overall-usage')
-      expect(overallUsage).toHaveTextContent('3.4K tokens · 80% cache')
-      expect(overallUsage).toHaveTextContent('Partial')
-      await user.hover(within(overallUsage).getByRole('button'))
-      expect(within(overallUsage).getByRole('tooltip')).toHaveTextContent('Omitted sessions: 2')
+      const overallCard = getOverallOverviewCard(rendered.container)
+      const overallTrigger = getUsageTrigger(overallCard)
+      expect(overallTrigger).toHaveTextContent('3.4K tokens · 80% cache')
+      expect(within(overallCard).getByText('Partial')).toBeInTheDocument()
+      await user.hover(overallTrigger)
+      expect(within(overallCard).getByRole('tooltip')).toHaveTextContent('Omitted sessions: 2')
 
-      const workstreamRows = within(rendered.container).getAllByTestId(
-        'swarm-overview-workstream-usage',
-      )
-      expect(workstreamRows.map((row) => row.textContent)).toEqual([
+      const workstreams = within(rendered.container).getByRole('region', { name: 'Workstreams' })
+      const workstreamCards = within(workstreams).getAllByRole('article')
+      expect(workstreamCards.map((card) => getUsageTrigger(card).textContent)).toEqual([
         '1.2K tokens · 90% cache',
         '1.1K tokens · 70% cache',
       ])
@@ -241,9 +251,9 @@ describe('sidebar slot tokenUsage adapter', () => {
       expect(refreshProjections).toHaveBeenCalledWith('sess-narrator-1')
       expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers + 1)
       expect(within(rendered.container).queryByText('Swarm view failed to render')).toBeNull()
-      expect(
-        within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-      ).toHaveTextContent('550 tokens · 80% cache')
+      expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toHaveTextContent(
+        '550 tokens · 80% cache',
+      )
 
       await user.click(within(rendered.container).getByRole('tab', { name: 'Board' }))
       await waitFor(() => {
@@ -402,7 +412,9 @@ describe('sidebar slot tokenUsage adapter', () => {
 
       await waitFor(() => {
         expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
+          within(getOverallOverviewCard(rendered.container)).getByRole('status', {
+            name: 'Loading token usage…',
+          }),
         ).toHaveTextContent('…')
       })
 
@@ -478,23 +490,22 @@ describe('sidebar slot tokenUsage adapter', () => {
       harness.notifySessionList()
 
       await waitFor(() => {
-        expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-        ).toHaveTextContent('1.1K tokens · 90% cache')
+        expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toHaveTextContent(
+          '1.1K tokens · 90% cache',
+        )
       })
 
-      const overall = within(rendered.container).getByTestId('swarm-overview-overall-usage')
-      expect(overall).toHaveTextContent('Partial')
-      await user.hover(within(overall).getByRole('button'))
-      const tooltip = within(overall).getByRole('tooltip')
+      const overallCard = getOverallOverviewCard(rendered.container)
+      expect(within(overallCard).getByText('Partial')).toBeInTheDocument()
+      await user.hover(getUsageTrigger(overallCard))
+      const tooltip = within(overallCard).getByRole('tooltip')
       expect(tooltip).toHaveTextContent('Omitted sessions: 4')
       expect(tooltip).toHaveTextContent('Migration required: 2')
 
-      const workstreamRows = within(rendered.container).getAllByTestId(
-        'swarm-overview-workstream-usage',
-      )
-      expect(workstreamRows[0]).toHaveTextContent('1.1K tokens · 90% cache')
-      expect(workstreamRows[1]).toHaveTextContent('—')
+      const workstreams = within(rendered.container).getByRole('region', { name: 'Workstreams' })
+      const workstreamCards = within(workstreams).getAllByRole('article')
+      expect(getUsageTrigger(workstreamCards[0]!)).toHaveTextContent('1.1K tokens · 90% cache')
+      expect(getUsageTrigger(workstreamCards[1]!)).toHaveTextContent('—')
     } finally {
       fetchSpy.mockRestore()
       harness.disposeEffects()
@@ -512,13 +523,9 @@ describe('sidebar slot tokenUsage adapter', () => {
       await user.click(await within(rendered.container).findByRole('tab', { name: 'Overview' }))
 
       await waitFor(() => {
-        expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-        ).toHaveTextContent('—')
+        expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toHaveTextContent('—')
       })
-      const unavailableBtn = within(
-        within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-      ).getByRole('button')
+      const unavailableBtn = getUsageTrigger(getOverallOverviewCard(rendered.container))
       expect(unavailableBtn).toHaveAttribute(
         'aria-label',
         'Token usage unavailable: Token usage is unavailable in this host profile.',
@@ -565,9 +572,9 @@ describe('sidebar slot tokenUsage adapter', () => {
       await user.click(await within(rendered.container).findByRole('tab', { name: 'Overview' }))
 
       await waitFor(() => {
-        expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-        ).toHaveTextContent('1.1K tokens · 90% cache')
+        expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toHaveTextContent(
+          '1.1K tokens · 90% cache',
+        )
       })
 
       const renderCountAfterLoad = useTabInfoSpy.mock.calls.length
@@ -611,9 +618,9 @@ describe('sidebar slot tokenUsage adapter', () => {
       stableHarness.notifySessionList()
 
       await waitFor(() => {
-        expect(
-          within(rendered.container).getByTestId('swarm-overview-overall-usage'),
-        ).toHaveTextContent('2.2K tokens · 85% cache')
+        expect(getUsageTrigger(getOverallOverviewCard(rendered.container))).toHaveTextContent(
+          '2.2K tokens · 85% cache',
+        )
       })
       expect(useTabInfoSpy.mock.calls.length).toBeGreaterThan(renderCountAfterLoad)
     } finally {

@@ -1,12 +1,16 @@
+export { isSqliteBusyError, KeyedAsyncLock, retrySqliteBusy } from './lock.ts'
 export {
   canonicalizeExistingAncestor,
+  excludeDirsForRoot,
   inspectWorkspaceFile,
+  isExistingDirectory,
   openContainedFile,
   type WorkspaceFileInspection,
   type WorkspaceFileOpenResult,
   type WorkspaceInspectOptions,
 } from './containment.ts'
 export {
+  errorMessage,
   readErrorCode,
   removeTree,
   removeTreeAsync,

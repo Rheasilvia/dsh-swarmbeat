@@ -6,6 +6,15 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.2
+
+[GitHub Release `v0.3.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2)
+
+- Added per-root **Executor Model** and **Executor Effort** settings in `/swarmit settings` (`GET`/`POST /api/agy-swarm/executor`), persisted in `$DSH_HOME/swarmbeat/swarmbeat.sqlite` (WAL mode) through a serialized `HostIoService` while reading live models from DSH via read-only `GET /api/agy-swarm/models`. New members started with `swarm{action:"add"}` follow the saved root preference (or live root under **Follow Root**) and reject direct `provider`/`model` arguments.
+- Split thread and task actions into role-pruned `swarm_thread` and `swarm_task` tools backed by per-tool JSON schemas, introduced role-scoped on-demand DSH `ctx.skills` references (with safe optional-service fallback), and slimmed static role prompts by moving tool mechanics into schema descriptions while keeping delegation and safety guardrails eager.
+- Hardened host execution and protocol edge cases: bounded task reads, wake handoff, Stage file-identity verification, idle user-turn coordinator `swarm_wait` protection (`no_active_workers`), unaddressed worker `[done]` guard before `swarm_wait`, `set_goal` title fallback, sole-thread auto-binding on `swarm_task{action:"create"}`, cleared `omitted` wake receipts on `read_board` for `narrator` (`mentions_only: false`), denied `cua_run_code` on `narrator`/`monitor`, and clarified role-scoped task ownership errors and schema guidance.
+- Improved client accessibility to WCAG 2.2 Level AA with single-source CSS tokens and shared layout primitives, layered host persistence and inverted service ports behind strict `dependency-cruiser` and guardrail checks, and retired the standalone Harbor evaluation suite.
+
 ## v0.3.1
 
 [GitHub Release `v0.3.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.1) · [#21](https://github.com/Rheasilvia/dsh-swarmbeat/issues/21)

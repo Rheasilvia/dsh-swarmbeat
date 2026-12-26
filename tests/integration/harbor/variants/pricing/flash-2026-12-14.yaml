@@ -1,7 +1,0 @@
-provider: deepseek
-model: deepseek-flash
-as_of: '2026-12-14'
-source: https://api-docs.deepseek.com/quick_start/pricing/
-context_tokens: 1000000
-usd_per_million: { cache_hit: 0.006, cache_miss: 0.30, completion: 1.20 }
-off_peak_usd_per_million: { cache_hit: 0.003, cache_miss: 0.15, completion: 0.60 }

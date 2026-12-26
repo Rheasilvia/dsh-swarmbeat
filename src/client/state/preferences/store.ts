@@ -18,12 +18,12 @@ import {
   type StageSwarmRuntime,
   type StageUiPreferences,
   type SwarmUiPreference,
-} from './stage.ts'
+} from './viewport.ts'
 import {
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
-} from './versioned-storage.ts'
+} from './storage.ts'
 
 export type GraphPacingMode = 'even' | 'realtime'
 export type GraphReplaySpeed = 0.5 | 1 | 2 | 4
@@ -125,9 +125,6 @@ export function createUiPreferencesStoreSchema(
     })
     .transform((value) => normalizeSwarmOrderAndTrim(value, maxSwarms))
 }
-
-export const UiPreferencesSchema: z.ZodType<UiPreferences, unknown> =
-  createUiPreferencesStoreSchema()
 
 export function createDefaultUiPreferences(): UiPreferences {
   return {
@@ -333,16 +330,12 @@ export function createUiPreferencesStore(
           pacing: patch.pacing ?? prev.graph.pacing,
           speed: patch.speed ?? prev.graph.speed,
         }
-        if (
-          nextGraph.viewMode === prev.graph.viewMode &&
-          nextGraph.hideInactive === prev.graph.hideInactive &&
-          nextGraph.expandAll === prev.graph.expandAll &&
-          nextGraph.pacing === prev.graph.pacing &&
-          nextGraph.speed === prev.graph.speed
-        ) {
-          return prev
-        }
-        return { ...prev, graph: nextGraph }
+        return Object.keys(nextGraph).every(
+          (k) =>
+            nextGraph[k as keyof GraphUiPreferences] === prev.graph[k as keyof GraphUiPreferences],
+        )
+          ? prev
+          : { ...prev, graph: nextGraph }
       })
     },
     setBoardFollow(follow) {

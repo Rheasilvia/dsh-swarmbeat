@@ -82,11 +82,14 @@ export function isSwarmSettingsInvocation(commandName: unknown, rawInput: unknow
 
 export const SWARM_TOOL_NAMES = [
   'swarm',
+  'swarm_thread',
+  'swarm_task',
   'post_message',
   'read_board',
   'swarm_wait',
   'stage_artifact',
 ] as const
+export const SWARM_THREAD_OPS = ['set_goal', 'create', 'update', 'list'] as const
 export const STAGE_ARTIFACT_KINDS = [
   'image',
   'svg',
@@ -152,3 +155,19 @@ export const NATIVE_MEMBER_KEYS = [
   'applied_model',
   'phase',
 ] as const
+
+function replaceControlCharsWithSpace(raw: string): string {
+  let out = ''
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0
+    out += code <= 0x1f || code === 0x7f ? ' ' : ch
+  }
+  return out
+}
+
+export function normalizePromptSuggestionText(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const singleLine = replaceControlCharsWithSpace(raw).replace(/\s+/gu, ' ').trim()
+  if (singleLine.length === 0) return undefined
+  return Array.from(singleLine).slice(0, SWARM_PROMPT_SUGGESTION_MAX_CHARS).join('').trimEnd()
+}

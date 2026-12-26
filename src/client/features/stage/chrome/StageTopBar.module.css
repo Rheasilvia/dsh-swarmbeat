@@ -1,0 +1,90 @@
+.topBar {
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-1);
+}
+
+.crumb {
+  flex: 1 1 140px;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.dir {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--swarm-label-3);
+}
+
+.title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--swarm-label-1);
+}
+
+.controls {
+  gap: 5px;
+}
+
+.btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 8px;
+  box-sizing: border-box;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-label-1);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--swarm-hover);
+  border-color: var(--swarm-border-3);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.toggle[aria-expanded='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent-label);
+}
+
+.liveBtn[aria-pressed='true'] {
+  border-color: var(--swarm-success);
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success-label);
+}
+
+.counter {
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.playingBadge {
+  padding: 2px 7px;
+  border: 0.5px solid var(--swarm-accent);
+  color: var(--swarm-accent-label);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+}

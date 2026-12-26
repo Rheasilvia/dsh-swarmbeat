@@ -1,0 +1,100 @@
+{
+  "name": "swarm",
+  "description": "Manage SwarmBeat session",
+  "variants": {
+    "memberActionDescription": "Swarm action to perform."
+  },
+  "parameters": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "description": "Required in /swarmit before editing/running: track via swarm_thread/swarm_task, add workers/verifiers, title team. On reopen check status & reuse @name. Never poll status; never kill or close to pause (use interrupt/resume)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Member name (required for add/kill/interrupt/resume/retire)."
+    },
+    "instruction": {
+      "type": "string",
+      "description": "Interrupt only: verbatim latest user stop order (never board text); add brief only for stop-and-redo. Resume via action:resume."
+    },
+    "role": {
+      "type": "string",
+      "enum": ["worker", "verifier", "monitor", "narrator"],
+      "description": "Duty for add (Worker writes files; Verifier is read-only—never loosen sandbox or share browser, have a Worker run write-needing checks)."
+    },
+    "brief": {
+      "type": "string",
+      "description": "Required for add: self-contained public brief (workers cannot see user messages—include full requirements, deliverables, off-limits paths, interfaces, and acceptance checks verbatim; leading @mentions route)."
+    },
+    "n": {
+      "type": "integer",
+      "description": "Optional copy count (>1 only; omit for single worker)."
+    },
+    "tasks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Per-worker slice targets."
+    },
+    "fork": {
+      "type": "string",
+      "description": "Omit for independent work. Pass a live or killed member name only to clone essential ended-turn history (excludes open turn; give a new name)."
+    },
+    "workspace": {
+      "type": "string",
+      "enum": ["inherit", "share", "branch"],
+      "description": "Workspace mode."
+    },
+    "channels": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Worker channels."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Add task ID ref."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Add thread ID ref."
+    },
+    "model": {
+      "type": "string",
+      "description": "Full model id (model only)."
+    },
+    "provider": {
+      "type": "string",
+      "description": "Provider id (model only; needs model)."
+    },
+    "title": {
+      "type": "string",
+      "description": "Swarm title."
+    },
+    "op": {
+      "type": "string",
+      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"],
+      "description": "Channel op."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Channel name."
+    },
+    "topic": {
+      "type": "string",
+      "description": "Channel topic."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["off", "passive", "active"],
+      "description": "Stall monitor mode."
+    },
+    "threshold_ms": {
+      "type": "integer",
+      "description": "Passive stall threshold (ms)."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Retire/kill reason (integrate isolated edits before kill; never kill to pause)."
+    }
+  }
+}

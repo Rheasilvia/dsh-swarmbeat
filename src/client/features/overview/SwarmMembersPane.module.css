@@ -1,0 +1,136 @@
+.membersStack {
+  gap: 14px;
+}
+
+.membersGroup {
+  gap: 8px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--swarm-label-2);
+}
+
+.membersList {
+  gap: 6px;
+}
+
+.memberRow {
+  --swarm-avatar-cutout: var(--swarm-surface-layer-1);
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+}
+
+.memberRow[data-killed='true'] {
+  opacity: 0.72;
+}
+
+.memberRow[data-retired='true'] {
+  opacity: 0.68;
+}
+
+.memberPrimary {
+  gap: 6px;
+}
+
+.memberLink {
+  justify-content: center;
+  min-height: 26px;
+  min-width: 24px;
+  padding: 2px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-accent-label);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+
+.memberLink:hover {
+  background: var(--swarm-hover);
+}
+
+.memberStaticName {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rolePill,
+.statePill,
+.metaTag,
+.warnTag {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+}
+
+.warnTag,
+.statePill[data-state='paused'],
+.statePill[data-state='stopping'],
+.statePill[data-state='unconfirmed'] {
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+}
+
+.unverifiedNotice {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid color-mix(in srgb, var(--swarm-warn) 40%, transparent);
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+  font-size: 11px;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.statePill[data-state='done'],
+.statePill[data-state='waiting'] {
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success-label);
+}
+
+.statePill[data-state='working'],
+.statePill[data-state='starting'] {
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent-label);
+}
+
+.statePill[data-state='failed'] {
+  background: var(--swarm-error-bg);
+  color: var(--swarm-error-label);
+}
+
+.statePill[data-state='killed'],
+.statePill[data-state='retired'],
+.statePill[data-state='stopped'] {
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-3);
+}
+
+.memberFacts {
+  gap: 10px;
+  font-size: 11px;
+  color: var(--swarm-label-2);
+}
+
+.memberPreview {
+  margin: 0;
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memberLink {
+    transition: none;
+  }
+}

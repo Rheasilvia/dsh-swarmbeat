@@ -143,7 +143,8 @@
   gap: 6px;
 }
 
-.deliveryLabel {
+.deliveryLabel,
+.deliveryReason {
   color: var(--swarm-label-3);
   font-size: 11px;
 }
@@ -168,11 +169,6 @@
   font-size: 10.5px;
   color: var(--swarm-warn-label);
   background: var(--swarm-warn-bg);
-}
-
-.deliveryReason {
-  color: var(--swarm-label-3);
-  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {

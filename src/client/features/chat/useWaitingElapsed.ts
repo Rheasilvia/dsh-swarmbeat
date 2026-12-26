@@ -1,5 +1,8 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { formatTurnDurationParts, type TurnDurationUnits } from './turn-process-presentation.ts'
+import {
+  formatTurnDurationParts,
+  type TurnDurationUnits,
+} from '@client/features/chat/turn/presentation'
 
 const WAITING_DURATION_UNITS: TurnDurationUnits = {
   hour: 'h ',

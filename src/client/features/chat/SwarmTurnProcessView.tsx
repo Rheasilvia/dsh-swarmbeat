@@ -1,9 +1,9 @@
 import type { TurnProcessOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import type { SwarmTurnPhaseMetadata } from '@client/domain/swarm-surface-state'
+import type { SwarmTurnPhaseMetadata } from '@client/domain/surface'
 import { ChevronIcon } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnProcessView.module.css'
@@ -11,7 +11,7 @@ import {
   formatTurnDurationParts,
   resolveTurnProcessPresentation,
   type TurnProcessStatusKind,
-} from './turn-process-presentation.ts'
+} from '@client/features/chat/turn/presentation'
 
 export interface SwarmTurnProcessLocation {
   readonly kind: string
@@ -97,7 +97,6 @@ export function SwarmTurnProcessView({
           primitives['focusRing'],
           css['root'],
         )}
-        data-testid="swarm-turn-process"
         data-mode={presentation.mode}
         data-open={open ? '' : undefined}
         data-turn-process={node.data.turn}
@@ -110,9 +109,9 @@ export function SwarmTurnProcessView({
       >
         <span className={cx(primitives['minW0'], primitives['ellipsis'], css['label'])}>
           {label}
-          {durationParts?.map((part, index) => (
+          {durationParts?.map((part, partOffset) => (
             <span
-              key={index}
+              key={`${part.numeric ? 'n' : 't'}-${part.text}-${String(partOffset)}`}
               className={part.numeric ? cx(primitives['mono'], primitives['tabular']) : undefined}
             >
               {part.text}

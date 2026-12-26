@@ -1,6 +1,6 @@
 import type { BoardMessagesResponse, DecoratedBoardMessage } from '@shared'
 import type { BoardSyncError, BoardSyncState } from './types.ts'
-import { isTerminalHttpStatus } from './reconnect.ts'
+import { isTerminalHttpStatus } from '@client/state/board-sync/transport/backoff'
 
 export interface CursorCheckState {
   readonly publicState: BoardSyncState

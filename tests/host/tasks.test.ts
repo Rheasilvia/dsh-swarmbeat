@@ -397,6 +397,30 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
         }),
       ).rejects.toThrow(/verifier|cannot|owner|coordinator/i)
 
+      await expect(
+        callTask(swarm, 'api-owner', 'update', {
+          task_id: 'task-a',
+          expected_revision: revA + 2,
+          owner: 'api-reviewer',
+        }),
+      ).rejects.toThrow(/only coordinator/i)
+
+      await expect(
+        callTask(swarm, 'api-owner', 'update', {
+          task_id: 'task-a',
+          expected_revision: revA + 2,
+          owner: 'api-reviewer',
+        }),
+      ).rejects.not.toThrow(/use assign/i)
+
+      await expect(
+        callTask(swarm, 'coordinator', 'update', {
+          task_id: 'task-a',
+          expected_revision: revA + 2,
+          owner: 'api-owner',
+        }),
+      ).rejects.toThrow(/use assign/i)
+
       swarm.close()
       const eventsLines = readFileSync(join(dir, 'events.jsonl'), 'utf8')
         .trim()

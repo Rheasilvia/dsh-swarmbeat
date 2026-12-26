@@ -1,7 +1,7 @@
-export { isSettledSwarmSnapshot } from './multiplex.ts'
+export { isSettledSwarmSnapshot } from '@client/state/board-sync/transport/multiplexer'
 export { createBoardSyncStore } from './store.ts'
-export { resolveSwarmApiBasePath } from './reconnect.ts'
-export { createFetchBoardTransport } from './transport.ts'
+export { resolveSwarmApiBasePath } from '@client/state/board-sync/transport/backoff'
+export { createFetchBoardTransport } from '@client/state/board-sync/transport/sse/client'
 export {
   createEmptyStageSnapshot,
   createStaticBoardSyncState,

@@ -135,11 +135,7 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
       stageHost === 'pip' &&
       stageOpen &&
       stage.artifacts.length > 0 ? (
-        <div
-          className={css['pipStagePreview']}
-          data-testid="playground-pip-stage-host"
-          aria-label={pt('playground.stagePreviewLabel')}
-        >
+        <div className={css['pipStagePreview']} aria-label={pt('playground.stagePreviewLabel')}>
           <SwarmStagePipWindow
             syncState={syncState}
             prefsStore={uiPrefsStore}

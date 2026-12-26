@@ -9,6 +9,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { parseRelativePathSegments } from '@shared'
 import { readErrorCode } from './fs.ts'
 import { isPathWithin, isSamePath } from './paths.ts'
 
@@ -50,37 +51,12 @@ function tryRealpathNative(targetPath: string): string | null {
   }
 }
 
-const WINDOWS_RESERVED_SEGMENT_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu
-
-function hasPathControlChar(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
-}
-
 function splitRelativeSegments(relPath: string): readonly string[] | null {
-  if (hasPathControlChar(relPath)) return null
-  const unified = relPath.trim().replaceAll('\\', '/')
-  if (unified.length === 0 || unified.startsWith('/') || /^[a-zA-Z]:/u.test(unified)) {
+  try {
+    return parseRelativePathSegments(relPath, true)
+  } catch {
     return null
   }
-  const segments: string[] = []
-  for (const part of unified.split('/')) {
-    if (part.length === 0 || part === '.') continue
-    if (part === '..') return null
-    if (
-      part.includes(':') ||
-      part.endsWith('.') ||
-      part.endsWith(' ') ||
-      WINDOWS_RESERVED_SEGMENT_PATTERN.test(part)
-    ) {
-      return null
-    }
-    segments.push(part)
-  }
-  return segments.length > 0 ? segments : null
 }
 
 function isWithinExcludedDir(candidatePath: string, excludedRoots: readonly string[]): boolean {
@@ -217,6 +193,23 @@ export function inspectWorkspaceFile(
   } catch {
     return { kind: 'missing' }
   }
+}
+
+export function isExistingDirectory(dirPath: string): boolean {
+  try {
+    return dirPath.trim().length > 0 && statSync(dirPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export function excludeDirsForRoot(root: string, boardDir: string | undefined): readonly string[] {
+  return root.trim().length > 0 &&
+    boardDir !== undefined &&
+    !isSamePath(root, boardDir) &&
+    !isPathWithin(boardDir, root)
+    ? [boardDir]
+    : []
 }
 
 export function openContainedFile(

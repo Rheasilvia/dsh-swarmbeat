@@ -24,6 +24,10 @@ function defaultSleepSync(ms: number): void {
   Atomics.wait(signal, 0, 0, ms)
 }
 
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function readErrorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined
   const record = error as { readonly code?: unknown }

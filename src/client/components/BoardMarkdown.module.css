@@ -85,7 +85,7 @@
 }
 
 .mentionToken {
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-weight: 600;
 }
 
@@ -93,7 +93,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
   font-weight: 600;
   font-size: 10.5px;
   line-height: 1.35;
@@ -103,7 +103,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-weight: 600;
   font-size: 10.5px;
   line-height: 1.35;
@@ -115,15 +115,10 @@
   margin: 0 1px;
   border: 0.5px solid var(--swarm-border-2);
   border-radius: 4px;
-  background: var(--dsw-alias-bg-module-platform, transparent);
-  color: var(--swarm-accent);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-accent-label);
   font-family: var(--swarm-font-code);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.seqJumpButton:focus-visible {
-  outline: 2px solid var(--swarm-accent);
-  outline-offset: 2px;
 }

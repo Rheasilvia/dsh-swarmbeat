@@ -32,13 +32,21 @@
     "typescript/consistent-type-imports": "error",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
+    "react/no-deriving-state-in-effects": "error",
+    "react/jsx-no-constructed-context-values": "error",
+    "react/no-object-type-as-default-prop": "error",
+    "react/button-has-type": "error",
+    "react/jsx-no-useless-fragment": "error",
+    "react/self-closing-comp": "error",
+    "react/no-array-index-key": "error",
+    "jsx-a11y/anchor-ambiguous-text": "error",
     "no-restricted-imports": [
       "error",
       {
         "patterns": [
           {
-            "group": ["../../*"],
-            "message": "Use @shared, @host/*, @client/*, or @fixtures/* aliases instead of deep relative paths."
+            "group": ["../..", "../../**"],
+            "message": "Use @shared, @host/*, @client/*, @playground/*, @scripts/*, or @fixtures/* aliases instead of deep relative paths ('../..')."
           }
         ]
       }
@@ -55,6 +63,27 @@
       "files": ["src/**/*.ts", "src/**/*.tsx"],
       "rules": {
         "max-lines": ["error", { "max": 400 }]
+      }
+    },
+    {
+      "files": [
+        "src/client/**/*.ts",
+        "src/client/**/*.tsx",
+        "playground/**/*.ts",
+        "playground/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["..", "../**"],
+                "message": "Use @shared, @client/{domain,state,hooks,components,features,dsh}/*, @playground/*, or @fixtures/* aliases instead of parent relative paths ('../' or '../../')."
+              }
+            ]
+          }
+        ]
       }
     }
   ]

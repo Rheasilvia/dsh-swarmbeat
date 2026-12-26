@@ -29,18 +29,18 @@ function HookHarness({
 }) {
   const state = useBoardSync(store, swarmId)
   if (state.status === 'idle') {
-    return <div data-testid="hook-status">idle</div>
+    return <output>idle</output>
   }
   if (state.status === 'loading') {
-    return <div data-testid="hook-status">{`loading:${state.swarmId}`}</div>
+    return <output>{`loading:${state.swarmId}`}</output>
   }
   if (state.status === 'error') {
-    return <div data-testid="hook-status">{`error:${state.error.message}`}</div>
+    return <output>{`error:${state.error.message}`}</output>
   }
   return (
-    <div data-testid="hook-status">
+    <output>
       {`ready:${state.swarmId}:${String(state.data.messages.length)}:${state.stream.status}`}
-    </div>
+    </output>
   )
 }
 
@@ -443,20 +443,20 @@ describe('Board Sync Store & BoardTransport seam', () => {
     const { rerender, unmount } = render(<HookHarness store={store} swarmId="hook-1" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('hook-status')).toHaveTextContent('ready:hook-1:2')
+      expect(screen.getByRole('status')).toHaveTextContent('ready:hook-1:2')
     })
 
     act(() => {
       transport.emitMessage('hook-1', { ...fixture.messages[2]!, seq: 9 })
     })
     await waitFor(() => {
-      expect(screen.getByTestId('hook-status')).toHaveTextContent('ready:hook-1:3:live')
+      expect(screen.getByRole('status')).toHaveTextContent('ready:hook-1:3:live')
     })
 
     rerender(<HookHarness store={store} swarmId="hook-2" />)
-    expect(screen.getByTestId('hook-status')).toHaveTextContent('loading:hook-2')
+    expect(screen.getByRole('status')).toHaveTextContent('loading:hook-2')
     await waitFor(() => {
-      expect(screen.getByTestId('hook-status')).toHaveTextContent('ready:hook-2:3')
+      expect(screen.getByRole('status')).toHaveTextContent('ready:hook-2:3')
     })
     expect(transport.activeStreamCount('hook-1')).toBe(0)
 

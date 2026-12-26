@@ -8,9 +8,9 @@
   min-inline-size: 0;
   border: 1px solid var(--swarm-border-2);
   border-radius: var(--swarm-radius-sm);
-  background: var(--dsw-specific-menu, var(--swarm-surface-2));
-  backdrop-filter: var(--dsw-menu-backdrop-filter, none);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  background: var(--swarm-surface-menu);
+  backdrop-filter: var(--swarm-menu-backdrop);
+  box-shadow: var(--swarm-elevation-subtle);
   overflow: hidden;
 }
 

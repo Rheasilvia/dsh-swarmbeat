@@ -2,25 +2,28 @@ import { memo, useId, useMemo, useRef, useState, type CSSProperties } from 'reac
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isCoordinatorMember } from '@shared'
 import { CanvasZoomControls } from '@client/components/CanvasZoomControls'
-import { formatViewBox, type Point2D } from '@client/domain/canvas-viewport'
+import { formatViewBox, type Point2D } from '@client/domain/viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import {
   isHeldOrPausedDisplayState,
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
-} from '@client/domain/member-display'
+} from '@client/domain/members'
 import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
-import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './layout.ts'
-import { routeEdges } from './routing.ts'
-import { chainPointerHandler } from './svg-coords.ts'
-import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
-import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
-import { useNodeDrag } from './useNodeDrag.ts'
+import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './layout/topology.ts'
+import { routeEdges } from '@client/features/graph/layout/edges'
+import { chainPointerHandler, useNodeDrag } from './useNodeDrag.ts'
+import type {
+  GraphTimelineEdge,
+  GraphTimelineNode,
+  GraphTimelineSnapshot,
+} from './replay/timeline.ts'
+import type { SelectedGraphEdgeKey } from './replay/useGraphReplay.ts'
 
 export interface SwarmGraphCanvasProps {
   readonly swarmId: string | null
@@ -84,14 +87,14 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
 
   const sender = currentPost?.agent.toLowerCase()
   const { currentEdges, recipients } = useMemo(() => {
-    const currentEdges = new Set<GraphTimelineEdge>()
-    const recipients = new Set<string>()
+    const activeEdges = new Set<GraphTimelineEdge>()
+    const activeRecipients = new Set<string>()
     for (const edge of edges) {
       if (edge.latestSeq !== currentPost?.seq || edge.from !== sender) continue
-      currentEdges.add(edge)
-      recipients.add(edge.to)
+      activeEdges.add(edge)
+      activeRecipients.add(edge.to)
     }
-    return { currentEdges, recipients }
+    return { currentEdges: activeEdges, recipients: activeRecipients }
   }, [edges, currentPost?.seq, sender])
   const layout = useMemo(() => layoutNodes(nodes, dragOffsets), [dragOffsets, nodes])
   const { positions, viewBox: computedViewBox, sectors, outerRingR } = layout
@@ -187,7 +190,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
             : (sector.startAngle + sector.endAngle) / 2
           const labelR = sector.outerR - 11
           return (
-            <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`} pointerEvents="none">
+            <g key={sector.id} pointerEvents="none">
               <path
                 d={
                   sector.isFullCircle
@@ -246,7 +249,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               data-active={isFocusActive ? 'true' : undefined}
               data-selected={isSelectedEdge ? 'true' : undefined}
               data-dimmed={dimmed ? 'true' : undefined}
-              data-testid={`swarm-graph-edge-${edge.from}-${edge.to}`}
               onMouseEnter={() => setHoveredEdgeId(edgeId)}
               onMouseLeave={() => setHoveredEdgeId((prev) => (prev === edgeId ? null : prev))}
               onFocus={() => setFocusedEdgeId(edgeId)}
@@ -333,7 +335,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               role="graphics-symbol"
               aria-current={isSelected ? 'true' : undefined}
               aria-label={`@${node.displayName} (${displayRole}, ${displayState})`}
-              data-testid={`swarm-graph-node-${node.id}`}
               data-coord={isCoordinator ? 'true' : undefined}
               data-sending={node.id === sender ? 'true' : undefined}
               data-active={active ? 'true' : undefined}

@@ -16,6 +16,7 @@ import type {
   SWARM_PROMPT_VARIANTS,
   SWARM_PUBLIC_ROLES,
   SWARM_REGISTERED_COMMANDS,
+  SWARM_THREAD_OPS,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
@@ -47,6 +48,7 @@ export interface MemberManualPause {
   readonly brief: string
 }
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
+export type SwarmThreadOp = (typeof SWARM_THREAD_OPS)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
 export type SwarmRegisteredCommand = (typeof SWARM_REGISTERED_COMMANDS)[number]

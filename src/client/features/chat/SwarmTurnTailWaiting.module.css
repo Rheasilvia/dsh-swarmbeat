@@ -3,7 +3,7 @@
   padding-top: 8px;
   margin-top: 4px;
   border-top: 0.5px solid var(--swarm-border-2);
-  color: var(--dsw-alias-label-deep-diving, var(--swarm-accent));
+  color: var(--swarm-deep-diving);
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
 }

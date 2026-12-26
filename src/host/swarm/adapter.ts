@@ -7,11 +7,12 @@ import type {
   SwarmMemberRecord,
   SwarmMemberRole,
   SwarmModelDescriptor,
+  SwarmModelEffortOption,
   SwarmProjectionSnapshot,
   SwarmPublicRole,
   WorkspaceDescriptor,
 } from '@shared'
-import type { AssembledPromptSection } from '@shared/prompts'
+import type { AssembledPromptSection } from '@host/agent'
 
 export interface SwarmPromptTarget {
   readonly name: string
@@ -38,6 +39,7 @@ export interface SwarmTurnDelivery {
   readonly triggerSeq: number | null
   readonly seqs: readonly number[]
   readonly briefSeq?: number
+  readonly deliveryId?: string
 }
 
 export interface CreatedMemberBinding {
@@ -106,6 +108,7 @@ export interface SwarmModelCatalog {
 export interface ModelCatalogQuery {
   readonly provider?: string | undefined
   readonly forCoordinator?: boolean
+  readonly forSettings?: boolean
 }
 
 export interface CreateMemberSpec {
@@ -135,6 +138,7 @@ export interface PreparedModelSwitch {
 }
 
 export interface SwarmAgentAdapter {
+  readonly tracksHandoffAdmission?: boolean
   memberTurn?(member: SwarmMemberRecord): number | null
   interruptMember?(member: SwarmMemberRecord, pause: MemberManualPause): Promise<boolean>
   isMemberStopped?(member: SwarmMemberRecord, pause?: MemberManualPause): Promise<boolean> | boolean
@@ -160,6 +164,13 @@ export interface SwarmAgentAdapter {
   cleanupFailedMember?(memberName: string): Promise<void> | void
   currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined
   listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> | SwarmModelCatalog
+  resolveModelInfo?(
+    provider: string,
+    model: string,
+  ): Promise<
+    | { readonly efforts: readonly SwarmModelEffortOption[]; readonly defaultEffort?: string }
+    | undefined
+  >
   validateModel?(selection: SwarmModelSelection): Promise<void> | void
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
   stopMonitorTimer(name: string): void

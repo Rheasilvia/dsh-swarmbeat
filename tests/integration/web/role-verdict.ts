@@ -13,7 +13,7 @@ export async function verifyRolesAndVerdicts(
   output: string,
   report: Record<string, unknown>,
 ) {
-  const { activate, bar, button, tab, text } = view(page)
+  const { activate, bar, board, button, tab, text } = view(page)
   const marker = join(workspace, 'check-role.txt')
   const sample = join(workspace, 'verdict-sample.md')
   writeFileSync(marker, 'review-fixture-only')
@@ -142,7 +142,7 @@ export async function verifyRolesAndVerdicts(
     await button('Open Swarm Board').click()
   }
   await tab('Overview').click()
-  const card = page.getByTestId('host-task-overview')
+  const card = board.getByRole('region', { name: /^(Host-tracked tasks|宿主任务进度)$/ })
   await card.locator('[data-state="review"]').first().waitFor()
   assert(!(await card.getByText(/Accepted:/i).isVisible()))
   evidence['pendingUI'] = { found: true, acceptedID: false }

@@ -23,7 +23,8 @@
   transition: background-color 120ms ease-out;
 }
 
-.summaryToggle:hover {
+.summaryToggle:hover,
+.workerRow:hover {
   background: var(--swarm-hover);
 }
 
@@ -59,10 +60,13 @@
 
 .statusBadge[data-state='finished'] {
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
-.statusBadge[data-state='attention'] {
+.statusBadge[data-state='attention'],
+.workerRow[data-state='paused'] .workerState,
+.workerRow[data-state='stopping'] .workerState,
+.workerRow[data-state='unconfirmed'] .workerState {
   color: var(--swarm-warn-label);
 }
 
@@ -71,7 +75,7 @@
   padding: 2px 8px;
   border-radius: var(--swarm-radius-sm);
   border: 0.5px solid var(--swarm-border-2);
-  background: var(--dsw-alias-bg-layer-1, transparent);
+  background: var(--swarm-surface-layer-1);
   color: var(--swarm-label-2);
   font: inherit;
   font-size: 11px;
@@ -112,10 +116,6 @@
   border-radius: var(--swarm-radius-sm);
 }
 
-.workerRow:hover {
-  background: var(--swarm-hover);
-}
-
 .workerLink,
 .workerName {
   font-size: 12px;
@@ -145,17 +145,11 @@
 }
 
 .workerRow[data-state='working'] .workerState {
-  color: var(--swarm-accent);
-}
-
-.workerRow[data-state='paused'] .workerState,
-.workerRow[data-state='stopping'] .workerState,
-.workerRow[data-state='unconfirmed'] .workerState {
-  color: var(--swarm-warn-label);
+  color: var(--swarm-accent-label);
 }
 
 .workerRow[data-state='done'] .workerState {
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .counts {

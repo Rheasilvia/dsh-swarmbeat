@@ -12,6 +12,8 @@ export interface WakeDelivery {
   readonly reason: string
   readonly triggerSeq: number | null
   readonly seqs: readonly number[]
+  readonly deliveryId?: string
+  readonly omittedSeqs?: readonly number[]
 }
 
 export interface WakeEngineOptions {
@@ -20,6 +22,8 @@ export interface WakeEngineOptions {
   readonly coordinatorCoalesceMs?: number
   readonly logger?: WakeLogger
   readonly onWake?: (member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void
+  readonly getCurrentTurn?: (member: SwarmMemberRecord) => number | null
+  readonly tracksHandoffAdmission?: boolean
 }
 
 export type StopBlockReason = 'park_guard' | 'unaddressed_post'
@@ -34,7 +38,7 @@ export type ParkResult =
   | {
       readonly parked: false
       readonly blocked: true
-      readonly reason: 'unread_before_since' | 'unaddressed_post'
+      readonly reason: 'unread_before_since' | 'unaddressed_post' | 'no_active_workers'
       readonly messages: readonly DecoratedBoardMessage[]
       readonly note: string
     }
@@ -88,4 +92,6 @@ export interface WakeContext {
   readonly reason: string
   readonly triggerSeq: number | null
   readonly pausedMember?: SwarmMemberRecord
+  readonly deliveryId?: string
+  readonly excludeSeqs?: ReadonlySet<number>
 }

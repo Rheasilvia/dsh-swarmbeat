@@ -51,6 +51,17 @@ function requestUrl(input: RequestInfo | URL): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 }
 
+async function findStageIframe(title: string): Promise<HTMLIFrameElement> {
+  const panel = screen.getByRole('region', { name: title })
+  return (await within(panel).findByTitle(title)) as HTMLIFrameElement
+}
+
+function getArtifactButtons(container: HTMLElement): HTMLElement[] {
+  return within(container)
+    .getAllByRole('button')
+    .filter((el) => el.dataset['artifactId'] !== undefined)
+}
+
 describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hardening', () => {
   afterEach(() => {
     cleanup()
@@ -153,7 +164,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const dtFrame = await screen.findByTestId('swarm-stage-iframe')
+    const dtFrame = await findStageIframe('Doctype Page')
     const dtSrc = dtFrame.getAttribute('srcdoc') ?? ''
     const doctypeIdx = dtSrc.indexOf('<!DOCTYPE html>')
     const cspIdx = dtSrc.indexOf('http-equiv="Content-Security-Policy"')
@@ -182,7 +193,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const richFrame = await screen.findByTestId('swarm-stage-iframe')
+    const richFrame = await findStageIframe('Rich Page')
     const richSrc = richFrame.getAttribute('srcdoc') ?? ''
     const commentEnd = richSrc.indexOf('-->')
     const realHeadIdx = richSrc.indexOf('<head>', commentEnd)
@@ -285,7 +296,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const iframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const iframe = await findStageIframe('Cap Page')
     const replySpy = vi.fn()
     Object.defineProperty(iframe, 'contentWindow', {
       configurable: true,
@@ -380,7 +391,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         fetchImpl={fetchMock}
       />,
     )
-    const glbFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const glbFrame = await findStageIframe('GLB Model')
     const glbSrc = glbFrame.getAttribute('srcdoc') ?? ''
     expect(glbSrc).toContain("connect-src 'none'")
     expect(glbSrc).toContain("form-action 'none'")
@@ -426,7 +437,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         fetchImpl={fetchMock}
       />,
     )
-    const gltfFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const gltfFrame = await findStageIframe('GLTF Model')
     expect(gltfFrame.getAttribute('srcdoc') ?? '').toContain('swarm-stage-fetch')
   })
 
@@ -462,7 +473,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const mmdFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const mmdFrame = await findStageIframe('Bad Mermaid')
     const mmdSrc = mmdFrame.getAttribute('srcdoc') ?? ''
     expect(mmdSrc).toContain("connect-src 'none'")
     expect(mmdSrc).toContain("form-action 'none'")
@@ -496,12 +507,13 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         }),
       )
     })
-    const mmdOfflineNotice = screen.getByTestId('swarm-stage-mermaid-offline')
-    expect(mmdOfflineNotice).toHaveAttribute('role', 'status')
-    expect(within(mmdOfflineNotice).getByTestId('swarm-stage-retry')).toBeInTheDocument()
+    const mmdPanel = screen.getByRole('region', { name: 'Bad Mermaid' })
+    const mmdOfflineNotice = within(mmdPanel).getByRole('status')
+    expect(mmdOfflineNotice).toHaveTextContent('Mermaid preview requires network access')
+    expect(within(mmdOfflineNotice).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 
-    await user.click(within(mmdOfflineNotice).getByTestId('swarm-stage-retry'))
-    const mmdFrameRetry = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    await user.click(within(mmdOfflineNotice).getByRole('button', { name: 'Retry' }))
+    const mmdFrameRetry = await findStageIframe('Bad Mermaid')
     const mmdRetryWin = { postMessage: vi.fn() }
     Object.defineProperty(mmdFrameRetry, 'contentWindow', {
       configurable: true,
@@ -516,12 +528,12 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         }),
       )
     })
-    const mmdErrorNotice = screen.getByTestId('swarm-stage-mermaid-error')
-    expect(mmdErrorNotice).toHaveAttribute('role', 'alert')
-    expect(screen.getByTestId('swarm-stage-mermaid-fallback')).toBeInTheDocument()
+    const mmdErrorNotice = within(mmdPanel).getByRole('alert')
+    expect(mmdErrorNotice).toHaveTextContent('Failed to render Mermaid diagram')
+    expect(within(mmdErrorNotice).getByText(/graph TD/)).toBeInTheDocument()
 
     await selectBoardStageItem(user, 'art-3d-err')
-    const threeFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const threeFrame = await findStageIframe('Bad 3D')
     const threeWin = { postMessage: vi.fn() }
     Object.defineProperty(threeFrame, 'contentWindow', {
       configurable: true,
@@ -535,11 +547,12 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         }),
       )
     })
-    const offline3d = screen.getByTestId('swarm-stage-3d-offline')
-    expect(offline3d).toHaveAttribute('role', 'status')
-    await user.click(within(offline3d).getByTestId('swarm-stage-retry'))
+    const threePanel = screen.getByRole('region', { name: 'Bad 3D' })
+    const offline3d = within(threePanel).getByRole('status')
+    expect(offline3d).toHaveTextContent('3D preview requires network access')
+    await user.click(within(offline3d).getByRole('button', { name: 'Retry' }))
 
-    const threeFrame2 = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const threeFrame2 = await findStageIframe('Bad 3D')
     const threeWin2 = { postMessage: vi.fn() }
     Object.defineProperty(threeFrame2, 'contentWindow', {
       configurable: true,
@@ -553,10 +566,10 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         }),
       )
     })
-    const error3d = screen.getByTestId('swarm-stage-3d-error')
-    expect(error3d).toHaveAttribute('role', 'alert')
-    expect(within(error3d).getByTestId('swarm-stage-retry')).toBeInTheDocument()
-    expect(within(error3d).getByTestId('swarm-stage-download')).toBeInTheDocument()
+    const error3d = within(threePanel).getByRole('alert')
+    expect(error3d).toHaveTextContent('Failed to parse 3D model.')
+    expect(within(error3d).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(within(error3d).getByRole('link', { name: 'Download' })).toBeInTheDocument()
 
     const goneFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 410 }))
     rerender(
@@ -575,7 +588,9 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         fetchImpl={goneFetch}
       />,
     )
-    expect(await screen.findByTestId('swarm-stage-released')).toHaveAttribute('role', 'status')
+    expect(
+      await within(screen.getByRole('region', { name: 'Bad 3D' })).findByRole('status'),
+    ).toHaveTextContent('Workspace released')
   })
 
   it('requests bounded Range previews, handles empty 416 and 206 truncation, memoizes parsing, and sorts empty CSV cells last on desc', async () => {
@@ -613,7 +628,9 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       return new Response(null, { status: 404 })
     })
 
-    const renderMarkdownSpy = vi.fn((text: string) => <div data-testid="custom-md">{text}</div>)
+    const renderMarkdownSpy = vi.fn((text: string) => (
+      <section aria-label="Custom markdown">{text}</section>
+    ))
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn(async () => undefined) },
@@ -642,36 +659,38 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(seenRanges.some((r) => r === 'bytes=0-524287')).toBe(true)
 
     await selectBoardStageItem(user, 'art-md')
-    expect(await screen.findByTestId('custom-md')).toHaveTextContent('# Hello')
+    expect(await screen.findByRole('region', { name: 'Custom markdown' })).toHaveTextContent(
+      '# Hello',
+    )
     expect(renderMarkdownSpy).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByTestId('swarm-stage-md-copy'))
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
     expect(renderMarkdownSpy).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByTestId('swarm-stage-md-mode-raw'))
-    await user.click(screen.getByTestId('swarm-stage-md-mode-preview'))
+    await user.click(screen.getByRole('button', { name: 'Source' }))
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
     expect(renderMarkdownSpy).toHaveBeenCalledTimes(1)
 
     await selectBoardStageItem(user, 'art-empty')
-    expect(await screen.findByTestId('custom-md')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-error')).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Custom markdown' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
 
     await selectBoardStageItem(user, 'art-csv')
-    const table = await screen.findByTestId('swarm-stage-data-table')
-    const sortBtns = within(table).getAllByTestId('swarm-stage-csv-sort')
-    await user.click(sortBtns[1]!)
+    const table = await screen.findByRole('table', { name: 'data/gaps.csv' })
+    const rankSortBtn = within(table).getByRole('button', { name: 'Sort by Rank' })
+    await user.click(rankSortBtn)
     const ascNames = within(table)
       .getAllByRole('row')
       .slice(1)
       .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
     expect(ascNames).toEqual(['Alpha', 'Beta', 'Empty'])
 
-    await user.click(sortBtns[1]!)
+    await user.click(rankSortBtn)
     const descNames = within(table)
       .getAllByRole('row')
       .slice(1)
       .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
     expect(descNames).toEqual(['Beta', 'Alpha', 'Empty'])
 
-    const csvCss = readSrcFile('src/client/features/board/StageCsvTable.module.css')
+    const csvCss = readSrcFile('src/client/features/stage/viewers/StageCsvTable.module.css')
     expect(csvCss).toContain('content-visibility: auto')
     expect(csvCss).toContain('font-variant-numeric: tabular-nums')
     expect(csvCss).not.toMatch(/\.summary\s*\{[^}]*white-space:\s*nowrap/u)
@@ -766,12 +785,12 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
 
     await user.click(screen.getByRole('tab', { name: /Stage/ }))
     await selectBoardStageItem(user, 'art-img-retry')
-    fireEvent.error(screen.getByTestId('swarm-stage-image'))
-    await screen.findByTestId('swarm-stage-missing')
+    fireEvent.error(screen.getByRole('img', { name: 'Shot' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Artifact file not found')
     failImgHead = false
-    await user.click(screen.getByTestId('swarm-stage-retry'))
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
 
-    const surface = await screen.findByTestId('swarm-stage-image-surface')
+    const surface = await screen.findByRole('region', { name: 'Zoomable artifact image' })
     vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue({
       x: 0,
       y: 0,
@@ -784,23 +803,28 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       toJSON: () => ({}),
     })
     fireEvent.wheel(surface, { deltaY: -120, clientX: 200, clientY: 150 })
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).not.toHaveTextContent('100%')
+    expect(screen.getByRole('button', { name: /Reset view$/ })).not.toHaveTextContent('100%')
 
     await selectBoardStageItem(user, 'art-audio-a')
-    const elAudioA = screen.getByTestId('swarm-stage-audio') as HTMLAudioElement
+    const elAudioA = document.querySelector<HTMLAudioElement>(
+      'audio[data-artifact-id="art-audio-a"]',
+    )!
     const initialSrcA = elAudioA.getAttribute('src')
     fireEvent.play(elAudioA)
 
     await selectBoardStageItem(user, 'art-audio-b')
-    const audios = screen.getAllByTestId('swarm-stage-audio') as HTMLAudioElement[]
-    const activeAudioB = audios.find((el) => el.dataset['artifactId'] === 'art-audio-b')!
-    const bgAudioA = audios.find((el) => el.dataset['artifactId'] === 'art-audio-a')!
+    const activeAudioB = document.querySelector<HTMLAudioElement>(
+      'audio[data-artifact-id="art-audio-b"]',
+    )!
+    const bgAudioA = document.querySelector<HTMLAudioElement>(
+      'audio[data-artifact-id="art-audio-a"]',
+    )!
     fireEvent.error(activeAudioB)
-    await user.click(screen.getByTestId('swarm-stage-retry'))
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
 
-    const retriedAudioB = screen
-      .getAllByTestId('swarm-stage-audio')
-      .find((el) => el.dataset['artifactId'] === 'art-audio-b')!
+    const retriedAudioB = document.querySelector<HTMLAudioElement>(
+      'audio[data-artifact-id="art-audio-b"]',
+    )!
     expect(retriedAudioB.getAttribute('src')).toContain('&r=1')
     expect(bgAudioA.getAttribute('src')).toBe(initialSrcA)
 
@@ -911,23 +935,26 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
               fetchImpl={fetchMock}
             />
           </div>
-          <button type="button" data-testid="swarm-status-stage-pip">
+          <button type="button" data-stage-pip-trigger="status">
             External PiP Trigger
           </button>
         </div>,
       )
 
-      const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
+      const pipWindow = await screen.findByRole('region', { name: 'PiP' })
+      expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
       expect(pipWindow.style.getPropertyValue('--pip-w')).toBe('656px')
       expect(pipWindow.style.getPropertyValue('--pip-h')).toBe('396px')
       expect(pipWindow.style.getPropertyValue('--pip-x')).toBe('0px')
       expect(pipWindow.style.getPropertyValue('--pip-y')).toBe('0px')
 
-      const header = screen.getByTestId('swarm-stage-pip-header')
-      const gripGlyph = within(header).getByText('⠿')
+      const gripGlyph = within(pipWindow).getByText('⠿')
+      const header = gripGlyph.closest('div')!
       expect(gripGlyph).toHaveAttribute('aria-hidden', 'true')
-      expect(screen.getByTestId('swarm-stage-pip-resize-bl')).toHaveAttribute('aria-hidden', 'true')
-      expect(screen.getByTestId('swarm-stage-pip-resize-br')).toHaveAttribute('aria-hidden', 'true')
+      const resizeGrips = within(pipWindow).getAllByTitle('Resize PiP')
+      expect(resizeGrips).toHaveLength(2)
+      expect(resizeGrips[0]).toHaveAttribute('aria-hidden', 'true')
+      expect(resizeGrips[1]).toHaveAttribute('aria-hidden', 'true')
 
       const rectCallsBeforeDrag = rectCalls
       fireEvent.pointerDown(header, { pointerId: 9, button: 0, clientX: 300, clientY: 100 })
@@ -943,9 +970,9 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       expect(pipWindow.dataset['manipulating']).toBeUndefined()
       expect(pipWindow.style.getPropertyValue('--pip-x')).toBe('0px')
 
-      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
+      await user.click(within(pipWindow).getByRole('button', { name: 'Maximize PiP' }))
       expect(pipWindow).toHaveAttribute('data-maximized', 'true')
-      const iframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+      const iframe = await findStageIframe('PiP HTML')
       const childWin = { postMessage: vi.fn() }
       Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: childWin })
       await act(async () => {
@@ -962,21 +989,24 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         prefsStore.setStagePipGeometry({ width: 260, height: 280, offsetX: 0, offsetY: 0 })
       })
       expect(pipWindow).toHaveAttribute('data-narrow-pip', 'true')
-      expect(screen.queryByTestId('swarm-stage-pip-zoom-out')).toBeNull()
-      expect(screen.queryByTestId('swarm-stage-pip-zoom-in')).toBeNull()
-      expect(screen.getByTestId('swarm-stage-pip-minimize')).toBeVisible()
-      expect(screen.getByTestId('swarm-stage-pip-close')).toBeVisible()
+      expect(within(pipWindow).queryByRole('button', { name: 'Zoom out PiP' })).toBeNull()
+      expect(within(pipWindow).queryByRole('button', { name: 'Zoom in PiP' })).toBeNull()
+      expect(within(pipWindow).getByRole('button', { name: 'Minimize PiP' })).toBeVisible()
+      expect(within(pipWindow).getByRole('button', { name: 'Close PiP' })).toBeVisible()
 
       await expectNoA11yViolations(container)
 
-      await user.click(screen.getByTestId('swarm-stage-pip-minimize'))
-      expect(document.activeElement).toBe(screen.getByTestId('swarm-stage-pip-expand-chip'))
-      await user.click(screen.getByTestId('swarm-stage-pip-expand-chip'))
-      expect(screen.getByTestId('swarm-stage-pip-window')).toContainElement(
-        document.activeElement as HTMLElement,
+      await user.click(within(pipWindow).getByRole('button', { name: 'Minimize PiP' }))
+      const expandChipBtn = screen.getByRole('button', { name: 'Restore PiP size' })
+      expect(document.activeElement).toBe(expandChipBtn)
+      await user.click(expandChipBtn)
+      const restoredWindow = screen.getByRole('region', { name: 'PiP' })
+      expect(restoredWindow).toHaveAttribute('data-stage-host', 'pip')
+      expect(restoredWindow).toContainElement(document.activeElement as HTMLElement)
+      await user.click(within(restoredWindow).getByRole('button', { name: 'Close PiP' }))
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'External PiP Trigger' }),
       )
-      await user.click(screen.getByTestId('swarm-stage-pip-close'))
-      expect(document.activeElement).toBe(screen.getByTestId('swarm-status-stage-pip'))
     } finally {
       globalThis.ResizeObserver = originalRO
       prefsStore.dispose()
@@ -1048,7 +1078,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(unreadRow).toHaveTextContent('unread')
     await expectNoA11yViolations(container)
 
-    const copyBtn = screen.getByTestId('swarm-stage-copy-path')
+    const copyBtn = screen.getByRole('button', { name: 'Copy path' })
     await user.click(copyBtn)
     unmount()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1069,26 +1099,25 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
         fetchImpl={fetchMock}
       />,
     )
-    const trigger = pipRender.getByTestId('swarm-stage-switcher-trigger')
+    const trigger = pipRender.getByRole('button', { name: 'Quick switch staged artifact' })
     expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
     await user.click(trigger)
     const menu = pipRender.getByRole('dialog', { name: 'Quick switch staged artifact' })
     expect(menu.id).toBe(trigger.getAttribute('aria-controls'))
-    expect(menu).toHaveAttribute('data-testid', 'swarm-stage-switcher-menu')
-    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(6)
+    expect(getArtifactButtons(menu)).toHaveLength(6)
     await expectNoA11yViolations(pipRender.container)
 
     await user.keyboard('{Escape}')
-    expect(pipRender.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    expect(pipRender.queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
     await user.click(trigger)
     await user.click(
-      within(pipRender.getByTestId('swarm-stage-switcher-menu')).getAllByTestId(
-        'swarm-stage-switcher-item',
+      getArtifactButtons(
+        pipRender.getByRole('dialog', { name: 'Quick switch staged artifact' }),
       )[0]!,
     )
-    expect(pipRender.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    expect(pipRender.queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
     const tablist = pipRender.getByRole('tablist', { name: 'Staged artifacts' })
@@ -1105,17 +1134,17 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       },
     })
     fireEvent(tablist, new Event('scroll'))
-    const nextBtn = pipRender.getByTestId('swarm-stage-tabs-next')
+    const nextBtn = pipRender.getByRole('button', { name: 'Scroll tabs right' })
     act(() => {
       nextBtn.focus()
     })
     scrollLeft = 300
     fireEvent(tablist, new Event('scroll'))
-    expect(pipRender.getByTestId('swarm-stage-tabs-next')).toBeDisabled()
+    expect(pipRender.getByRole('button', { name: 'Scroll tabs right' })).toBeDisabled()
     act(() => {
       trigger.focus()
     })
-    expect(pipRender.queryByTestId('swarm-stage-tabs-next')).toBeNull()
+    expect(pipRender.queryByRole('button', { name: 'Scroll tabs right' })).toBeNull()
     pipRender.unmount()
     prefsStore.dispose()
 
@@ -1126,21 +1155,25 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     }
     const enT = createClientTranslator('en')
     render(<SwarmPromptFillButton snapshot={fillSnap} canAccept onFill={vi.fn()} t={enT} />)
-    const fillBtn = screen.getByTestId('swarm-prompt-fill')
+    const fillBtn = screen.getByRole('button', { name: /^Fill suggestion:/ })
     expect(en['input.placeholder.fillActionLabel']).toBe('Fill suggestion: ')
     expect(fillBtn).toHaveAccessibleName('Fill suggestion: Review staged patch')
     expect(fillBtn.getAttribute('aria-label')).toContain(en['input.placeholder.fillAction'])
 
-    const imgCss = readSrcFile('src/client/features/board/StageImageViewport.module.css')
+    const imgCss = readSrcFile('src/client/features/stage/viewers/StageImageViewport.module.css')
     expect(imgCss).not.toContain('--swarm-radius-full')
     expect(imgCss).toContain('999px')
-    expect(imgCss).toContain('light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1))')
+    expect(imgCss).toContain('var(--swarm-image-outline)')
+    const tokensCssText = readSrcFile('src/client/components/tokens.module.css')
+    expect(tokensCssText).toContain(
+      '--swarm-image-outline: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1))',
+    )
 
-    const metaCss = readSrcFile('src/client/features/board/StageMetaBar.module.css')
+    const metaCss = readSrcFile('src/client/features/stage/chrome/StageMetaBar.module.css')
     expect(metaCss).toMatch(/\.compactBtn\s*\{[^}]*min-height:\s*24px/u)
     expect(metaCss).toMatch(/\.compactBtn\s*\{[^}]*min-width:\s*24px/u)
 
-    const tabCss = readSrcFile('src/client/features/board/StageTabBar.module.css')
+    const tabCss = readSrcFile('src/client/features/stage/chrome/StageTabBar.module.css')
     expect(tabCss).toMatch(/\.tabScrollBtn\s*\{[^}]*width:\s*24px/u)
     expect(tabCss).toContain('prefers-reduced-motion: reduce')
 
@@ -1184,7 +1217,11 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     )
 
     await user.click(screen.getByRole('tab', { name: /Stage/ }))
-    const audioEl = await screen.findByTestId('swarm-stage-audio')
+    const audioEl = await waitFor(() => {
+      const el = document.querySelector<HTMLAudioElement>('audio[aria-label="Demo Audio"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
     fireEvent.play(audioEl)
     await waitFor(() => {
       expect(prefsStore.getStageRuntime(swarmId).playingArtifactId).toBe(audioArt.id)
@@ -1214,7 +1251,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const frame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const frame = await findStageIframe('Cube GLTF')
     const srcDoc = frame.getAttribute('srcdoc') ?? ''
     const match = /<script>(\(\(\)=>\{[\s\S]*?swarm-stage-fetch[\s\S]*?)<\/script>/.exec(srcDoc)
     expect(match?.[1]).toBeDefined()
@@ -1360,7 +1397,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const frame = await screen.findByTestId('swarm-stage-iframe')
+    const frame = await findStageIframe('Pool Page')
     const srcdoc = frame.getAttribute('srcdoc') ?? ''
     expect(requestedAssets).toHaveLength(24)
     expect(maxInFlight).toBe(3)

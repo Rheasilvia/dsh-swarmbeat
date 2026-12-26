@@ -1,6 +1,14 @@
+import type {
+  SwarmCatalogModel,
+  SwarmExecutorModelConfig,
+  SwarmSessionExecutorSnapshot,
+} from '@shared'
 import {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
+  type SwarmExecutorSaveResult,
+  type SwarmSessionExecutorState,
+  type SwarmSettingsCatalogState,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
   type SwarmSettingsValues,
@@ -12,6 +20,9 @@ export const PLAYGROUND_SETTINGS_PRESETS = [
   'unavailable',
   'reset-to-base',
   'save-refusal',
+  'catalog-partial',
+  'catalog-empty',
+  'catalog-unavailable',
 ] as const
 
 export type PlaygroundSettingsPreset = (typeof PLAYGROUND_SETTINGS_PRESETS)[number]
@@ -19,6 +30,72 @@ export type PlaygroundSettingsPreset = (typeof PLAYGROUND_SETTINGS_PRESETS)[numb
 export interface MockSettingsFormState {
   readonly preset: PlaygroundSettingsPreset
   readonly snapshot: SwarmSettingsFormSnapshot
+  readonly catalog: SwarmSettingsCatalogState
+  readonly executor: SwarmSessionExecutorState
+}
+
+const SAMPLE_CATALOG_MODELS: readonly SwarmCatalogModel[] = [
+  {
+    provider: 'prov-a',
+    id: 'shared/alpha',
+    display_name: 'Alpha',
+    efforts: [
+      { id: 'low', name: 'Low' },
+      { id: 'high', name: 'High' },
+    ],
+    defaultEffort: 'low',
+    metadata_status: 'ready',
+  },
+  {
+    provider: 'prov-b',
+    id: 'shared/alpha',
+    display_name: 'Alpha',
+    efforts: [{ id: 'high', name: 'High' }],
+    metadata_status: 'ready',
+  },
+  {
+    provider: 'prov-b',
+    id: 'group/cli-pool',
+    display_name: 'CLI Pool',
+    efforts: [
+      { id: 'low', name: 'Low' },
+      { id: 'medium', name: 'Medium' },
+      { id: 'high', name: 'High' },
+    ],
+    defaultEffort: 'medium',
+    metadata_status: 'ready',
+  },
+  {
+    provider: 'prov-a',
+    id: 'plain-model',
+    display_name: 'Plain Model',
+    efforts: [],
+    metadata_status: 'ready',
+  },
+]
+
+const READY_CATALOG: SwarmSettingsCatalogState = {
+  status: 'ready',
+  models: SAMPLE_CATALOG_MODELS,
+  unavailableProviders: [],
+  error: false,
+}
+
+function readyExecutor(
+  choice: Partial<SwarmExecutorModelConfig> = {},
+  rev = 1,
+): SwarmSessionExecutorState {
+  return {
+    status: 'ready',
+    saving: false,
+    snapshot: {
+      provider: choice.provider ?? '',
+      model: choice.model ?? '',
+      effort: choice.effort ?? '',
+      createdAt: 1_700_000_000_000,
+      rev,
+    },
+  }
 }
 
 type MutableSwarmSettingsValues = {
@@ -52,6 +129,8 @@ export function createMockSettingsFormState(
     case 'writable':
       return {
         preset,
+        catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: base,
@@ -64,6 +143,8 @@ export function createMockSettingsFormState(
     case 'read-only':
       return {
         preset,
+        catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: base,
@@ -76,6 +157,8 @@ export function createMockSettingsFormState(
     case 'unavailable':
       return {
         preset,
+        catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'unavailable',
           value: undefined,
@@ -94,6 +177,8 @@ export function createMockSettingsFormState(
       }
       return {
         preset,
+        catalog: READY_CATALOG,
+        executor: readyExecutor({ provider: 'prov-a', model: 'shared/alpha', effort: 'high' }, 1),
         snapshot: {
           status: 'ready',
           value: mergeUserOverrides(base, user),
@@ -105,11 +190,11 @@ export function createMockSettingsFormState(
       }
     }
     case 'save-refusal': {
-      const user: Partial<SwarmSettingsValues> = {
-        maxLiveWorkers: 6,
-      }
+      const user: Partial<SwarmSettingsValues> = { maxLiveWorkers: 6 }
       return {
         preset,
+        catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: mergeUserOverrides(base, user),
@@ -120,6 +205,75 @@ export function createMockSettingsFormState(
         },
       }
     }
+    case 'catalog-partial':
+      return {
+        preset,
+        catalog: {
+          status: 'ready',
+          models: [
+            ...SAMPLE_CATALOG_MODELS.slice(0, 2),
+            {
+              provider: 'prov-b',
+              id: 'meta-broken',
+              display_name: 'Meta Broken',
+              efforts: [],
+              metadata_status: 'unavailable',
+            },
+          ],
+          unavailableProviders: ['offline-provider'],
+          error: false,
+        },
+        executor: readyExecutor(
+          { provider: 'offline-provider', model: 'retired-model', effort: 'high' },
+          2,
+        ),
+        snapshot: {
+          status: 'ready',
+          value: base,
+          base,
+          user: undefined,
+          revision: 2,
+          writable: true,
+        },
+      }
+    case 'catalog-empty':
+      return {
+        preset,
+        catalog: {
+          status: 'ready',
+          models: [],
+          unavailableProviders: [],
+          error: false,
+        },
+        executor: readyExecutor(),
+        snapshot: {
+          status: 'ready',
+          value: base,
+          base,
+          user: undefined,
+          revision: 1,
+          writable: true,
+        },
+      }
+    case 'catalog-unavailable':
+      return {
+        preset,
+        catalog: {
+          status: 'error',
+          models: [],
+          unavailableProviders: [],
+          error: true,
+        },
+        executor: readyExecutor({ provider: 'prov-b', model: 'group/cli-pool', effort: 'high' }, 2),
+        snapshot: {
+          status: 'ready',
+          value: base,
+          base,
+          user: undefined,
+          revision: 2,
+          writable: true,
+        },
+      }
   }
 }
 
@@ -133,6 +287,37 @@ function applyMutationOp(
     return true
   }
   return assignSwarmSettingsField(draftUser, field, op.value)
+}
+
+export function reloadMockSettingsCatalog(state: MockSettingsFormState): MockSettingsFormState {
+  return { ...state, catalog: READY_CATALOG }
+}
+
+export function applyMockExecutorSave(
+  state: MockSettingsFormState,
+  choice: SwarmExecutorModelConfig,
+  expected: Pick<SwarmSessionExecutorSnapshot, 'createdAt' | 'rev'>,
+): { readonly result: SwarmExecutorSaveResult; readonly nextState: MockSettingsFormState } {
+  const current = state.executor.snapshot
+  if (current === undefined) return { result: 'failed', nextState: state }
+  if (current.createdAt !== expected.createdAt || current.rev !== expected.rev) {
+    return { result: 'stale', nextState: state }
+  }
+  return {
+    result: 'saved',
+    nextState: {
+      ...state,
+      executor: {
+        status: 'ready',
+        saving: false,
+        snapshot: {
+          ...choice,
+          createdAt: current.createdAt,
+          rev: current.rev + 1,
+        },
+      },
+    },
+  }
 }
 
 export function applyMockSettingsMutation(

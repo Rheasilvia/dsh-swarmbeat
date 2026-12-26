@@ -1,38 +1,40 @@
-import { Board } from './board.ts'
-import { BoardEventsLog, EVENTS_CHECKPOINT_INTERVAL, type BoardEventsPage } from './events-log.ts'
-import { BoardTaskStore } from './tasks.ts'
 import {
+  BoardEventsLog,
   BoardStorageError,
   buildBoardDiagnostic,
+  EVENTS_CHECKPOINT_INTERVAL,
+  inspectPersistedSwarmMemberBySession,
+  inspectPersistedSwarmStatus,
   isBoardStorageError,
+  readPersistedSwarmStatus,
   type BoardDiagnostic,
   type BoardDiagnosticCode,
   type BoardDiagnosticFileCategory,
-} from './diagnostics.ts'
-import type { BoardLogDiagnostics } from './log.ts'
-import type { BoardLogCorruptReason, BoardLogCorruptSegment } from './log-parser.ts'
-import type { UpsertStageArtifactInput, UpsertStageArtifactResult } from './stage.ts'
+  type BoardEventsPage,
+  type BoardLogCorruptReason,
+  type BoardLogCorruptSegment,
+  type BoardLogDiagnostics,
+  type PersistedSwarmMemberLookup,
+  type PersistedSwarmStatus,
+  type PersistedSwarmStatusReport,
+} from '@host/persistence'
+import { Board } from './board.ts'
+import { BoardTaskStore } from './tasks/store.ts'
+import type { UpsertStageArtifactInput, UpsertStageArtifactResult } from './stage/store.ts'
 import {
   RateLimiter,
   type BoardRateLimiter,
   type RateLimitDecision,
   type RateLimiterOptions,
-} from './rate-limiter.ts'
-import {
-  inspectPersistedSwarmMemberBySession,
-  inspectPersistedSwarmStatus,
-  readPersistedSwarmStatus,
-  type MountRecoveryReport,
-  type PersistedSwarmMemberLookup,
-  type PersistedSwarmStatusReport,
-} from './recovery.ts'
+} from './messaging/limiter.ts'
+import type { MountRecoveryReport } from './roster/recovery.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
   type StatusMemberRow,
   type StatusRenderOptions,
   type SwarmStatusRenderInput,
-} from './status-format.ts'
+} from './status.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -40,7 +42,6 @@ import type {
   BoardOptions,
   BoardSnapshot,
   MemberMetadataPatch,
-  PersistedSwarmStatus,
   ReadBoardOptions,
   ReadBoardResult,
 } from './types.ts'

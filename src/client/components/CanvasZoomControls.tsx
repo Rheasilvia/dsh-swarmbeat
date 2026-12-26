@@ -3,12 +3,12 @@ import {
   CANVAS_ZOOM_MAX,
   CANVAS_ZOOM_MIN,
   type CanvasZoomControlsState,
-} from '@client/domain/canvas-viewport'
+} from '@client/domain/viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from './class-names.ts'
+import { cx } from './cx.ts'
+import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './CanvasZoomControls.module.css'
-import tokensCss from './tokens.module.css'
 
 export interface CanvasZoomControlsProps {
   readonly controls: CanvasZoomControlsState
@@ -23,12 +23,11 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
   return (
     <fieldset
       aria-label={t('graph.zoomControlsLabel')}
-      data-testid="swarm-graph-zoom-controls"
+      data-pip-hide-narrow=""
       className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['controls'])}
     >
       <button
         type="button"
-        data-testid="swarm-graph-zoom-out"
         aria-label={t('graph.zoomOut')}
         title={t('graph.zoomOut')}
         disabled={zoom <= CANVAS_ZOOM_MIN}
@@ -39,8 +38,7 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
       </button>
       <button
         type="button"
-        data-testid="swarm-graph-zoom-reset"
-        aria-label={`${resetLabel} (${pct})`}
+        aria-label={`${pct} ${resetLabel}`}
         title={resetLabel}
         disabled={!isTransformed}
         className={cx(
@@ -55,7 +53,6 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
       </button>
       <button
         type="button"
-        data-testid="swarm-graph-zoom-in"
         aria-label={t('graph.zoomIn')}
         title={t('graph.zoomIn')}
         disabled={zoom >= CANVAS_ZOOM_MAX}

@@ -720,15 +720,58 @@ describe('host package', () => {
       ctx.llm.registerAdapter([...catalog.keys()], new TestAdapter())
       if (options.allowed) ctx.provide('subagentModelSelection', { allowedRoutes: options.allowed })
       const mock = createMockHarness(ctx, root)
-      await ctx.plugin(hostPlugin, {
+      const profileDir = join(root, 'profiles', 'default')
+      mkdirSync(profileDir, { recursive: true })
+      ctx.provide('profileContext', { home: root, dir: profileDir })
+      ctx.provide('sessions', { flush: async () => true })
+      ctx.provide('sessionPersistence', {
+        open: async (id: string) => ({
+          header: { id, createdAt: mock.agents.get(id)?.agent.session.header.createdAt ?? 0 },
+          close: async () => undefined,
+        }),
+      })
+      const cfg = {
         enabled: true,
         dataDir: join(root, 'data'),
-        defaultWorkspaceMode: 'inherit',
+        defaultWorkspaceMode: 'inherit' as const,
         maxLiveWorkers: 12,
-      })
+      }
+      await ctx.plugin(hostPlugin, cfg)
       await ctx.plugin(toolsPlugin)
       await ctx.plugin(commandsPlugin)
       const caller = mock.createMockAgent('route-root', active)
+      const setExecutor = async (patch: {
+        readonly executorProvider?: string
+        readonly executorModel?: string
+        readonly executorEffort?: string
+      }) => {
+        const route = mock.routes.get('/api/agy-swarm/executor')!
+        const cur = (await (
+          await route.fetch(
+            new Request('http://localhost/api/agy-swarm/executor?sessionId=route-root'),
+          )
+        ).json()) as {
+          readonly provider: string
+          readonly model: string
+          readonly effort: string
+          readonly rev: number
+          readonly createdAt: number
+        }
+        return route.fetch(
+          new Request('http://localhost/api/agy-swarm/executor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: 'route-root',
+              provider: patch.executorProvider ?? cur.provider,
+              model: patch.executorModel ?? cur.model,
+              effort: patch.executorEffort ?? cur.effort,
+              createdAt: cur.createdAt,
+              rev: cur.rev,
+            }),
+          }),
+        )
+      }
       const signal = new AbortController().signal
       const start = await mock.commands.get('swarmit')!.handler({
         commandId: CommandId('route-start'),
@@ -747,30 +790,30 @@ describe('host package', () => {
         } as unknown as ToolRunContext)
       const add = (name: string, input: Record<string, unknown> = {}, handle = caller) =>
         run({ action: 'add', name, brief: 'check the route', ...input }, handle)
-      return { caller, mock, board, list, resolve, run, add }
+      return { caller, mock, board, list, resolve, run, add, setExecutor }
     }
 
-    it('passes raw IDs and effort intact for implicit, exact and qualified adds', async () => {
+    it('passes raw IDs and effort intact for implicit adds and rejects provider or model arguments on add', async () => {
       const { add, mock, list, board, caller } = await setupRoutes()
-      for (const [name, input] of [
-        ['inherit', {}],
-        ['raw', { model: active.model }],
-        ['current', { provider: gateway, model: active.model }],
-      ] as const) {
-        expect(await add(name, input)).toMatchObject({ ok: true })
-        expect(mock.activations.at(-1)).toMatchObject({ provider: 'spawn', agentOptions: active })
-        expect(board.member(name)?.model).toBe(active.model)
-      }
+      expect(await add('inherit')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)).toMatchObject({ provider: 'spawn', agentOptions: active })
+      expect(board.member('inherit')?.model).toBe(active.model)
       expect(list).not.toHaveBeenCalled()
-      expect(await add('qualified', { model: gateway + '/' + active.model })).toMatchObject({
-        ok: true,
-      })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      for (const input of [
+        { model: active.model },
+        { provider: gateway, model: active.model },
+        { model: gateway + '/' + active.model },
+        { provider: gateway },
+      ]) {
+        expect(await add('rejected', input)).toMatchObject({ ok: false, code: 'invalid_request' })
+      }
+      expect(mock.activations).toHaveLength(1)
+      expect(board.member('rejected')).toBeNull()
       expect(caller.tools.get('swarm')?.parameters).toHaveProperty('properties.provider')
     })
 
-    it('preserves same-ID providers and rejects ambiguous, partial and invalid input before posting', async () => {
-      const { run, add, mock, board } = await setupRoutes({ collision: true })
+    it('preserves same-ID providers and rejects ambiguous, partial and invalid model switch input', async () => {
+      const { run, add, mock, board, setExecutor } = await setupRoutes({ collision: true })
       expect(await run({ action: 'models' })).toHaveProperty(
         'models',
         expect.arrayContaining([
@@ -779,6 +822,9 @@ describe('host package', () => {
           expect.objectContaining({ id: other.model, provider: responses }),
         ]),
       )
+      expect(await add('peer')).toMatchObject({ ok: true })
+      const peer = mock.agents.get(mock.activations[0]!.childId!)!
+      await runMockTurn(peer)
       for (const input of [
         { model: shared },
         { model: 'group/special' },
@@ -790,33 +836,36 @@ describe('host package', () => {
         { provider: 'absent', model: active.model },
         { provider: gateway, model: other.model },
       ]) {
-        expect(await add('invalid', input)).toMatchObject({ ok: false, code: 'invalid_request' })
+        await expect(run({ action: 'model', name: 'peer', ...input })).rejects.toThrow()
       }
-      expect(mock.activations).toHaveLength(0)
-      expect(board.head).toBe(0)
-      expect(board.memberNames()).toEqual(['coordinator'])
-      expect(await add('current', { model: active.model })).toMatchObject({ ok: true })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
-      for (const [name, input, selection] of [
-        ['same', { provider: responses, model: shared }, { provider: responses, model: shared }],
+      expect(peer.agent.model.current()).toEqual(active)
+      for (const [input, selection] of [
         [
-          'segments',
-          { model: 'vendor/team/large' },
-          { provider: gateway, model: 'vendor/team/large' },
+          { provider: responses, model: shared },
+          { provider: responses, model: shared },
         ],
-        ['cross', { model: responses + '/' + other.model }, other],
+        [{ model: 'vendor/team/large' }, { provider: gateway, model: 'vendor/team/large' }],
+        [{ model: responses + '/' + other.model }, other],
         [
-          'group',
           { provider: 'group', model: 'cli-pool' },
           { provider: 'group', model: 'cli-pool' },
         ],
       ] as const) {
-        expect(await add(name, input)).toMatchObject({ ok: true })
-        expect(mock.activations.at(-1)?.agentOptions).toEqual(selection)
+        expect(await run({ action: 'model', name: 'peer', ...input })).toMatchObject({ ok: true })
+        expect(peer.agent.model.current()).toEqual(selection)
       }
+      expect(
+        (await setExecutor({ executorProvider: 'group', executorModel: 'cli-pool' })).status,
+      ).toBe(200)
+      expect(await add('group-added')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual({
+        provider: 'group',
+        model: 'cli-pool',
+      })
+      expect(board.member('group-added')?.model).toBe('cli-pool')
     })
 
-    it('inherits the live caller across stale Board values and snapshots a batch before the first await', async () => {
+    it('follows the live Root across stale Board values and snapshots a batch before the first await', async () => {
       const { caller, add, mock, board, resolve } = await setupRoutes()
       caller.agent.model.select(other)
       expect(board.member('coordinator')?.model).toBe(active.model)
@@ -837,11 +886,11 @@ describe('host package', () => {
       const member = mock.agents.get(mock.activations[0]!.childId!)!
       caller.agent.model.select(active)
       expect(await add('helper', {}, member)).toMatchObject({ ok: true })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(other)
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
     })
 
-    it('selects the caller or an explicit provider on a fork without rewriting the inherited header', async () => {
-      const { add, mock, caller, board } = await setupRoutes()
+    it('selects the Root or configured Executor provider on a fork without rewriting the inherited header', async () => {
+      const { add, mock, caller, board, setExecutor } = await setupRoutes()
       const source = caller.agent.session
       source.append('request/header', { header: { config: active }, reason: 'initial' })
       source.append('turn/start', { turn: 1 })
@@ -852,11 +901,12 @@ describe('host package', () => {
       )
       source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       const history = source.snapshotEvents()
-      for (const [name, request, expected] of [
-        ['inherited', {}, active],
-        ['alternate', other, other],
+      for (const [name, cfgPatch, expected] of [
+        ['inherited', { executorProvider: '', executorModel: '' }, active],
+        ['alternate', { executorProvider: other.provider, executorModel: other.model }, other],
       ] as const) {
-        expect(await add(name, { fork: 'coordinator', ...request })).toMatchObject({ ok: true })
+        expect((await setExecutor(cfgPatch)).status).toBe(200)
+        expect(await add(name, { fork: 'coordinator' })).toMatchObject({ ok: true })
         const create = mock.agentCreates.at(-1)!
         const child = mock.agents.get(create.sessionId)!
         expect(create.agentOptions).toMatchObject(expected)
@@ -872,7 +922,10 @@ describe('host package', () => {
     })
 
     it('isolates discovery errors, validates routes before posting and never invents a provider', async () => {
-      const { add, run, mock, board, caller, list, resolve } = await setupRoutes()
+      const { add, run, mock, board, caller, list, resolve, setExecutor } = await setupRoutes()
+      expect(
+        (await setExecutor({ executorProvider: responses, executorModel: other.model })).status,
+      ).toBe(200)
       list.mockImplementation(async (provider) => {
         if (provider === responses) throw new Error('catalog offline')
         return [{ provider, id: 'workbuddy/glm-5.4', name: 'Work' }]
@@ -884,10 +937,14 @@ describe('host package', () => {
         ],
         unavailable_providers: [responses],
       })
-      expect(await add('ambiguous', { model: 'workbuddy/glm-5.4' })).toMatchObject({
+      expect(await add('offline')).toMatchObject({
         ok: false,
         code: 'invalid_request',
       })
+      expect(
+        (await setExecutor({ executorProvider: responses, executorModel: other.model })).status,
+      ).toBe(503)
+      expect((await setExecutor({ executorProvider: '', executorModel: '' })).status).toBe(200)
       resolve.mockRejectedValueOnce(new Error('route offline'))
       expect(await add('invalid')).toMatchObject({ ok: false, code: 'invalid_request' })
       const missing = vi.spyOn(caller.agent.model, 'current').mockReturnValue(undefined)
@@ -897,40 +954,75 @@ describe('host package', () => {
       expect(board.head).toBe(0)
       list.mockClear()
       expect(
-        await add('available', { provider: gateway, model: 'workbuddy/glm-5.4' }),
-      ).toMatchObject({ ok: true })
+        (await setExecutor({ executorProvider: gateway, executorModel: 'workbuddy/glm-5.4' }))
+          .status,
+      ).toBe(200)
+      list.mockClear()
+      expect(await add('available')).toMatchObject({ ok: true })
       expect(list.mock.calls).toEqual([[gateway]])
+      expect((await setExecutor({ executorProvider: '', executorModel: '' })).status).toBe(200)
       expect(await add('inherited')).toMatchObject({ ok: true })
       expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
     })
 
-    it('honours live host restrictions for explicit child routes without blocking inheritance', async () => {
+    it('honours live host restrictions for model-facing routes and active allowlists without blocking inheritance or disabled-policy settings', async () => {
       const allowed = vi.fn<() => ModelSelection[] | undefined>(() => [other])
-      const { run, add, mock } = await setupRoutes({ allowed })
+      const { run, add, mock, setExecutor } = await setupRoutes({ allowed })
       expect(await run({ action: 'models' })).toMatchObject({
         models: [
           { provider: responses, id: other.model },
           { provider: gateway, id: active.model },
         ],
       })
-      expect(await add('allowed', other)).toMatchObject({ ok: true })
+      expect(
+        (await setExecutor({ executorProvider: other.provider, executorModel: other.model }))
+          .status,
+      ).toBe(200)
+      expect(await add('allowed')).toMatchObject({ ok: true })
+      allowed.mockReturnValue([])
+      expect(await add('denied-empty')).toMatchObject({ ok: false, code: 'invalid_request' })
       allowed.mockReturnValue(undefined)
-      expect(await add('denied', other)).toMatchObject({ ok: false, code: 'invalid_request' })
-      expect(await add('inherited')).toMatchObject({ ok: true })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
       expect(await run({ action: 'models' })).toMatchObject({
         models: [{ provider: gateway, id: active.model }],
       })
+      expect(await add('settings-ok')).toMatchObject({ ok: true })
+      expect((await setExecutor({ executorProvider: '', executorModel: '' })).status).toBe(200)
+      expect(await add('inherited')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      const inherited = mock.agents.get(mock.activations.at(-1)!.childId!)!
+      await runMockTurn(inherited)
+      await expect(run({ action: 'model', name: 'inherited', ...other })).rejects.toThrow(
+        /Unknown model/,
+      )
     })
 
     it('fails closed on unreadable child settings while allowing inheritance and coordinator self-selection', async () => {
-      const { run, add, list, mock, caller, board } = await setupRoutes({
+      let failAllowed = false
+      const { run, add, list, mock, caller, board, setExecutor } = await setupRoutes({
         allowed: () => {
-          throw new Error('invalid settings')
+          if (failAllowed) throw new Error('invalid settings')
+          return [other]
         },
       })
-      expect(await add('blocked', other)).toMatchObject({ ok: false, code: 'invalid_request' })
+      expect(
+        (await setExecutor({ executorProvider: other.provider, executorModel: other.model }))
+          .status,
+      ).toBe(200)
+      failAllowed = true
+      list.mockClear()
+      expect(
+        (await setExecutor({ executorProvider: other.provider, executorModel: other.model }))
+          .status,
+      ).toBe(503)
+      const blocked = (await add('blocked')) as {
+        readonly ok: boolean
+        readonly code?: string
+        readonly reason?: string
+      }
+      expect(blocked).toMatchObject({ ok: false, code: 'invalid_request' })
+      expect(blocked.reason).not.toContain('invalid settings')
       expect(board.head).toBe(0)
+      expect((await setExecutor({ executorProvider: '', executorModel: '' })).status).toBe(200)
       expect(await add('peer')).toMatchObject({ ok: true })
       const peer = mock.agents.get(mock.activations[0]!.childId!)!
       await runMockTurn(peer)
@@ -961,8 +1053,13 @@ describe('host package', () => {
     })
 
     it('switches the target to the caller route, retaining the caller effort and publishing only applied choices', async () => {
-      const { run, add, mock, caller, board } = await setupRoutes()
-      expect(await add('peer', other)).toMatchObject({ ok: true })
+      const { run, add, mock, caller, board, setExecutor } = await setupRoutes()
+      expect(
+        (await setExecutor({ executorProvider: other.provider, executorModel: other.model }))
+          .status,
+      ).toBe(200)
+      expect(await add('peer')).toMatchObject({ ok: true })
+      expect((await setExecutor({ executorProvider: '', executorModel: '' })).status).toBe(200)
       const peer = mock.agents.get(mock.activations[0]!.childId!)!
       await runMockTurn(peer)
       expect(await run({ action: 'model', name: 'peer' })).toMatchObject({
@@ -1304,18 +1401,12 @@ describe('host package', () => {
     for (const field of ['thread_id', 'task_id']) {
       expect(swarmTool.parameters).toHaveProperty(
         `properties.${field}.description`,
-        expect.stringMatching(/add.*reference/i),
+        expect.stringMatching(/add.*ref/i),
       )
     }
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
-      expect.stringMatching(
-        /set_goal.*create_thread.*create.*add.*status.*post_message @name.*never poll status/i,
-      ),
-    )
-    expect(swarmTool.parameters).toHaveProperty(
-      'properties.action.description',
-      expect.stringContaining('/swarmit'),
+      expect.stringMatching(/swarm_thread.*swarm_task.*add.*status.*@name.*never poll status/i),
     )
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
@@ -1432,6 +1523,9 @@ describe('host package', () => {
       (h) => h.agent.id !== 'sess-api' && h.agent.id !== seedId,
     )!
     expect(peerForkHandle).toBeDefined()
+    for (const listener of peerForkHandle.statusListeners) {
+      listener({ agent: peerForkHandle.agent, status: 'running' })
+    }
 
     await rootSession.tools.get('swarm')!.execute(
       {
@@ -4458,12 +4552,23 @@ describe('host package', () => {
       },
     })
 
-    await ctx.plugin(hostPlugin, {
+    const forkProfileDir = join(root, 'profiles', 'default')
+    mkdirSync(forkProfileDir, { recursive: true })
+    ctx.provide('profileContext', { home: root, dir: forkProfileDir })
+    ctx.provide('sessions', { flush: async () => true })
+    ctx.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: { id, createdAt: mock.agents.get(id)?.agent.session.header.createdAt ?? 0 },
+        close: async () => undefined,
+      }),
+    })
+    const forkCfg = {
       enabled: true,
       dataDir: join(root, 'data'),
       maxLiveWorkers: 8,
-      defaultWorkspaceMode: 'inherit',
-    })
+      defaultWorkspaceMode: 'inherit' as const,
+    }
+    await ctx.plugin(hostPlugin, forkCfg)
     await ctx.plugin(toolsPlugin)
     await ctx.plugin(commandsPlugin)
 
@@ -4559,6 +4664,30 @@ describe('host package', () => {
       { surfaceOp: 'append' },
     )
 
+    const execRoute = mock.routes.get('/api/agy-swarm/executor')!
+    const curExec = (await (
+      await execRoute.fetch(
+        new Request('http://localhost/api/agy-swarm/executor?sessionId=sess-fork-capture'),
+      )
+    ).json()) as { readonly createdAt: number; readonly rev: number }
+    expect(
+      (
+        await execRoute.fetch(
+          new Request('http://localhost/api/agy-swarm/executor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: 'sess-fork-capture',
+              provider: 'mock',
+              model: 'mock-backup',
+              effort: '',
+              createdAt: curExec.createdAt,
+              rev: curExec.rev,
+            }),
+          }),
+        )
+      ).status,
+    ).toBe(200)
     onListProvidersHook = () => {
       alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     }
@@ -4567,7 +4696,6 @@ describe('host package', () => {
         action: 'add',
         name: 'beta',
         fork: 'alpha',
-        model: 'mock-backup',
         brief: 'fork open first turn',
       },
       rootExec,
@@ -4629,7 +4757,6 @@ describe('host package', () => {
         name: 'peer',
         n: 2,
         fork: 'alpha',
-        model: 'mock-backup',
         brief: 'inherit turn 1 only',
       },
       rootExec,
@@ -8973,7 +9100,10 @@ describe('host package', () => {
     } as CommandInvocation)
 
     const swarmTool = rootSession.tools.get('swarm')!
-    expect(swarmTool.parameters).toHaveProperty('properties.action.enum', [...SWARM_ACTION_NAMES])
+    expect(swarmTool.parameters).toHaveProperty(
+      'properties.action.enum',
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task'),
+    )
     expect(swarmTool.parameters).toHaveProperty('properties.op.enum', [...SWARM_CHANNEL_OPS])
     expect(swarmTool.parameters).toHaveProperty('properties.workspace.enum', [
       ...SWARM_WORKSPACE_MODES,
@@ -8995,7 +9125,12 @@ describe('host package', () => {
 
     const alphaId = mock.activations[0]!.childId!
     const alphaHandle = mock.agents.get(alphaId)!
-    expect([...SWARM_TOOL_NAMES].every((tool) => alphaHandle.tools.has(tool))).toBe(true)
+    expect(
+      SWARM_TOOL_NAMES.filter((tool) => tool !== 'swarm_thread').every((tool) =>
+        alphaHandle.tools.has(tool),
+      ),
+    ).toBe(true)
+    expect(alphaHandle.tools.has('swarm_thread')).toBe(false)
 
     await rootSession.tools
       .get('post_message')!
@@ -9368,7 +9503,7 @@ describe('host package', () => {
     const swarmTool = rootSession.tools.get('swarm')!
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.enum',
-      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task' && action !== 'channel'),
     )
     expect(swarmTool.description).not.toContain('channel')
     expect(swarmTool.parameters).not.toHaveProperty('properties.channels')
@@ -9421,6 +9556,7 @@ describe('host package', () => {
         'properties.action.enum',
         SWARM_ACTION_NAMES.filter(
           (action) =>
+            action !== 'task' &&
             action !== 'channel' &&
             (handle === rootSession ||
               !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
@@ -9899,8 +10035,8 @@ describe('host package', () => {
       signal: new AbortController().signal,
     } as CommandInvocation)
 
-    expect(root1.promptSections.get('agy-swarm:protocol')?.text).toContain(
-      'breadth-first suite across the full external contract',
+    expect(root1.promptSections.get('agy-swarm:protocol')?.text).toMatch(
+      /breadth-first[\s\S]{0,20}contract/i,
     )
 
     const exec1 = {
@@ -10055,8 +10191,8 @@ describe('host package', () => {
     expect(coordAttempt.rootSession.restrictions).toHaveLength(1)
 
     const sizingAttempt = await runZeroWorkerClose('sizing')
-    expect(sizingAttempt.rootSession.promptSections.get('agy-swarm:protocol')?.text).toContain(
-      'small, sequential or tightly coupled work yourself',
+    expect(sizingAttempt.rootSession.promptSections.get('agy-swarm:protocol')?.text).toMatch(
+      /small, sequential,? or tightly coupled work yourself/i,
     )
     const closed = await sizingAttempt.rootSession.tools
       .get('post_message')!
@@ -10535,7 +10671,7 @@ describe('host package', () => {
     expect(existsSync(join(dirA, 'sess-scope-b'))).toBe(false)
     expect(sessionB.tools.get('swarm')!.parameters).toHaveProperty(
       'properties.action.enum',
-      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task' && action !== 'channel'),
     )
     const execB = {
       agent: sessionB.agent,
@@ -10681,10 +10817,12 @@ describe('host package', () => {
 
     expect([...mock.routes.keys()].sort()).toEqual([
       '/api/agy-swarm/events',
+      '/api/agy-swarm/executor',
       '/api/agy-swarm/graph',
       '/api/agy-swarm/history',
       '/api/agy-swarm/messages',
       '/api/agy-swarm/messages/delivery',
+      '/api/agy-swarm/models',
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',
@@ -10692,13 +10830,17 @@ describe('host package', () => {
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {
-      const postRes = await route.fetch(
+      const method = path === '/api/agy-swarm/executor' ? 'PUT' : 'POST'
+      const res = await route.fetch(
         new Request(`http://localhost${path}?swarmId=sess-settings-trailing`, {
-          method: 'POST',
+          method,
           body: '{}',
         }),
       )
-      expect(postRes.status, `${path} must remain read-only`).toBe(405)
+      expect(res.status, `${path} must reject ${method}`).toBe(405)
+      if (path === '/api/agy-swarm/executor') {
+        expect(res.headers.get('allow')).toBe('GET, POST')
+      }
     }
 
     const inactiveCtx = new Context()
@@ -11173,6 +11315,10 @@ describe('host package', () => {
     }
     const swarmTool = rootSession.tools.get('swarm')!
     await swarmTool.execute({ action: 'add', name: 'worker-a', brief: 'slice' }, execCtx)
+    await swarmTool.execute(
+      { action: 'add', name: 'verifier-a', role: 'verifier', brief: 'review slice' },
+      execCtx,
+    )
     await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execCtx)
     await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'summarize' }, execCtx)
 
@@ -11193,6 +11339,22 @@ describe('host package', () => {
     expect(swarmTool.parameters).not.toHaveProperty('properties.suggest_prompt')
     expect(coordRead.parameters).not.toHaveProperty('properties.suggest_prompt')
 
+    const restrictedSwarmParams = [
+      'brief',
+      'n',
+      'tasks',
+      'fork',
+      'workspace',
+      'channels',
+      'title',
+      'op',
+      'channel',
+      'topic',
+    ] as const
+    for (const key of restrictedSwarmParams) {
+      expect(swarmTool.parameters, `coordinator:${key}`).toHaveProperty(`properties.${key}`)
+    }
+
     for (const activation of mock.activations) {
       const handle = mock.agents.get(activation.childId!)!
       for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const) {
@@ -11200,6 +11362,20 @@ describe('host package', () => {
         if (tool !== undefined) {
           expect(tool.parameters, `${activation.name}:${toolName}`).not.toHaveProperty(
             'properties.suggest_prompt',
+          )
+        }
+      }
+      const childSwarm = handle.tools.get('swarm')!
+      expect(childSwarm.parameters, `${activation.name}:title`).not.toHaveProperty(
+        'properties.title',
+      )
+      if (activation.name === 'worker-a') {
+        expect(childSwarm.parameters, 'worker-a:brief').toHaveProperty('properties.brief')
+        expect(childSwarm.parameters, 'worker-a:op').toHaveProperty('properties.op')
+      } else {
+        for (const key of restrictedSwarmParams) {
+          expect(childSwarm.parameters, `${activation.name}:${key}`).not.toHaveProperty(
+            `properties.${key}`,
           )
         }
       }
@@ -11808,14 +11984,22 @@ describe('host package', () => {
 
     const locked = await setupFinishLifecycleHarness({ unlockCoordinator: false })
     expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
-    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+    expect(locked.surface()).toEqual({
+      tools: ['swarm', 'swarm_task', 'swarm_thread'],
+      restrictions: 1,
+      protocol: true,
+    })
     locked.orch.board.setFinished(true)
     await locked.orch.adapter.onSwarmFinished?.()
     expect(locked.surface()).toEqual(locked.closedSurface)
     await locked.orch.reopen()
     expect(locked.orch.board.finished).toBe(false)
     expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
-    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+    expect(locked.surface()).toEqual({
+      tools: ['swarm', 'swarm_task', 'swarm_thread'],
+      restrictions: 1,
+      protocol: true,
+    })
   })
 
   it('attempts stopping all remaining members when the first member stop fails', async () => {
@@ -12164,6 +12348,8 @@ describe('host package', () => {
       'read_board',
       'stage_artifact',
       'swarm',
+      'swarm_task',
+      'swarm_thread',
       'swarm_wait',
     ]
     const execA = makeExec(rootA)

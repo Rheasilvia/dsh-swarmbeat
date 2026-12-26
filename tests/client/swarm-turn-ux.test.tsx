@@ -196,9 +196,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       </main>,
     )
 
-    const button = screen.getByTestId('swarm-turn-process')
+    const button = screen.getByRole('button', { name: 'Coordinated in 46s' })
     expect(button).toHaveAttribute('data-mode', 'swarm-coordinated')
-    expect(button).toHaveTextContent('Coordinated in 46s')
     await expectNoA11yViolations(container)
     await user.click(button)
     expect(setOpen).toHaveBeenCalledWith(true)
@@ -222,7 +221,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         />
       </main>,
     )
-    expect(screen.getByTestId('swarm-turn-process')).toHaveTextContent('已协调，用时 46秒')
+    expect(screen.getByRole('button', { name: '已协调，用时 46秒' })).toBeInTheDocument()
 
     rerender(
       <main>
@@ -243,8 +242,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         />
       </main>,
     )
-    expect(screen.getByTestId('swarm-turn-process')).toHaveAttribute('data-mode', 'native')
-    expect(screen.getByTestId('swarm-turn-process')).toHaveTextContent('Completed in 12s')
+    const completedButton = screen.getByRole('button', { name: 'Completed in 12s' })
+    expect(completedButton).toHaveAttribute('data-mode', 'native')
 
     rerender(
       <main>
@@ -270,8 +269,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         />
       </main>,
     )
-    expect(screen.getByTestId('swarm-turn-process')).toHaveTextContent('Stopped')
-    expect(screen.getByTestId('swarm-turn-process')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Stopped' })).toBeDisabled()
   })
 
   it('wires SwarmTurnProcessSlot and SwarmTurnTailSlot to ChatNodeStore and timeline state', async () => {
@@ -336,9 +334,9 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
           t: createClientTranslator('en'),
         }),
       )
-      expect(within(processRender.container).getByTestId('swarm-turn-process')).toHaveTextContent(
-        'Coordinated in 31s',
-      )
+      expect(
+        within(processRender.container).getByRole('button', { name: 'Coordinated in 31s' }),
+      ).toBeInTheDocument()
 
       const tailLatest = render(
         createElement(turnTailSlot!.component, {
@@ -350,7 +348,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
           t: createClientTranslator('en'),
         }),
       )
-      const waitRow = within(tailLatest.container).getByTestId('swarm-turn-tail-waiting')
+      const waitRow = within(tailLatest.container).getByRole('status')
       expect(waitRow).toHaveTextContent('Workers running: @api…')
       await expectNoA11yViolations(tailLatest.container)
 
@@ -435,10 +433,11 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
           t: createClientTranslator('en'),
         }),
       )
-      const placeholderEl = within(renderedWait.container).getByTestId('swarm-input-placeholder')
+      const placeholderEl = within(renderedWait.container)
+        .getByText('Ask @api for progress')
+        .closest('[data-mode]')
       expect(placeholderEl).toHaveAttribute('data-mode', 'suggestion')
       expect(placeholderEl).toHaveAttribute('data-origin', 'fallback')
-      expect(placeholderEl).toHaveTextContent('Ask @api for progress')
 
       currentList = {
         projectionsBySession: {
@@ -462,8 +461,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         }),
       )
       expect(
-        within(renderedWait.container).getByTestId('swarm-input-placeholder'),
-      ).toHaveTextContent('Message coordinator on next step…')
+        within(renderedWait.container).getByText('Message coordinator on next step…'),
+      ).toBeInTheDocument()
 
       currentList = {
         projectionsBySession: {
@@ -500,13 +499,10 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       </div>,
     )
 
-    expect(screen.getByTestId('swarm-turn-tail-waiting')).toHaveTextContent(
-      '工作者执行中：@api, @w2, @w3 +1 等…',
-    )
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute('data-origin', 'fallback')
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
-      '询问 @api, @w2, @w3 +1 等 进度',
-    )
+    expect(screen.getByRole('status')).toHaveTextContent('工作者执行中：@api, @w2, @w3 +1 等…')
+    expect(
+      screen.getByText('询问 @api, @w2, @w3 +1 等 进度').closest('[data-origin]'),
+    ).toHaveAttribute('data-origin', 'fallback')
 
     const zhFallback = resolvePromptSuggestion(fourWorking, null, { t: zhT })!
     fallbackStore.dismiss('s-zh', fourWorking, zhFallback)
@@ -520,9 +516,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         />
       </div>,
     )
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
-      '工作者运行中，输入消息将发送给协调者…',
-    )
+    expect(screen.getByText('工作者运行中，输入消息将发送给协调者…')).toBeInTheDocument()
   })
 
   it('covers all turn-trigger source kinds, tool card descriptors, command visibility, and turn durations', () => {
@@ -549,9 +543,9 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
 
     render(
       <div>
-        {triggerCases.map(([source], idx) => (
+        {triggerCases.map(([source, expectedLabel]) => (
           <SwarmTurnTriggerView
-            key={idx}
+            key={expectedLabel}
             node={{ data: { time, content: [{ type: 'text', text: 'x' }], source } }}
             t={enT}
           />
@@ -637,14 +631,15 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         <SwarmToolCard phase="start" toolName="other" block={{ argsRaw: 'raw-text' }} t={enT} />
       </div>,
     )
-    expect(screen.getAllByTestId('swarm-command-card')).toHaveLength(2)
-    expect(screen.getAllByTestId('swarm-tool-card-swarm')[0]).toHaveTextContent('add @alpha')
-    expect(screen.getAllByTestId('swarm-tool-card-swarm')[1]).toHaveTextContent('title · Build')
-    const waitCard = screen.getByTestId('swarm-tool-card-swarm_wait')
-    expect(waitCard).toHaveAttribute('data-state', 'stopped')
-    expect(waitCard).toHaveTextContent('since #9')
-    expect(waitCard).toHaveTextContent('Interrupted')
-    expect(screen.getByTestId('swarm-tool-card-other')).toHaveTextContent('Swarm')
+    expect(screen.getAllByRole('button', { name: /^Swarm Launch/ })).toHaveLength(2)
+    const swarmToolButtons = screen.getAllByRole('button', { name: /^Swarm control/ })
+    expect(swarmToolButtons[0]).toHaveTextContent('add @alpha')
+    expect(swarmToolButtons[1]).toHaveTextContent('title · Build')
+    const waitButton = screen.getByRole('button', { name: /^Swarm wait/ })
+    expect(waitButton.closest('[data-state]')).toHaveAttribute('data-state', 'stopped')
+    expect(waitButton).toHaveTextContent('since #9')
+    expect(waitButton).toHaveTextContent('Interrupted')
+    expect(screen.getByRole('button', { name: /raw-text/ })).toHaveTextContent('Swarm')
 
     cleanup()
     const setOpen = vi.fn()
@@ -705,7 +700,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         />
       </div>,
     )
-    const buttons = screen.getAllByTestId('swarm-turn-process')
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(5)
     expect(buttons[0]).toHaveTextContent('Completed in 1s')
     expect(buttons[1]).toHaveTextContent('Completed in 1m 5s')
     expect(buttons[2]).toHaveTextContent('Coordinated in 1h 2m 3s')
@@ -747,9 +743,11 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         <SwarmSessionSection snapshot={reopenedStopped} t={enT} />
       </div>,
     )
-    expect(container.querySelectorAll('[data-testid="swarm-input-placeholder"]')).toHaveLength(0)
-    expect(within(screen.getByTestId('swarm-status-bar')).getByText('Swarm')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-session-section')).toHaveTextContent('Pelican Animation')
+    expect(container.firstElementChild?.children).toHaveLength(2)
+    expect(
+      within(screen.getByRole('region', { name: 'Swarm (Running)' })).getByText('Swarm'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Swarm' })).toHaveTextContent('Pelican Animation')
   })
 
   type WaitingProps = ComponentProps<typeof SwarmTurnTailWaiting>
@@ -777,6 +775,12 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     })
   }
 
+  function queryWaitingElapsed(root?: HTMLElement): Element | null {
+    const output =
+      root !== undefined ? within(root).getByRole('status') : screen.getByRole('status')
+    return within(output).getByText(/Workers running:|工作者执行中：/).nextElementSibling
+  }
+
   it('formats live waiting elapsed timer from 1s floor across second/minute/hour transitions in en and zh', () => {
     vi.useFakeTimers()
     const baseTime = 1_700_000_000_000
@@ -788,41 +792,41 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const { rerender } = render(
       waitingElement({ snapshot, waitingSince: baseTime + 2_000, t: enT }),
     )
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1s')
 
     rerender(waitingElement({ snapshot, waitingSince: baseTime - 400, t: enT }))
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1s')
 
     rerender(waitingElement({ snapshot, waitingSince: baseTime, t: enT }))
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1s')
 
     act(() => {
       vi.advanceTimersByTime(59_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('59s')
+    expect(queryWaitingElapsed()).toHaveTextContent('59s')
 
     act(() => {
       vi.advanceTimersByTime(1_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 0s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1m 0s')
 
     act(() => {
       vi.advanceTimersByTime(3_540_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1h 0m 0s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1h 0m 0s')
 
     rerender(waitingElement({ snapshot, waitingSince: baseTime + 3_600_000, t: zhT }))
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1s')
 
     act(() => {
       vi.advanceTimersByTime(60_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 0s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1m 0s')
 
     act(() => {
       vi.advanceTimersByTime(3_540_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1h 0m 0s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1h 0m 0s')
   })
 
   it('persists elapsed time across remount and recomputes immediately on waitingSince change', () => {
@@ -834,23 +838,23 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const waitingSince = baseTime - 5_000
 
     const firstMount = render(waitingElement({ snapshot, waitingSince, t: enT }))
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('5s')
+    expect(queryWaitingElapsed()).toHaveTextContent('5s')
 
     firstMount.unmount()
     vi.advanceTimersByTime(70_000)
 
     const secondMount = render(waitingElement({ snapshot, waitingSince, t: enT }))
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 15s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1m 15s')
 
     act(() => {
       vi.advanceTimersByTime(1_000)
     })
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 16s')
+    expect(queryWaitingElapsed()).toHaveTextContent('1m 16s')
 
     secondMount.rerender(
       waitingElement({ snapshot, waitingSince: baseTime + 71_000 - 12_000, t: enT }),
     )
-    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('12s')
+    expect(queryWaitingElapsed()).toHaveTextContent('12s')
   })
 
   it('omits swarm-turn-tail-elapsed when waitingSince is missing, undefined, or non-finite', () => {
@@ -858,19 +862,17 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const snapshot = makeActiveSnapshot()
 
     const { rerender } = render(waitingElement({ snapshot, t: enT }))
-    expect(screen.getByTestId('swarm-turn-tail-waiting')).toHaveTextContent(
-      'Workers running: @api…',
-    )
-    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Workers running: @api…')
+    expect(queryWaitingElapsed()).toBeNull()
 
     rerender(waitingElement({ snapshot, waitingSince: undefined, t: enT }))
-    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+    expect(queryWaitingElapsed()).toBeNull()
 
     rerender(waitingElement({ snapshot, waitingSince: Number.NaN, t: enT }))
-    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+    expect(queryWaitingElapsed()).toBeNull()
 
     rerender(waitingElement({ snapshot, waitingSince: Number.POSITIVE_INFINITY, t: enT }))
-    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+    expect(queryWaitingElapsed()).toBeNull()
   })
 
   it('passes turn.end.time from SwarmTurnTailSlot when closed and omits timer when turn.end is missing or not closed', () => {
@@ -907,28 +909,20 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         })
 
       const closedView = render(slotElement(closedTurn))
-      expect(within(closedView.container).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
-        '4s',
-      )
+      expect(queryWaitingElapsed(closedView.container)).toHaveTextContent('4s')
 
       act(() => {
         vi.advanceTimersByTime(1_000)
       })
-      expect(within(closedView.container).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
-        '5s',
-      )
+      expect(queryWaitingElapsed(closedView.container)).toHaveTextContent('5s')
 
       closedView.rerender(slotElement({ ...closedTurn, end: undefined }))
-      expect(
-        within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
-      ).toBeInTheDocument()
-      expect(within(closedView.container).queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+      expect(within(closedView.container).getByRole('status')).toBeInTheDocument()
+      expect(queryWaitingElapsed(closedView.container)).toBeNull()
 
       closedView.rerender(slotElement({ ...closedTurn, status: 'unknown' as const }))
-      expect(
-        within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
-      ).toBeInTheDocument()
-      expect(within(closedView.container).queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+      expect(within(closedView.container).getByRole('status')).toBeInTheDocument()
+      expect(queryWaitingElapsed(closedView.container)).toBeNull()
     } finally {
       disposeEffects()
     }
@@ -957,21 +951,21 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
 
     view.rerender(renderWaiting({ sessionRunning: true }))
     expect(vi.getTimerCount()).toBe(0)
-    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
 
     view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
     view.rerender(renderWaiting({ isLatestTurn: false }))
     expect(vi.getTimerCount()).toBe(0)
-    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
 
     view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
     view.rerender(renderWaiting({ snapshot: noWorkingSnapshot }))
     expect(vi.getTimerCount()).toBe(0)
-    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
 
     view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
@@ -992,14 +986,15 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       </main>,
     )
 
-    const output = screen.getByTestId('swarm-turn-tail-waiting')
+    const output = screen.getByRole('status')
     expect(output.tagName).toBe('OUTPUT')
     expect(output).toHaveAttribute('aria-live', 'polite')
 
     const statusText = within(output).getByText('Workers running: @api…')
-    const elapsed = within(output).getByTestId('swarm-turn-tail-elapsed')
+    const elapsed = statusText.nextElementSibling
+    expect(elapsed).not.toBeNull()
     expect(elapsed).toHaveAttribute('aria-hidden', 'true')
-    expect(statusText.nextElementSibling).toBe(elapsed)
+    expect(elapsed).toHaveTextContent(/\d+s/)
 
     await expectNoA11yViolations(container)
   })
@@ -1115,20 +1110,19 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       </main>,
     )
 
-    const placeholder = screen.getByTestId('swarm-input-placeholder')
+    const suggestionEl = screen.getByText('Verify edge cases before merge')
+    const placeholder = suggestionEl.closest('[data-mode]')
     expect(placeholder).toHaveAttribute('data-mode', 'suggestion')
     expect(placeholder).toHaveAttribute('data-origin', 'coordinator')
     expect(placeholder).toHaveAttribute('data-seq', '6')
-    expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-      'Verify edge cases before merge',
-    )
     const textbox = screen.getByRole('textbox')
     expect(textbox).toHaveAccessibleName(
       'Verify edge cases before merge, Press Tab to fill suggestion',
     )
 
-    const fillButton = screen.getByTestId('swarm-prompt-fill')
-    expect(fillButton).toHaveAccessibleName('Fill suggestion: Verify edge cases before merge')
+    const fillButton = screen.getByRole('button', {
+      name: 'Fill suggestion: Verify edge cases before merge',
+    })
     await user.click(fillButton)
     expect(onFill).toHaveBeenCalledWith('Verify edge cases before merge')
 
@@ -1149,12 +1143,12 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       </main>,
     )
 
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
+    expect(screen.getByText('运行完整回归测试').closest('[data-origin]')).toHaveAttribute(
       'data-origin',
       'post-done',
     )
     expect(screen.getByRole('textbox')).toHaveAccessibleName('运行完整回归测试, 按 Tab 填入建议')
-    expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+    expect(screen.queryByRole('button', { name: /填入建议/ })).toBeNull()
   })
 
   it('wires composer Tab acceptance, IME/menu/Escape guards, post-[done] submit consumption, and toolbar click-fill slots', async () => {
@@ -1252,16 +1246,14 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
                 })}
               </div>
             </div>
-            <button type="button" data-testid="after-composer">
-              Next control
-            </button>
+            <button type="button">Next control</button>
           </main>
         )
       }
 
       const view = render(renderComposer())
       const textbox = screen.getByRole('textbox')
-      const outsideBtn = screen.getByTestId('after-composer')
+      const outsideBtn = screen.getByRole('button', { name: 'Next control' })
 
       const dispatchComposerKey = (
         target: Element,
@@ -1329,8 +1321,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         expect(escEvent.defaultPrevented).toBe(true)
       })
       view.rerender(renderComposer())
-      expect(screen.queryByTestId('swarm-input-suggestion-text')).toBeNull()
-      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+      expect(screen.queryByText('Verify @api diff')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Fill suggestion:/ })).toBeNull()
       expect(dispatchComposerKey(textbox, 'Tab').defaultPrevented).toBe(false)
 
       currentList = {
@@ -1350,8 +1342,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         notifySessionList()
       })
       view.rerender(renderComposer())
-      expect(screen.queryByTestId('swarm-input-suggestion-text')).toBeNull()
-      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+      expect(screen.queryByText('Verify @api diff')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Fill suggestion:/ })).toBeNull()
 
       currentList = {
         projectionsBySession: {
@@ -1370,15 +1362,15 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         notifySessionList()
       })
       view.rerender(renderComposer())
-      expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-        'Verify @api integration diff',
-      )
+      expect(screen.getByText('Verify @api integration diff')).toBeInTheDocument()
 
       act(() => {
         outsideBtn.focus()
       })
       const user = userEvent.setup()
-      await user.click(screen.getByTestId('swarm-prompt-fill'))
+      await user.click(
+        screen.getByRole('button', { name: 'Fill suggestion: Verify @api integration diff' }),
+      )
       expect(setDraft).toHaveBeenLastCalledWith('Verify @api integration diff')
       expect(document.activeElement).toBe(textbox)
 
@@ -1400,7 +1392,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       })
       view.rerender(renderComposer())
       expect(findPlaceholderSlot()).toBeDefined()
-      expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
+      expect(screen.getByText('Run post-done check').closest('[data-origin]')).toHaveAttribute(
         'data-origin',
         'post-done',
       )
@@ -1410,7 +1402,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       currentInput = { draft: '', attachmentIds: [], phase: 'plain' }
       view.rerender(renderComposer())
       expect(findPlaceholderSlot()).toBeUndefined()
-      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Fill suggestion:/ })).toBeNull()
     } finally {
       disposeEffects()
     }

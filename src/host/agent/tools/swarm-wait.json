@@ -1,0 +1,22 @@
+{
+  "name": "swarm_wait",
+  "description": "Park until matching board post arrives (blocks on unread mentions; never poll status or loop read_board).",
+  "variants": {
+    "mentionsOnlyWithoutChannels": "Wake only on mentions."
+  },
+  "parameters": {
+    "since": {
+      "type": "integer",
+      "required": true,
+      "description": "Actual highest board seq read (never unread head; 0 if lost)."
+    },
+    "mentions_only": {
+      "type": "boolean",
+      "description": "Wake only on mentions/channel posts."
+    },
+    "suggest_prompt": {
+      "type": "string",
+      "description": "Current-phase user prompt while workers run (user language, <=120 chars; never post-completion deploy/release/merge/publish/ship)."
+    }
+  }
+}

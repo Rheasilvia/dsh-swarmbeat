@@ -10,8 +10,8 @@ import {
   type TaskBoardSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
-import { cx } from '@client/components/class-names'
+import { reconcileOverviewWithSnapshot } from '@client/domain/workstream'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { useCanvasLayoutState } from '@client/hooks/useCanvasViewport'
@@ -21,9 +21,9 @@ import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
-import { deriveHiveSummary, type HiveGroup } from './hive.ts'
-import { useGraphReplay } from './useGraphReplay.ts'
-import { useHistoricalReplay } from './useHistoricalReplay.ts'
+import { deriveHiveSummary, type HiveGroup } from '@client/features/graph/layout/hive'
+import { useGraphReplay } from '@client/features/graph/replay/useGraphReplay'
+import { useHistoricalReplay } from '@client/features/graph/replay/useHistoricalReplay'
 
 export interface SwarmGraphPanelProps {
   readonly snapshot: SwarmProjectionSnapshot | null
@@ -169,7 +169,6 @@ export function SwarmGraphPanel({
   return (
     <div
       className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
-      data-testid="swarm-graph-panel"
     >
       <GraphTransportBar
         effectiveCursor={effectiveCursor}
@@ -189,22 +188,17 @@ export function SwarmGraphPanel({
       />
 
       <div className={cx(primitives['rowWrap'], css['controlsRow'])}>
-        <span
-          className={cx(primitives['tabular'], css['statsText'])}
-          data-testid="swarm-graph-stats"
-        >
+        <span className={cx(primitives['tabular'], css['statsText'])}>
           {`${countPrefix} ${t('graph.postsOver')} ${durationText}`}
         </span>
 
         <div className={cx(primitives['rowWrap'], css['controlsGroup'])}>
           <fieldset
             aria-label={t('graph.modeLabel')}
-            data-testid="swarm-graph-mode-toggle"
             className={cx(primitives['inlineRow'], css['modeSwitch'])}
           >
             <button
               type="button"
-              data-testid="swarm-graph-mode-hive"
               aria-pressed={isHiveMode}
               className={cx(primitives['inlineRow'], primitives['focusRing'], css['modeBtn'])}
               onClick={() => updateGraphPrefs({ viewMode: 'hive' })}
@@ -213,7 +207,6 @@ export function SwarmGraphPanel({
             </button>
             <button
               type="button"
-              data-testid="swarm-graph-mode-mentions"
               aria-pressed={!isHiveMode}
               className={cx(primitives['inlineRow'], primitives['focusRing'], css['modeBtn'])}
               onClick={() => updateGraphPrefs({ viewMode: 'mentions' })}
@@ -228,7 +221,6 @@ export function SwarmGraphPanel({
                 type="button"
                 role="switch"
                 aria-checked={graphPrefs.hideInactive}
-                data-testid="swarm-graph-hide-inactive"
                 className={cx(primitives['inlineRow'], primitives['focusRing'], css['switchBtn'])}
                 onClick={() => updateGraphPrefs({ hideInactive: !graphPrefs.hideInactive })}
               >
@@ -242,7 +234,6 @@ export function SwarmGraphPanel({
                 type="button"
                 role="switch"
                 aria-checked={graphPrefs.expandAll}
-                data-testid="swarm-graph-expand-all"
                 className={cx(primitives['inlineRow'], primitives['focusRing'], css['switchBtn'])}
                 onClick={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
               >
@@ -254,7 +245,6 @@ export function SwarmGraphPanel({
 
               <button
                 type="button"
-                data-testid="swarm-graph-reset-layout"
                 className={cx(primitives['inlineRow'], primitives['focusRing'], css['resetBtn'])}
                 disabled={!canResetLayout}
                 onClick={resetLayout}
