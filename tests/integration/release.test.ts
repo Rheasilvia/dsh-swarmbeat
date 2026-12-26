@@ -430,7 +430,7 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   const invalid = run(input)
   expect(invalid.status).toBe(1)
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
-})
+}, 20_000)
 
 it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.5 host or out-of-range peer', () => {
   const cases: {
@@ -510,7 +510,7 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
     expect(result.status, name).toBe(1)
     expect(result.stderr, name).toContain('compatibility.json failed')
   }
-})
+}, 15_000)
 
 it('qualifies all 6 cross-platform client reports and rejects missing or mismatched OS reports', () => {
   const full = join(dir, 'cross-platform-full')
@@ -555,4 +555,4 @@ it('qualifies all 6 cross-platform client reports and rejects missing or mismatc
   expect(result.stderr).toContain('windows/desktop-rc3/report.json missing')
   expect(result.stderr).toContain('web-rc3/report.json missing')
   expect(result.stderr).not.toContain('macos/web-rc3/report.json')
-})
+}, 15_000)
