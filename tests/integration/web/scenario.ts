@@ -189,7 +189,15 @@ async function expectActivity(page: Page) {
 
 async function checkHistoricalWorker(model: Provider, phase: 'live' | 'restart') {
   const normal = await model.next('coordinator')
-  const swarmTools = ['swarm', 'post_message', 'read_board', 'swarm_wait', 'stage_artifact']
+  const swarmTools = [
+    'swarm',
+    'swarm_thread',
+    'swarm_task',
+    'post_message',
+    'read_board',
+    'swarm_wait',
+    'stage_artifact',
+  ]
   const leaked = normal.tools.filter((name) => swarmTools.includes(name))
   console.log('post-finish tools', phase, 'swarmTools', leaked.length, 'retirement', normal.retired)
   assert.deepEqual(leaked, [])
@@ -343,7 +351,9 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   wake.call('read_board', { since: 1 })
   const unread = await model.next('commands')
   assert(unread.result.includes(mention))
-  unread.call('post_message', { text: '[done] /swarmit activates coordination in a root session.' })
+  unread.call('post_message', {
+    text: '@verifier [done] /swarmit activates coordination in a root session.',
+  })
   ;(await model.next('commands')).say('Command checked.')
   verifier.call('read_board', { since: 0 })
   const checks = await model.next('verifier')
