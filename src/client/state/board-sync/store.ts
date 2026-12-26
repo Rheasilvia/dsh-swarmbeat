@@ -1,6 +1,9 @@
-import { createMultiplexCoordinator, readSnapshotSettled } from './multiplex.ts'
+import {
+  createMultiplexCoordinator,
+  readSnapshotSettled,
+} from '@client/state/board-sync/transport/multiplexer'
 import { SwarmSyncSession } from './session.ts'
-import { createFetchBoardTransport } from './transport.ts'
+import { createFetchBoardTransport } from '@client/state/board-sync/transport/sse/client'
 import {
   buildLoadingState,
   DEFAULT_BOARD_SYNC_MAX_SWARMS,

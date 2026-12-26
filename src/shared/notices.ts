@@ -35,14 +35,12 @@ export function buildForkPreamble({
   source,
   sourceState = 'active',
 }: ForkPreambleOptions): string {
+  const lead = `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and `
   if (sourceState === 'active') {
-    return `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and @${source} is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @${source}'s work.`
+    return `${lead}@${source} is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @${source}'s work.`
   }
-  const statusClause =
-    sourceState === 'killed'
-      ? `@${source} has been terminated and will not continue`
-      : `@${source} has stopped and will not continue`
-  return `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and ${statusClause} — so the plans in it are not assignments to you, and anything it was part-way through will not be completed by @${source}. Follow your assignment in this turn and coordinate on the board.`
+  const verb = sourceState === 'killed' ? 'has been terminated' : 'has stopped'
+  return `${lead}@${source} ${verb} and will not continue — so the plans in it are not assignments to you, and anything it was part-way through will not be completed by @${source}. Follow your assignment in this turn and coordinate on the board.`
 }
 
 export function buildForkNotice({
@@ -93,14 +91,16 @@ export function buildForkNotice({
       lines.push(note)
     }
   }
+  const notYours =
+    'invoked in the inherited transcript are NOT yours: they belong to the source conversation and were not branched with it.'
   if (droppedSubagents) {
     lines.push(
-      'The subagents (ctx.subagents) invoked in the inherited transcript are NOT yours: they belong to the source conversation and were not branched with it. They are not listed among your subagents, and you cannot message, inspect, or kill them. Spawn your own if you need them.',
+      `The subagents (ctx.subagents) ${notYours} They are not listed among your subagents, and you cannot message, inspect, or kill them. Spawn your own if you need them.`,
     )
   }
   if (canceledTasks) {
     lines.push(
-      'The background jobs (ctx.jobs) in the inherited transcript are NOT yours: they belong to the source conversation and were not branched with it. They cannot be messaged, inspected, or killed, and will send you no output. Start your own if you need them.',
+      `The background jobs (ctx.jobs) ${notYours} They cannot be messaged, inspected, or killed, and will send you no output. Start your own if you need them.`,
     )
   }
   if (hasWorkspacePath) {
@@ -124,22 +124,17 @@ export function buildModelSwitchNotice({
   targetRole,
 }: ModelSwitchNoticeOptions): string {
   const actorLower = actor.toLowerCase()
-  const isCoordinatorTarget =
-    targetRole !== undefined
-      ? targetRole === 'coordinator'
-      : actorLower === 'coordinator' || actorLower === '@coordinator'
+  const isCoordActor = actorLower === 'coordinator' || actorLower === '@coordinator'
+  const isCoordinatorTarget = targetRole !== undefined ? targetRole === 'coordinator' : isCoordActor
+  const workerTail =
+    'If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.'
   if (isSelf) {
     return isCoordinatorTarget
       ? `You switched to the model ${model}. Continue coordinating the swarm from where you left off.`
-      : `You switched to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+      : `You switched to the model ${model}. ${workerTail}`
   }
-  const actorLabel =
-    actorLower === 'coordinator' || actorLower === '@coordinator'
-      ? 'coordinator'
-      : actor.startsWith('@')
-        ? actor
-        : `@${actor}`
-  return `${actorLabel} switched you to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+  const actorLabel = isCoordActor ? 'coordinator' : actor.startsWith('@') ? actor : `@${actor}`
+  return `${actorLabel} switched you to the model ${model}. ${workerTail}`
 }
 
 export function buildQuotaWarningNotice({

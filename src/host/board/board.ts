@@ -1,34 +1,19 @@
 import { EventEmitter } from 'node:events'
 import { join, resolve } from 'node:path'
-import { canonicalizePath, pathBasename } from '@host/platform'
+import { pathBasename } from '@host/platform'
 import type * as S from '@shared'
-import * as fsStore from './fs-store.ts'
-import {
-  addBoardMemberWithEvent,
-  appendBoardPostWithParts,
-  applyBoardTransition,
-  buildBoardReadView,
-  buildPostExecutionDeps,
-  mountBoardParts,
-  reconcileAcceptedTaskEvidence,
-  setBoardFinishedWithEvent,
-  type MountedBoardParts,
-} from './mount.ts'
-import {
-  findCurrentRoundStartSeq,
-  flushPendingPostBroadcast,
-  hasFinishedDoneSeq,
-  lookupDuplicatePost,
-  type PostExecutionDeps,
-} from './posting.ts'
+import * as mount from './mount.ts'
+import type { MountedBoardParts } from './mount.ts'
+import * as posting from './messaging/posting.ts'
+import type { PostExecutionDeps } from './messaging/posting.ts'
 import * as queries from './queries.ts'
-import { lastPostOfMember, type BoardLogDiagnostics } from './log.ts'
-import type { MountRecoveryReport } from './recovery.ts'
+import { lastPostOfMember, type BoardLogDiagnostics } from '@host/persistence'
+import type { MountRecoveryReport } from './roster/recovery.ts'
 import * as snapshots from './snapshots.ts'
-import type { UpsertStageArtifactInput } from './stage.ts'
+import type { UpsertStageArtifactInput } from './stage/store.ts'
 import { postsFromMessages } from './types.ts'
 import type * as T from './types.ts'
-import { validatePostPreflight } from './validation.ts'
+import { validatePostPreflight } from './roster/validation.ts'
 
 export class Board {
   readonly dir: string
@@ -40,8 +25,8 @@ export class Board {
   readonly viewFile: string
   readonly stageFile: string
   readonly #emitter = new EventEmitter()
-  readonly #key: string
   readonly #p: MountedBoardParts
+  readonly #postCtx: PostExecutionDeps
   #ro: boolean
   #closed = false
   #epoch = 0
@@ -56,8 +41,7 @@ export class Board {
     this.stageFile = join(this.dir, 'stage.json')
     const readOnly = options.readOnly === true
     this.#ro = readOnly
-    this.#key = canonicalizePath(this.dir)
-    this.#p = mountBoardParts({
+    this.#p = mount.mountBoardParts({
       dir: this.dir,
       swarmId: this.swarmId,
       options,
@@ -67,7 +51,11 @@ export class Board {
       emitStage: (snapshot) => this.#emitter.emit('stage', snapshot),
     })
     this.workspaceRoot = this.#p.wsRoot
-    if (!readOnly) fsStore.registerMountedBoard(this.#key, this)
+    this.#postCtx = {
+      parts: this.#p,
+      readView: () => this.#readView(),
+      onPost: this.#emitPost,
+    }
   }
 
   get messages(): readonly S.BoardRecord[] {
@@ -143,7 +131,7 @@ export class Board {
   onPost(fn: (message: S.DecoratedBoardMessage) => void): () => void {
     return this.#on('post', fn)
   }
-  onWake(fn: PostExecutionDeps['onPost']) {
+  onWake(fn: (message: S.DecoratedBoardMessage, retry?: readonly string[]) => void) {
     return this.#on('wake', fn)
   }
   onChange(fn: () => void): () => void {
@@ -159,7 +147,7 @@ export class Board {
     this.#p.roster.setTitle(title)
   }
   setFinished(finished = true, doneSeq?: number): void {
-    setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
+    mount.setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
       this.#epoch += 1
       this.#emitter.emit('change')
     })
@@ -192,13 +180,13 @@ export class Board {
     return this.#p.ch.homeChannelOf(memberOrName)
   }
   addMember(input: T.AddMemberInput) {
-    return addBoardMemberWithEvent(this.#p, input)
+    return mount.addBoardMemberWithEvent(this.#p, input)
   }
   removePendingMember(name: string) {
     this.#p.roster.removePendingMember(name)
   }
   transitionMember(name: string, transition: S.MemberLifecycleTransition) {
-    return applyBoardTransition(this.#p, name, transition)
+    return mount.applyBoardTransition(this.#p, name, transition)
   }
   transitionMemberDetailed(name: string, transition: S.MemberLifecycleTransition) {
     return this.#p.roster.transitionMember(name, transition)
@@ -239,23 +227,20 @@ export class Board {
     return queries.decorateBoardMessage(this.#readView(), msg)
   }
   currentRoundStartSeq(): number {
-    return findCurrentRoundStartSeq(this.#p.log.records, this.#p.events)
+    return posting.findCurrentRoundStartSeq(this.#p.log.records, this.#p.events)
   }
   hasFinishedPostSeq(seq: number): boolean {
-    return hasFinishedDoneSeq(this.#p.events, seq)
-  }
-  #postDeps() {
-    return buildPostExecutionDeps(this.swarmId, this.#p, this.#emitPost)
+    return posting.hasFinishedDoneSeq(this.#p.events, seq)
   }
   lookupRequestId(input: T.LookupRequestInput) {
-    return lookupDuplicatePost(this.#postDeps(), input)
+    return posting.lookupDuplicatePost(this.#postCtx, input)
   }
   flushPendingBroadcast(seq: number) {
-    flushPendingPostBroadcast(this.#postDeps(), seq)
+    posting.flushPendingPostBroadcast(this.#postCtx, seq)
   }
   refreshAcceptance(ids?: ReadonlySet<string>) {
     if (!this.#ro) this.assertWritable()
-    reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
+    mount.reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
   }
   recordDeliveryOutcome(input: T.RecordDeliveryInput) {
     this.#p.receipts.recordOutcome({
@@ -265,6 +250,12 @@ export class Board {
   }
   isUnread(seq: number, name: string, cursor: number) {
     return this.#p.receipts.isUnread(seq, name, cursor)
+  }
+  markOmittedNotice(seq: number, name: string) {
+    this.#p.receipts.markOmitted(seq, name, this.currentRoundStartSeq())
+  }
+  isOmittedNotice(seq: number, name: string) {
+    return this.#p.receipts.isOmitted(seq, name)
   }
   hasDeferredRead(seq: number, name: string) {
     return this.#p.receipts.hasDeferredRead(seq, name)
@@ -279,7 +270,7 @@ export class Board {
     this.#p.receipts.appendWarnings(seq, warnings)
   }
   append(input: T.AppendPostInput) {
-    return appendBoardPostWithParts(this.swarmId, this.#p, input, this.#emitPost)
+    return posting.executeAppendPost(this.#postCtx, input)
   }
   postSystem(text: string, channel = 'main') {
     return this.append({ agent: 'system', text, channel, system: true })
@@ -382,7 +373,6 @@ export class Board {
   close(): void {
     this.#closed = true
     this.#epoch += 1
-    fsStore.releaseMountedBoard(this.#key, this)
     this.#p.lease?.release()
     this.#emitter.emit('close')
     this.#emitter.removeAllListeners()
@@ -395,6 +385,6 @@ export class Board {
     this.#emitter.emit('change')
   }
   #readView(): T.BoardReadView {
-    return buildBoardReadView(this.swarmId, this.#p)
+    return mount.buildBoardReadView(this.swarmId, this.#p)
   }
 }

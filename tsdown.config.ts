@@ -105,6 +105,13 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const entries = Object.entries(exportsMap).sort(([left], [right]) =>
         left < right ? -1 : left > right ? 1 : 0,
       )
+      for (const [local, exported] of entries) {
+        if (exported.composes.length > 0) {
+          throw new Error(
+            `tsdown: ${packageId}: ${relPath} uses unsupported CSS composes on ".${local}". Import '@client/components/primitives.module.css' before local '*.module.css' and compose with cx() from '@client/components/cx'.`,
+          )
+        }
+      }
       const classes = entries.map(
         ([local, exported], i) =>
           `const c${String(i)}=${JSON.stringify(exported.name)}; export { c${String(i)} as ${JSON.stringify(local)} };`,
@@ -154,11 +161,11 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
 }
 
 function createHostPromptsPlugin(): TsdownPlugin {
-  const root = resolve(packageDir, 'src/shared/prompts')
-  const paths = globSync('**/*.md', { cwd: root })
+  const paths = ['src/host/agent/**/*.md', 'src/host/agent/**/*.json']
+    .flatMap((pattern) => globSync(pattern, { cwd: packageDir }))
     .map((file) => file.replaceAll('\\', '/'))
     .sort()
-    .map((file) => resolve(root, file))
+    .map((file) => resolve(packageDir, file))
   const registry = '\0swarmbeat-prompts'
   return {
     name: 'dsh-swarmbeat-host-prompts',
@@ -170,7 +177,8 @@ function createHostPromptsPlugin(): TsdownPlugin {
         const fragments = await Promise.all(
           paths.map(async (file) => {
             this.addWatchFile(file)
-            return readFile(file, 'utf8')
+            const text = await readFile(file, 'utf8')
+            return file.endsWith('.json') ? (JSON.parse(text) as unknown) : text
           }),
         )
         this.emitFile({
@@ -185,9 +193,13 @@ import {brotliDecompressSync} from 'node:zlib'
 export default JSON.parse(brotliDecompressSync(readFileSync(new URL('./prompts.br',import.meta.url))).toString('utf8'))`,
         }
       }
-      if (!id.endsWith('.md')) return null
-      const index = paths.indexOf(resolve(id))
-      if (index < 0) throw new Error('Unexpected host prompt ' + id)
+      const cleanId = id.split('?')[0] ?? id
+      if (!cleanId.endsWith('.md') && !cleanId.endsWith('.json')) return null
+      const index = paths.indexOf(resolve(cleanId))
+      if (index < 0) {
+        if (cleanId.endsWith('.md')) throw new Error('Unexpected host prompt ' + cleanId)
+        return null
+      }
       return {
         moduleType: 'js',
         code: `import fragments from ${JSON.stringify(registry)}
@@ -271,6 +283,9 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     dts: false,
     sourcemap: emitSourcemap,
     minify: !isDev,
+    outputOptions: {
+      ...(!isDev ? { comments: false } : {}),
+    },
     clean: false,
     fixedExtension: false,
     plugins: [

@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react'
 import type { BoardSearchDirection, SwarmMemberView } from '@shared'
-import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
+import type { SessionTokenUsageSnapshot } from '@client/domain/usage'
 import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
 import {
   resolveStageHost,
@@ -21,7 +21,7 @@ import {
   boardViewReducer,
   INITIAL_BOARD_VIEW_STATE,
   resolveMilestonesForSwarm,
-} from './controller-reducer.ts'
+} from './reducer.ts'
 import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,
@@ -34,13 +34,13 @@ import {
   activateStageHost,
   clearStagePlayingArtifact,
   runtimeToStageSelection,
-} from './stage-state.ts'
+} from '@client/features/stage/selection'
 import {
   resolveBoardTabContext,
   resolveNonStagePriorTab,
   syncBoardStageTabState,
   useStageRuntime,
-} from './useStageRuntime.ts'
+} from '@client/features/stage/useStageRuntime'
 
 export type ReadyBoardSyncState = Extract<BoardSyncState, { readonly status: 'ready' }>
 

@@ -1,12 +1,55 @@
 import { STAGE_ARTIFACT_KINDS } from './constants.ts'
-import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
 import type { StageArtifactKind, StageArtifactView } from './types.ts'
+
+const LOOPBACK_AUTHORITY_PATTERN =
+  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(?:[/?#]|$)/i
+
+export function normalizeStageLoopbackUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  const match = LOOPBACK_AUTHORITY_PATTERN.exec(trimmed)
+  if (match === null) {
+    throw new Error(
+      'stage_artifact url must use http://localhost:<port>, http://127.0.0.1:<port>, or http://[::1]:<port>',
+    )
+  }
+  const portNum = Number(match[2])
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error('stage_artifact url port must be 1..65535')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('stage_artifact url is malformed')
+  }
+  if (parsed.protocol !== 'http:' || parsed.username !== '' || parsed.password !== '') {
+    throw new Error('stage_artifact url must be plain http without credentials')
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]') {
+    throw new Error('stage_artifact url must target localhost, 127.0.0.1, or [::1]')
+  }
+  const origin = `http://${host}:${String(portNum)}`
+  if (parsed.pathname === '/' && parsed.search === '' && parsed.hash === '') {
+    return origin
+  }
+  return `${origin}${parsed.pathname}${parsed.search}${parsed.hash}`
+}
+
+export function isAllowedStageLoopbackUrl(rawUrl: string): boolean {
+  try {
+    normalizeStageLoopbackUrl(rawUrl)
+    return true
+  } catch {
+    return false
+  }
+}
 
 const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:/u
 const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
 const WINDOWS_RESERVED_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu
 
-function hasControlChar(value: string): boolean {
+export function hasControlChar(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index)
     if (code <= 0x1f || code === 0x7f) {
@@ -14,6 +57,38 @@ function hasControlChar(value: string): boolean {
     }
   }
   return false
+}
+
+export function parseRelativePathSegments(
+  rawPath: string,
+  allowUrlScheme = false,
+): readonly string[] {
+  if (hasControlChar(rawPath)) {
+    throw new Error('stage_artifact path must not contain control characters')
+  }
+  const unified = rawPath.trim().replaceAll('\\', '/')
+  if (
+    !unified ||
+    unified.startsWith('/') ||
+    WINDOWS_DRIVE_PATTERN.test(unified) ||
+    (!allowUrlScheme && URL_SCHEME_PATTERN.test(unified))
+  ) {
+    throw new Error('stage_artifact path must be workspace-relative')
+  }
+  const segments: string[] = []
+  for (const part of unified.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') throw new Error('stage_artifact path must not use ..')
+    if (part.includes(':') || part.endsWith('.') || part.endsWith(' ')) {
+      throw new Error('stage_artifact path segment is invalid')
+    }
+    if (WINDOWS_RESERVED_NAME_PATTERN.test(part)) {
+      throw new Error('stage_artifact path must not contain reserved device names')
+    }
+    segments.push(part)
+  }
+  if (!segments.length) throw new Error('stage_artifact path must not be empty')
+  return segments
 }
 
 const EXTENSION_GROUPS: ReadonlyArray<
@@ -97,36 +172,7 @@ export function isPassiveIgnoredStageTarget(relPosix: string, isDirectory = fals
 }
 
 export function normalizeStageRelativePath(rawPath: string): string {
-  if (hasControlChar(rawPath)) {
-    throw new Error('stage_artifact path must not contain control characters')
-  }
-  const unified = rawPath.trim().replaceAll('\\', '/')
-  if (
-    unified.length === 0 ||
-    unified.startsWith('/') ||
-    WINDOWS_DRIVE_PATTERN.test(unified) ||
-    URL_SCHEME_PATTERN.test(unified)
-  ) {
-    throw new Error('stage_artifact path must be workspace-relative')
-  }
-  const segments: string[] = []
-  for (const part of unified.split('/')) {
-    if (part.length === 0 || part === '.') continue
-    if (part === '..') {
-      throw new Error('stage_artifact path must not use ..')
-    }
-    if (part.includes(':') || part.endsWith('.') || part.endsWith(' ')) {
-      throw new Error('stage_artifact path segment is invalid')
-    }
-    if (WINDOWS_RESERVED_NAME_PATTERN.test(part)) {
-      throw new Error('stage_artifact path must not contain reserved device names')
-    }
-    segments.push(part)
-  }
-  if (segments.length === 0) {
-    throw new Error('stage_artifact path must not be empty')
-  }
-  return segments.join('/')
+  return parseRelativePathSegments(rawPath).join('/')
 }
 
 export function inferStageArtifactKind(target: string, isUrl = false): StageArtifactKind | null {
@@ -183,5 +229,3 @@ export function isExplicitStageArtifact(
     artifact.explicit === true || (artifact.explicit === undefined && artifact.source === 'publish')
   )
 }
-
-export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl }

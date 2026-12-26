@@ -9,12 +9,14 @@
 }
 
 .headerToggle {
+  position: relative;
+  min-height: 24px;
   gap: 6px;
   padding: 2px 4px;
   border: 0;
   border-radius: var(--swarm-radius-sm);
   background: transparent;
-  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, inherit));
+  color: var(--swarm-label-3);
   font: inherit;
   font-size: 12px;
   text-align: left;
@@ -29,7 +31,8 @@
   font-size: 12.5px;
 }
 
-.headerToggle:hover {
+.headerToggle:hover,
+.rawToggle:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
@@ -45,10 +48,11 @@
 }
 
 .boardShortcut {
+  position: relative;
   padding: 2px 7px;
   border: 0;
   background: var(--swarm-surface-platform);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -57,18 +61,24 @@
     background-color 140ms ease-out;
 }
 
+.boardShortcut::after {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+}
+
 .wrap[data-surface='block'] .boardShortcut {
-  opacity: 0.45;
+  color: var(--swarm-label-2);
 }
 
 .wrap[data-surface='block'] .headerRow:hover .boardShortcut,
 .wrap[data-surface='block'] .headerRow:focus-within .boardShortcut,
 .wrap[data-surface='block'][data-open='true'] .boardShortcut {
-  opacity: 1;
+  color: var(--swarm-accent-label);
 }
 
 .boardShortcut:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.16));
+  background: var(--swarm-hover-accent);
 }
 
 .parsedPanel {
@@ -83,7 +93,8 @@
   background: var(--swarm-surface-1);
 }
 
-.wrap[data-surface='phrasing'] .parsedPanel {
+.wrap[data-surface='phrasing'] .parsedPanel,
+.item + .item {
   padding-top: 8px;
   border-top: 0.5px solid var(--swarm-border-1);
 }
@@ -94,11 +105,6 @@
 
 .item {
   gap: 4px;
-}
-
-.item + .item {
-  padding-top: 8px;
-  border-top: 0.5px solid var(--swarm-border-1);
 }
 
 .itemMeta {
@@ -158,11 +164,6 @@
     background-color 120ms ease-out;
 }
 
-.rawToggle:hover {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
-}
-
 .rawBody {
   display: block;
   margin: 0;
@@ -171,7 +172,7 @@
   border: 0.5px solid var(--swarm-border-1);
   background: var(--swarm-code-bg);
   color: var(--swarm-label-3);
-  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, monospace);
+  font-family: var(--swarm-font-markdown-code);
   font-size: 11px;
   line-height: 1.45;
   max-height: 200px;

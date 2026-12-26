@@ -64,8 +64,8 @@
   min-height: 32px;
   padding: 5px 12px;
   border-radius: 8px;
-  border: 1px solid var(--dsw-alias-state-business-primary, #4d6bfe);
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  border: 1px solid #3b55e6;
+  background: #3b55e6;
   color: var(--dsw-alias-label-on-color, #ffffff);
   font-family: inherit;
   font-size: 12px;

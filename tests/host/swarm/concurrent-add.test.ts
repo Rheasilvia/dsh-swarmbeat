@@ -6,7 +6,11 @@ import type { SwarmPromptVariant } from '@shared'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
-function setup(maxLiveWorkers = 4, variant: SwarmPromptVariant = 'base') {
+function setup(
+  maxLiveWorkers = 4,
+  variant: SwarmPromptVariant = 'base',
+  executorConfig?: { readonly provider: string; readonly model: string; readonly effort: string },
+) {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'swarm-concurrent-add-'))
   const dir = join(workspaceRoot, 'board')
   const adapter = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot, models: ['mock-fast'] })
@@ -17,6 +21,7 @@ function setup(maxLiveWorkers = 4, variant: SwarmPromptVariant = 'base') {
     swarmId: 'concurrent-add',
     workspaceRoot,
     variant,
+    ...(executorConfig ? { getExecutorModelConfig: () => executorConfig } : {}),
   })
   onTestFinished(() => {
     swarm.close()
@@ -585,7 +590,7 @@ it('warns on post_message when earlier mentions are still unread', async () => {
 })
 
 it('serializes overlapping name reservations and quota across async listModels barriers and releases failed slots', async () => {
-  const { swarm, add } = setup(3)
+  const { swarm, add } = setup(3, 'base', { provider: 'mock', model: 'mock-fast', effort: '' })
   const gate = Promise.withResolvers<void>()
   let listCalls = 0
   const catalog = swarm.adapter.listModels()
@@ -595,8 +600,8 @@ it('serializes overlapping name reservations and quota across async listModels b
     return catalog
   })
 
-  const first = add('coordinator', 'team', { n: 2, model: 'mock/mock-fast' })
-  const second = add('coordinator', 'team-2', { model: 'mock/mock-fast' })
+  const first = add('coordinator', 'team', { n: 2 })
+  const second = add('coordinator', 'team-2')
   await vi.waitFor(() => expect(listCalls).toBe(2))
   gate.resolve()
 

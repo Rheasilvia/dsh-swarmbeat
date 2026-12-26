@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmCommandPill.module.css'
@@ -33,7 +33,6 @@ export function SwarmCommandPill({
     return (
       <button
         type="button"
-        data-testid="swarm-command-pill"
         className={cx(
           tokensCss['swarmTokens'],
           primitives['pill'],
@@ -59,11 +58,7 @@ export function SwarmCommandPill({
   }
 
   return (
-    <span
-      data-testid="swarm-command-pill"
-      className={cx(tokensCss['swarmTokens'], primitives['pill'], css['pill'])}
-      title={raw}
-    >
+    <span className={cx(tokensCss['swarmTokens'], primitives['pill'], css['pill'])} title={raw}>
       {content}
     </span>
   )

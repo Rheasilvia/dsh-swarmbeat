@@ -26,6 +26,20 @@ import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-sl
 import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function getStagePanes(root: ParentNode = document): Element[] {
+  return Array.from(root.querySelectorAll('[data-stage-host="pane"]'))
+}
+
+function getPipDragHeader(pipWindow: HTMLElement): HTMLElement {
+  return within(pipWindow).getByText('⠿').closest('div')!
+}
+
+function getArtifactButtons(container: HTMLElement): HTMLElement[] {
+  return within(container)
+    .getAllByRole('button')
+    .filter((el) => el.dataset['artifactId'] !== undefined)
+}
+
 function makeStageArtifacts(swarmId: string): {
   readonly htmlArtifact: StageArtifactView
   readonly audioArtifact: StageArtifactView
@@ -211,22 +225,22 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       const t = createClientTranslator('en')
       const { container } = render(
         <div>
-          <div data-conversation-content="true" data-testid="main-conversation-content">
-            <div data-composer-overlay="true" data-testid="main-composer-overlay">
+          <fieldset aria-label="Main conversation" data-conversation-content="true">
+            <fieldset aria-label="Main composer overlay" data-composer-overlay="true">
               {createElement(pipSlot!.component, {
                 sessionId: activeSnapshot.swarmId,
                 useSessions: sessions.useSessions,
                 t,
               })}
-            </div>
+            </fieldset>
             {createElement(dockSlot!.component, {
               sessionId: activeSnapshot.swarmId,
               useSessions: sessions.useSessions,
               t,
               ...dockSlot!.descriptor.inject!(),
             })}
-          </div>
-          <div data-conversation-variant="embedded" data-testid="embedded-subagent-pane">
+          </fieldset>
+          <fieldset aria-label="Embedded subagent pane" data-conversation-variant="embedded">
             <div data-conversation-content="true">
               <div data-composer-overlay="true">
                 {createElement(pipSlot!.component, {
@@ -236,8 +250,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
                 })}
               </div>
             </div>
-          </div>
-          <div data-conversation-content="true" data-testid="historical-pane">
+          </fieldset>
+          <fieldset aria-label="Historical pane" data-conversation-content="true">
             <div data-composer-overlay="true">
               {createElement(pipSlot!.component, {
                 sessionId: 'historical-session',
@@ -245,8 +259,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
                 t,
               })}
             </div>
-          </div>
-          <div data-testid="dsh-sidebar-pane">
+          </fieldset>
+          <fieldset aria-label="DSH sidebar pane">
             {createElement(sidebarSlot!.component, {
               sessionId: activeSnapshot.swarmId,
               useTabInfo: () => ({
@@ -259,50 +273,60 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
               }),
               t,
             })}
-          </div>
+          </fieldset>
         </div>,
       )
 
-      const mainContent = screen.getByTestId('main-conversation-content')
-      const mainOverlay = screen.getByTestId('main-composer-overlay')
-      const embeddedPane = screen.getByTestId('embedded-subagent-pane')
-      const historicalPane = screen.getByTestId('historical-pane')
-      const sidebarPane = screen.getByTestId('dsh-sidebar-pane')
+      const mainContent = screen.getByRole('group', { name: 'Main conversation' })
+      const mainOverlay = screen.getByRole('group', { name: 'Main composer overlay' })
+      const embeddedPane = screen.getByRole('group', { name: 'Embedded subagent pane' })
+      const historicalPane = screen.getByRole('group', { name: 'Historical pane' })
+      const sidebarPane = screen.getByRole('group', { name: 'DSH sidebar pane' })
 
-      const pipWindow = await within(mainContent).findByTestId('swarm-stage-pip-window')
+      const pipWindow = await within(mainContent).findByRole('region', { name: 'PiP' })
+      expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
       expect(pipWindow.parentElement).toBe(mainContent)
-      expect(within(mainOverlay).queryByTestId('swarm-stage-pip-window')).toBeNull()
-      expect(within(embeddedPane).queryByTestId('swarm-stage-pip-window')).toBeNull()
-      expect(within(historicalPane).queryByTestId('swarm-stage-pip-window')).toBeNull()
-      expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+      expect(within(mainOverlay).queryByRole('region', { name: 'PiP' })).toBeNull()
+      expect(within(embeddedPane).queryByRole('region', { name: 'PiP' })).toBeNull()
+      expect(within(historicalPane).queryByRole('region', { name: 'PiP' })).toBeNull()
+      expect(getStagePanes(container)).toHaveLength(1)
 
-      const statusStage = await screen.findByTestId('swarm-status-stage-indicator')
-      expect(statusStage).toHaveTextContent('Dev Server · r2')
-      expect(screen.getByTestId('swarm-status-stage-pip')).toHaveAttribute('aria-pressed', 'true')
-      expect(screen.getByTestId('swarm-status-stage-board')).toHaveAttribute(
+      const statusBar = await screen.findByRole('region', { name: /\(Running\)$/ })
+      expect(within(statusBar).getByText('Dev Server · r2')).toBeInTheDocument()
+      expect(within(statusBar).getByRole('button', { name: 'PiP' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(within(statusBar).getByRole('button', { name: 'Board Stage' })).toHaveAttribute(
         'aria-pressed',
         'false',
       )
 
-      await user.click(screen.getByTestId('swarm-status-stage-board'))
+      await user.click(within(statusBar).getByRole('button', { name: 'Board Stage' }))
       expect(harness.openedResources).toContain(
         `dsh-resource://agy-swarm/session/${activeSnapshot.swarmId}`,
       )
       await waitFor(() => {
-        expect(within(mainContent).queryByTestId('swarm-stage-pip-window')).toBeNull()
+        expect(within(mainContent).queryByRole('region', { name: 'PiP' })).toBeNull()
       })
       expect(within(sidebarPane).getByRole('tab', { name: /Stage/ })).toHaveAttribute(
         'aria-selected',
         'true',
       )
-      expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-      expect(screen.getByTestId('swarm-status-stage-board')).toHaveAttribute('aria-pressed', 'true')
+      expect(getStagePanes(container)).toHaveLength(1)
+      expect(within(statusBar).getByRole('button', { name: 'Board Stage' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
 
-      await user.click(screen.getByTestId('swarm-status-stage-pip'))
+      await user.click(within(statusBar).getByRole('button', { name: 'PiP' }))
       await waitFor(() => {
-        expect(within(mainContent).getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+        expect(within(mainContent).getByRole('region', { name: 'PiP' })).toHaveAttribute(
+          'data-stage-host',
+          'pip',
+        )
       })
-      expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+      expect(getStagePanes(container)).toHaveLength(1)
 
       act(() => {
         sessions.setSnapshot({
@@ -324,10 +348,13 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       })
 
       await waitFor(() => {
-        expect(screen.queryByTestId('swarm-status-bar')).toBeNull()
+        expect(screen.queryByRole('region', { name: /\(Running\)$/ })).toBeNull()
       })
-      expect(within(mainContent).getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-      expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+      expect(within(mainContent).getByRole('region', { name: 'PiP' })).toHaveAttribute(
+        'data-stage-host',
+        'pip',
+      )
+      expect(getStagePanes(container)).toHaveLength(1)
 
       await expectNoA11yViolations(container)
     } finally {
@@ -361,12 +388,15 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       </Profiler>,
     )
 
-    const iframe = await screen.findByTestId('swarm-stage-iframe')
+    const pipWindow = screen.getByRole('region', { name: 'PiP' })
+    expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
+    const iframe = await within(within(pipWindow).getByRole('tabpanel')).findByTitle(
+      'Canvas Preview',
+    )
     expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
 
-    const pipWindow = screen.getByTestId('swarm-stage-pip-window')
-    const header = screen.getByTestId('swarm-stage-pip-header')
+    const header = getPipDragHeader(pipWindow)
     expect(pipWindow.style.getPropertyValue('--pip-w')).toBe('380px')
     expect(pipWindow.style.getPropertyValue('--pip-h')).toBe('286px')
     expect(pipWindow.style.getPropertyValue('--pip-x')).toBe('0px')
@@ -399,7 +429,9 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(pipWindow.style.getPropertyValue('--pip-x')).toBe('-110px')
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(-110)
 
-    const gripBL = screen.getByTestId('swarm-stage-pip-resize-bl')
+    const resizeGrips = within(pipWindow).getAllByTitle('Resize PiP')
+    expect(resizeGrips).toHaveLength(2)
+    const gripBL = resizeGrips[0]!
     const rendersBeforeResizeBL = onRender.mock.calls.length
     fireEvent.pointerDown(gripBL, { pointerId: 2, button: 0, clientX: 100, clientY: 300 })
     expect(pipWindow.dataset['manipulating']).toBe('true')
@@ -415,7 +447,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       offsetY: 70,
     })
 
-    const gripBR = screen.getByTestId('swarm-stage-pip-resize-br')
+    const gripBR = resizeGrips[1]!
     const rendersBeforeResizeBR = onRender.mock.calls.length
     fireEvent.pointerDown(gripBR, { pointerId: 3, button: 0, clientX: 400, clientY: 350 })
     fireEvent.pointerMove(gripBR, { pointerId: 3, clientX: 440, clientY: 370 })
@@ -431,22 +463,21 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       offsetY: 70,
     })
 
-    await user.click(screen.getByTestId('swarm-stage-pip-reset'))
+    await user.click(within(pipWindow).getByRole('button', { name: 'Reset' }))
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(0)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(0)
 
-    const expandBtn = screen.getByTestId('swarm-stage-pip-expand')
+    const expandBtn = within(pipWindow).getByRole('button', { name: 'Maximize PiP' })
     await user.click(expandBtn)
     expect(pipWindow).toHaveAttribute('data-maximized', 'true')
     expect(expandBtn).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.queryByTestId('swarm-stage-pip-resize-bl')).toBeNull()
-    expect(screen.queryByTestId('swarm-stage-pip-resize-br')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-pane')).not.toHaveAttribute('data-compact')
+    expect(within(pipWindow).queryAllByTitle('Resize PiP')).toHaveLength(0)
+    expect(getStagePanes(container)[0]).not.toHaveAttribute('data-compact')
     expect(header).toHaveTextContent('Max')
 
     const onBehindEscape = vi.fn()
     window.addEventListener('keydown', onBehindEscape)
-    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await user.keyboard('{Escape}')
     expect(pipWindow).not.toHaveAttribute('data-maximized')
     expect(onBehindEscape).not.toHaveBeenCalled()
     window.removeEventListener('keydown', onBehindEscape)
@@ -458,31 +489,32 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
     fireEvent.doubleClick(header)
     expect(pipWindow).toHaveAttribute('data-maximized', 'true')
-    expect(screen.queryByTestId('swarm-stage-pip-zoom-out')).toBeNull()
-    expect(screen.queryByTestId('swarm-stage-pip-zoom-in')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-meta-bar')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-compact-bar')).toBeNull()
+    expect(within(pipWindow).queryByRole('button', { name: 'Zoom out PiP' })).toBeNull()
+    expect(within(pipWindow).queryByRole('button', { name: 'Zoom in PiP' })).toBeNull()
+    expect(within(pipWindow).getByText('Artifact · html')).toBeInTheDocument()
+    expect(within(pipWindow).getByRole('button', { name: 'Refresh' })).toHaveTextContent('Refresh')
 
     await user.click(expandBtn)
     expect(pipWindow).not.toHaveAttribute('data-maximized')
-    expect(screen.getByTestId('swarm-stage-compact-bar')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-meta-bar')).toBeNull()
-    await user.click(screen.getByTestId('swarm-stage-pip-zoom-out'))
+    expect(within(pipWindow).queryByText('Artifact · html')).toBeNull()
+    expect(within(pipWindow).getByRole('button', { name: 'Refresh' })).toHaveTextContent('↻')
+    await user.click(within(pipWindow).getByRole('button', { name: 'Zoom out PiP' }))
     expect(prefsStore.getSnapshot().stage.pipGeometry.width).toBe(419)
-    await user.click(screen.getByTestId('swarm-stage-pip-zoom-in'))
+    await user.click(within(pipWindow).getByRole('button', { name: 'Zoom in PiP' }))
     expect(prefsStore.getSnapshot().stage.pipGeometry.width).toBe(480)
 
     await expectNoA11yViolations(container)
 
-    await user.click(screen.getByTestId('swarm-stage-pip-minimize'))
-    expect(screen.getByTestId('swarm-stage-pip-chip')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-pane')).toBeNull()
-    await user.click(screen.getByTestId('swarm-stage-pip-expand-chip'))
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-pane')).toBeInTheDocument()
+    await user.click(within(pipWindow).getByRole('button', { name: 'Minimize PiP' }))
+    const pipChip = screen.getByRole('region', { name: 'PiP' })
+    expect(pipChip).not.toHaveAttribute('data-stage-host')
+    expect(getStagePanes(container)).toHaveLength(0)
+    await user.click(within(pipChip).getByRole('button', { name: 'Restore PiP size' }))
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
+    expect(getStagePanes(container)).toHaveLength(1)
 
-    await user.click(screen.getByTestId('swarm-stage-pip-close'))
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Close PiP' }))
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).userClosed).toBe(true)
     expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).open).toBe(false)
     prefsStore.dispose()
@@ -511,21 +543,24 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       />,
     )
 
-    const chip = screen.getByTestId('swarm-stage-pip-chip')
+    const chip = screen.getByRole('region', { name: 'PiP' })
+    expect(chip).not.toHaveAttribute('data-stage-host')
     expect(chip).toHaveAttribute('data-compact', 'true')
-    expect(screen.queryByTestId('swarm-stage-pane')).toBeNull()
+    expect(getStagePanes()).toHaveLength(0)
 
-    await user.click(screen.getByTestId('swarm-stage-pip-expand-chip'))
-    expect(screen.getByTestId('swarm-stage-pip-window')).toHaveAttribute('data-compact', 'true')
-    expect(screen.getByTestId('swarm-stage-pane')).toBeInTheDocument()
+    await user.click(within(chip).getByRole('button', { name: 'Restore PiP size' }))
+    const compactWindow = screen.getByRole('region', { name: 'PiP' })
+    expect(compactWindow).toHaveAttribute('data-stage-host', 'pip')
+    expect(compactWindow).toHaveAttribute('data-compact', 'true')
+    expect(getStagePanes()).toHaveLength(1)
 
-    const compactHeader = screen.getByTestId('swarm-stage-pip-header')
+    const compactHeader = getPipDragHeader(compactWindow)
     fireEvent.pointerDown(compactHeader, { pointerId: 9, button: 0, clientX: 200, clientY: 120 })
     fireEvent.pointerMove(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
     fireEvent.pointerUp(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(-80)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(50)
-    const compactResetBtn = screen.getByTestId('swarm-stage-pip-reset')
+    const compactResetBtn = within(compactWindow).getByRole('button', { name: 'Reset' })
     await user.click(compactResetBtn)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(0)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(0)
@@ -539,7 +574,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         onDockToBoardTab={onDock}
       />,
     )
-    expect(screen.getByTestId('swarm-stage-pip-window')).toHaveAttribute('data-compact', 'false')
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-compact', 'false')
 
     rerender(
       <SwarmStagePipWindow
@@ -550,7 +585,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         onDockToBoardTab={onDock}
       />,
     )
-    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
+    await user.click(screen.getByRole('button', { name: 'Board Tab' }))
     expect(onDock).toHaveBeenCalledTimes(1)
     expect(resolveStageHost(prefsStore.getSnapshot(), activeSnapshot.swarmId)).toBe('board-tab')
     expect(prefsStore.getSnapshot().stage.host).toBe('pip')
@@ -601,21 +636,27 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         </div>,
       )
       expect(hostRef.current).not.toBeNull()
-      expect(screen.getByTestId('swarm-stage-pip-window')).toHaveAttribute('data-compact', 'false')
+      const zhWindow = screen.getByRole('region', { name: '画中画' })
+      expect(zhWindow).toHaveAttribute('data-stage-host', 'pip')
+      expect(zhWindow).toHaveAttribute('data-compact', 'false')
 
       currentHostWidth = 500
       act(() => {
         for (const cb of callbacks) cb()
       })
-      expect(screen.getByTestId('swarm-stage-pip-chip')).toHaveAttribute('data-compact', 'true')
-      expect(screen.queryByTestId('swarm-stage-pane')).toBeNull()
+      const zhChip = screen.getByRole('region', { name: '画中画' })
+      expect(zhChip).not.toHaveAttribute('data-stage-host')
+      expect(zhChip).toHaveAttribute('data-compact', 'true')
+      expect(getStagePanes(container)).toHaveLength(0)
 
       currentHostWidth = 860
       act(() => {
         for (const cb of callbacks) cb()
       })
-      expect(screen.getByTestId('swarm-stage-pip-window')).toHaveAttribute('data-compact', 'false')
-      expect(screen.getByTestId('swarm-stage-pane')).toBeInTheDocument()
+      const zhRestored = screen.getByRole('region', { name: '画中画' })
+      expect(zhRestored).toHaveAttribute('data-stage-host', 'pip')
+      expect(zhRestored).toHaveAttribute('data-compact', 'false')
+      expect(getStagePanes(container)).toHaveLength(1)
       await expectNoA11yViolations(container)
     } finally {
       globalThis.ResizeObserver = originalRO
@@ -629,9 +670,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     const storage = createMemoryStorageAdapter()
     const prefsStore = createUiPreferencesStore({ storage })
     const activeSnapshot = buildActiveSnapshot()
-    const { htmlArtifact, audioArtifact, previewArtifact, stage } = makeStageArtifacts(
-      activeSnapshot.swarmId,
-    )
+    const { htmlArtifact, previewArtifact, stage } = makeStageArtifacts(activeSnapshot.swarmId)
     prefsStore.updateStageRuntime(activeSnapshot.swarmId, (cur) => ({ ...cur, open: true }))
     prefsStore.setSwarmActiveTab(activeSnapshot.swarmId, 'stage')
 
@@ -661,62 +700,62 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       </div>,
     )
 
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    expect(getStagePanes(container)).toHaveLength(1)
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
 
-    const audioTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === audioArtifact.id)!
+    const stageTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
+    const audioTab = within(stageTabs).getByRole('tab', { name: /Synth Audio/ })
     await user.click(audioTab)
-    const audioEl = screen.getByTestId('swarm-stage-audio')
+    const audioEl = container.querySelector<HTMLAudioElement>('audio[aria-label="Synth Audio"]')!
     fireEvent.play(audioEl)
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('Playing · Live locked')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'false')
 
-    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Board Tab' }))
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-stage-audio')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    expect(getStagePanes(container)).toHaveLength(1)
+    expect(container.querySelector('audio[aria-label="Synth Audio"]')).toBeInTheDocument()
+    expect(screen.queryByText('Playing · Live locked')).toBeNull()
     expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).playingArtifactId).toBeNull()
-    expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.play(screen.getByTestId('swarm-stage-audio'))
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
+    fireEvent.play(container.querySelector<HTMLAudioElement>('audio[aria-label="Synth Audio"]')!)
+    expect(screen.getByText('Playing · Live locked')).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-stage-audio')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    expect(getStagePanes(container)).toHaveLength(1)
+    expect(container.querySelector('audio[aria-label="Synth Audio"]')).toBeInTheDocument()
+    expect(screen.queryByText('Playing · Live locked')).toBeNull()
     expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).playingArtifactId).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Board' }))
-    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
+    await user.click(screen.getByRole('button', { name: 'Board Tab' }))
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
     expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     const reelRegion = screen.getByRole('region', { name: 'Reel' })
     await user.click(within(reelRegion).getByRole('button', { name: htmlArtifact.title }))
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    const htmlTab = screen.getByTestId('swarm-stage-artifact-tab')
-    expect(htmlTab).toHaveAttribute('data-artifact-id', htmlArtifact.id)
+    expect(getStagePanes(container)).toHaveLength(1)
+    const htmlPanel = screen.getByRole('region', { name: htmlArtifact.title })
+    const htmlTitle = document.getElementById(htmlPanel.getAttribute('aria-labelledby') ?? '')!
+    expect(htmlTitle).toHaveAttribute('data-artifact-id', htmlArtifact.id)
 
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
+    expect(getStagePanes(container)).toHaveLength(1)
 
     await user.click(screen.getByRole('tab', { name: /Stage/ }))
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(getStagePanes(container)).toHaveLength(1)
     const serverTab = await findBoardStageItem(user, previewArtifact.id)
     expect(serverTab).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Board' }))
@@ -728,7 +767,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
   it('syncs open: true when mounting on persisted host=board-tab activeTab=stage and resets compact PiP transform', async () => {
     const pipCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmStagePipWindow.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/pip/SwarmStagePipWindow.module.css'),
       'utf8',
     )
     expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*max-height:/u)
@@ -821,7 +860,9 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     const pipRender = render(
       <SwarmStagePipWindow syncState={syncState} prefsStore={prefsStore} t={t} />,
     )
-    const pipViewport = pipRender.getByTestId('swarm-stage-image-viewport')
+    const pipViewport = pipRender.getByRole('region', {
+      name: 'Zoomable artifact image',
+    }).parentElement!
     expect(pipViewport).toHaveAttribute('data-compact', 'true')
     expect(pipRender.getByLabelText('Canvas zoom controls')).toBeInTheDocument()
     pipRender.unmount()
@@ -830,34 +871,37 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     const boardRender = render(
       <SwarmBoardTab syncState={syncState} prefsStore={prefsStore} t={t} />,
     )
-    const boardViewport = boardRender.getByTestId('swarm-stage-image-viewport')
+    const boardViewport = boardRender.getByRole('region', {
+      name: 'Zoomable artifact image',
+    }).parentElement!
     expect(boardViewport).not.toHaveAttribute('data-compact')
     expect(boardRender.getByLabelText('Canvas zoom controls')).toBeInTheDocument()
 
     const imageCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/StageImageViewport.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/viewers/StageImageViewport.module.css'),
       'utf8',
     )
     expect(imageCss).toMatch(/\.wrap\[data-compact='true'\]/u)
     const stagePaneCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmStagePane.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/SwarmStagePane.module.css'),
       'utf8',
     )
     const stageTabCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/StageTabBar.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/chrome/StageTabBar.module.css'),
       'utf8',
     )
     expect(stagePaneCss).toMatch(/\.panel\s*\{[^}]*min-height:\s*0/u)
     expect(stageTabCss).toMatch(/\.compactBar\s*\{[^}]*flex-wrap:\s*nowrap/u)
     expect(stageTabCss).toMatch(/\.compactTab\s*\{[^}]*min-height:\s*24px/u)
-    expect(boardRender.getByTestId('swarm-stage-browser-toggle')).toBeInTheDocument()
+    expect(boardRender.getByRole('button', { name: 'Rail' })).toBeInTheDocument()
     expect(boardRender.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
 
     boardRender.unmount()
     prefsStore.dispose()
   })
 
-  it('supports horizontal wheel scrolling, dynamic overflow chevrons, and scrollIntoView on active tab changes', () => {
+  it('supports horizontal wheel scrolling, dynamic overflow chevrons, and scrollIntoView on active tab changes', async () => {
+    const user = userEvent.setup()
     const storage = createMemoryStorageAdapter()
     const prefsStore = createUiPreferencesStore({ storage })
     const activeSnapshot = buildActiveSnapshot()
@@ -917,20 +961,20 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
       expect(tablist).not.toHaveAttribute('data-fade-left')
       expect(tablist).toHaveAttribute('data-fade-right', 'true')
-      expect(pipRender.queryByTestId('swarm-stage-tabs-prev')).toBeNull()
-      const nextBtn = pipRender.getByTestId('swarm-stage-tabs-next')
+      expect(pipRender.queryByRole('button', { name: 'Scroll tabs left' })).toBeNull()
+      const nextBtn = pipRender.getByRole('button', { name: 'Scroll tabs right' })
 
       fireEvent.wheel(tablist, { deltaY: 120, deltaX: 0 })
       expect(scrollLeft).toBe(120)
       expect(tablist).toHaveAttribute('data-fade-left', 'true')
       expect(tablist).toHaveAttribute('data-fade-right', 'true')
-      expect(pipRender.getByTestId('swarm-stage-tabs-prev')).toBeInTheDocument()
+      expect(pipRender.getByRole('button', { name: 'Scroll tabs left' })).toBeInTheDocument()
 
-      fireEvent.click(nextBtn)
+      await user.click(nextBtn)
       expect(scrollLeft).toBeGreaterThan(120)
 
-      const tabs = pipRender.getAllByTestId('swarm-stage-artifact-tab')
-      fireEvent.click(tabs[0]!)
+      const tabs = within(tablist).getAllByRole('tab')
+      await user.click(tabs[0]!)
       expect(scrollIntoViewMock).toHaveBeenCalled()
       pipRender.unmount()
     } finally {
@@ -983,10 +1027,12 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       </div>,
     )
 
-    fireEvent.play(screen.getByTestId('swarm-stage-audio'))
+    fireEvent.play(
+      pipView.container.querySelector<HTMLAudioElement>('audio[aria-label="Synth Audio"]')!,
+    )
     expect(prefsStore.getStageRuntime('swarm-iso-a').playingArtifactId).toBe(audioA.id)
 
-    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
+    await user.click(screen.getByRole('button', { name: 'Board Tab' }))
     expect(onDockA).toHaveBeenCalledTimes(1)
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-iso-a')).toBe('board-tab')
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-iso-b')).toBe('pip')
@@ -1007,7 +1053,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     await waitFor(() => {
       expect(prefsStore.getStageRuntime('swarm-iso-a').playingArtifactId).toBeNull()
     })
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
 
     pipView.rerender(
@@ -1021,14 +1067,15 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         <SwarmBoardTab syncState={syncA} prefsStore={prefsStore} t={t} />
       </div>,
     )
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    expect(screen.queryByText('Playing · Live locked')).toBeNull()
     pipView.unmount()
     prefsStore.dispose()
   })
 
-  it('preserves userClosed and non-latest selectedArtifactId across cold reload', () => {
+  it('preserves userClosed and non-latest selectedArtifactId across cold reload', async () => {
+    const user = userEvent.setup()
     const storage = createMemoryStorageAdapter()
     const store1 = createUiPreferencesStore({ storage })
     const activeSnapshot = buildActiveSnapshot()
@@ -1062,12 +1109,11 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         fetchImpl={createHtmlFetchMock()}
       />,
     )
-    const htmlTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === htmlArtifact.id)!
+    const stageTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
+    const htmlTab = within(stageTabs).getByRole('tab', { name: /Canvas Preview/ })
     expect(htmlTab).toHaveAttribute('aria-selected', 'true')
     expect(store2.getStageRuntime(activeSnapshot.swarmId).followLive).toBe(false)
-    fireEvent.click(screen.getByTestId('swarm-stage-pip-close'))
+    await user.click(screen.getByRole('button', { name: 'Close PiP' }))
     unmount()
     store2.dispose()
 
@@ -1085,7 +1131,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
         fetchImpl={createHtmlFetchMock()}
       />,
     )
-    expect(closedView.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    expect(closedView.queryByRole('region', { name: 'PiP' })).toBeNull()
     closedView.unmount()
     store3.dispose()
   })
@@ -1244,28 +1290,29 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       )
 
       const selectArtifactTab = async (artifactId: string): Promise<void> => {
-        if (screen.queryByTestId('swarm-stage-browser-toggle') !== null) {
+        if (screen.queryByRole('button', { name: 'Rail' }) !== null) {
           await selectBoardStageItem(user, artifactId)
           return
         }
-        const tab = hostRender
-          .getAllByTestId('swarm-stage-artifact-tab')
+        const stageTabs = hostRender.getByRole('tablist', { name: 'Staged artifacts' })
+        const tab = within(stageTabs)
+          .getAllByRole('tab')
           .find((el) => el.dataset['artifactId'] === artifactId)!
         await user.click(tab)
       }
 
       await waitFor(() => {
-        expect(hostRender.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+        expect(hostRender.getByRole('region', { name: 'PiP' })).toHaveAttribute(
+          'data-stage-host',
+          'pip',
+        )
       })
 
       await selectArtifactTab(mdArt.id)
-      expect(await screen.findByTestId('dsh-markdown-text')).toHaveTextContent(
-        '# Architecture Overview',
-      )
+      expect(await screen.findByText(/^# Architecture Overview/)).toBeInTheDocument()
 
       await selectArtifactTab(jsonArt.id)
-      const jsonTree = await screen.findByTestId('dsh-json-tree')
-      expect(jsonTree).toHaveTextContent('"replicas":3')
+      expect(await screen.findByText(/"replicas":3/)).toBeInTheDocument()
 
       hostRender.unmount()
 
@@ -1287,30 +1334,30 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       )
 
       await selectArtifactTab(mdArt.id)
-      const fallbackMd = await screen.findByTestId('swarm-stage-markdown')
+      const fallbackMd = await screen.findByRole('article')
       expect(fallbackMd).toHaveTextContent('Architecture Overview')
-      expect(screen.queryByTestId('dsh-markdown-text')).toBeNull()
+      expect(screen.queryByText(/^# Architecture Overview/)).toBeNull()
 
       await selectArtifactTab(jsonArt.id)
-      expect(await screen.findByTestId('swarm-stage-json-raw')).toHaveTextContent(
-        '"service": "swarm"',
-      )
+      expect(await screen.findByText(/"service": "swarm"/)).toBeInTheDocument()
 
       await selectArtifactTab(csvArt.id)
-      const table = await screen.findByTestId('swarm-stage-data-table')
+      const table = await screen.findByRole('table', { name: 'data/metrics.csv' })
       expect(within(table).getByText('Metric, Name')).toBeInTheDocument()
       expect(within(table).getByText('Row "0"')).toBeInTheDocument()
       expect(screen.getByText(/Showing 200 of 205 rows/)).toBeInTheDocument()
 
       await selectArtifactTab(pdfArt.id)
-      expect(await screen.findByTestId('swarm-stage-missing')).toBeInTheDocument()
-      await user.click(screen.getByTestId('swarm-stage-retry'))
-      const pdfFrame = await screen.findByTestId('swarm-stage-pdf-frame')
+      expect(await screen.findByRole('alert')).toHaveTextContent('Artifact file not found')
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+      const pdfPanel = screen.getByRole('region', { name: pdfArt.title })
+      const pdfFrame = await within(pdfPanel).findByTitle(pdfArt.title)
       expect(pdfFrame).not.toHaveAttribute('sandbox')
       expect(pdfFrame.getAttribute('src')).toContain('artifactId=art-pdf')
 
       await selectArtifactTab(mmdArt.id)
-      const mmdFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+      const mmdPanel = screen.getByRole('region', { name: mmdArt.title })
+      const mmdFrame = (await within(mmdPanel).findByTitle(mmdArt.title)) as HTMLIFrameElement
       const postedToMmd: unknown[] = []
       Object.defineProperty(mmdFrame, 'contentWindow', {
         configurable: true,
@@ -1331,12 +1378,12 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
           source: mmdFrame.contentWindow,
         }),
       )
-      expect(await screen.findByTestId('swarm-stage-mermaid-fallback')).toHaveTextContent(
-        'graph TD A-->B',
-      )
+      const mmdFallbackNotice = await within(mmdPanel).findByRole('status')
+      expect(mmdFallbackNotice).toHaveTextContent('graph TD A-->B')
 
       await selectArtifactTab(objArt.id)
-      const objFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+      const objPanel = screen.getByRole('region', { name: objArt.title })
+      const objFrame = (await within(objPanel).findByTitle(objArt.title)) as HTMLIFrameElement
       const postedToObj: unknown[] = []
       Object.defineProperty(objFrame, 'contentWindow', {
         configurable: true,
@@ -1354,7 +1401,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       ])
 
       await selectArtifactTab(stlArt.id)
-      const stlFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+      const stlPanel = screen.getByRole('region', { name: stlArt.title })
+      const stlFrame = (await within(stlPanel).findByTitle(stlArt.title)) as HTMLIFrameElement
       const postedToStl: unknown[] = []
       Object.defineProperty(stlFrame, 'contentWindow', {
         configurable: true,
@@ -1372,7 +1420,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       ])
 
       await selectArtifactTab(htmlArt.id)
-      const htmlFrame = await screen.findByTestId('swarm-stage-iframe')
+      const htmlPanel = screen.getByRole('region', { name: htmlArt.title })
+      const htmlFrame = await within(htmlPanel).findByTitle(htmlArt.title)
       const srcdoc = htmlFrame.getAttribute('srcdoc') ?? ''
       expect(srcdoc).toContain('console.log("ok")')
       expect(srcdoc).not.toContain('console.log("huge")')
@@ -1469,48 +1518,57 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       )
       const { container, rerender } = render(buildSlotTree())
 
-      const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
-      expect(screen.getByTestId('swarm-stage-compact-bar')).toBeInTheDocument()
-      expect(screen.getByTestId('swarm-stage-path')).toHaveTextContent('http://localhost:4173/')
-      expect(screen.getByTestId('swarm-stage-cite')).toBeInTheDocument()
+      const pipWindow = await screen.findByRole('region', { name: 'PiP' })
+      expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
+      expect(within(pipWindow).getByRole('button', { name: 'Refresh' })).toHaveTextContent('↻')
+      expect(within(pipWindow).getByTitle('http://localhost:4173/')).toHaveTextContent(
+        'http://localhost:4173/',
+      )
+      expect(within(pipWindow).getByRole('button', { name: 'Cite' })).toBeInTheDocument()
 
-      await user.click(screen.getByTestId('swarm-stage-switcher-trigger'))
-      expect(screen.getByTestId('swarm-stage-switcher-menu')).toBeInTheDocument()
-      fireEvent.keyDown(document.body, { key: 'Escape' })
-      expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+      const switcherTrigger = within(pipWindow).getByRole('button', {
+        name: 'Quick switch staged artifact',
+      })
+      await user.click(switcherTrigger)
+      expect(
+        screen.getByRole('dialog', { name: 'Quick switch staged artifact' }),
+      ).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
 
-      await user.click(screen.getByTestId('swarm-stage-switcher-trigger'))
-      const items = screen.getAllByTestId('swarm-stage-switcher-item')
+      await user.click(switcherTrigger)
+      const menu = screen.getByRole('dialog', { name: 'Quick switch staged artifact' })
+      const items = getArtifactButtons(menu)
       expect(items).toHaveLength(3)
       await user.click(items.find((el) => el.dataset['artifactId'] === stageData.htmlArtifact.id)!)
-      expect(await screen.findByTestId('swarm-stage-path')).toHaveTextContent('dist/canvas.html')
+      expect(await within(pipWindow).findByTitle('dist/canvas.html')).toHaveTextContent(
+        'dist/canvas.html',
+      )
 
-      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
+      await user.click(within(pipWindow).getByRole('button', { name: 'Maximize PiP' }))
       expect(pipWindow).toHaveAttribute('data-maximized', 'true')
-      expect(screen.getByTestId('swarm-stage-meta-bar')).toBeInTheDocument()
+      expect(within(pipWindow).getByText('Artifact · html')).toBeInTheDocument()
 
-      const cite = screen.getByRole('button', { name: 'Cite' })
+      const cite = within(pipWindow).getByRole('button', { name: 'Cite' })
       cite.focus()
       await user.keyboard('{Enter}')
       expect(pipWindow).not.toHaveAttribute('data-maximized')
       expect(setDraftSpy).toHaveBeenCalledWith('Regarding dist/canvas.html (r1, @api): ')
-      expect(document.activeElement).toBe(container.querySelector('[data-composer-input]'))
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Composer' }))
 
       rerender(buildSlotTree())
-      const previewTab = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === stageData.previewArtifact.id)!
-      await user.click(previewTab)
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      const stageTabs = within(pipWindow).getByRole('tablist', { name: 'Staged artifacts' })
+      await user.click(within(stageTabs).getByRole('tab', { name: /Dev Server/ }))
+      await user.click(within(pipWindow).getByRole('button', { name: 'Cite' }))
       expect(setDraftSpy).toHaveBeenLastCalledWith(
         'Regarding dist/canvas.html (r1, @api): `http://localhost:4173/` (r2, @api) ',
       )
 
       rerender(buildSlotTree())
       const callCountBeforeDuplicate = setDraftSpy.mock.calls.length
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      await user.click(within(pipWindow).getByRole('button', { name: 'Cite' }))
       expect(setDraftSpy.mock.calls.length).toBe(callCountBeforeDuplicate)
-      expect(document.activeElement).toBe(container.querySelector('[data-composer-input]'))
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Composer' }))
       await expectNoA11yViolations(container)
     } finally {
       harness.disposeEffects()
@@ -1631,21 +1689,24 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       )
 
       const view = render(<HostHarness overlay={false} />)
-      const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
+      const pipWindow = await screen.findByRole('region', { name: 'PiP' })
+      expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
       await waitFor(() => {
         expect(pipWindow.style.getPropertyValue('--pip-top')).toBe('208px')
       })
       expect(pipWindow.style.getPropertyValue('--pip-right')).toBe('12px')
       expect(pipWindow).not.toHaveAttribute('data-behind-session-panel')
 
-      await user.click(screen.getByTestId('swarm-stage-pip-minimize'))
-      const pipChip = await screen.findByTestId('swarm-stage-pip-chip')
+      await user.click(within(pipWindow).getByRole('button', { name: 'Minimize PiP' }))
+      const pipChip = await screen.findByRole('region', { name: 'PiP' })
+      expect(pipChip).not.toHaveAttribute('data-stage-host')
       expect(pipChip.style.getPropertyValue('--pip-top')).toBe('208px')
       expect(pipChip.style.getPropertyValue('--pip-right')).toBe('12px')
 
-      await user.click(screen.getByTestId('swarm-stage-pip-expand-chip'))
-      const restoredWindow = await screen.findByTestId('swarm-stage-pip-window')
-      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
+      await user.click(within(pipChip).getByRole('button', { name: 'Restore PiP size' }))
+      const restoredWindow = await screen.findByRole('region', { name: 'PiP' })
+      expect(restoredWindow).toHaveAttribute('data-stage-host', 'pip')
+      await user.click(within(restoredWindow).getByRole('button', { name: 'Maximize PiP' }))
       expect(restoredWindow).toHaveAttribute('data-maximized', 'true')
 
       overlayMounted = true
@@ -1653,7 +1714,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await waitFor(() => {
         expect(restoredWindow).toHaveAttribute('data-behind-session-panel', 'true')
       })
-      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await user.keyboard('{Escape}')
       expect(restoredWindow).toHaveAttribute('data-maximized', 'true')
 
       overlayMounted = false
@@ -1661,7 +1722,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await waitFor(() => {
         expect(restoredWindow).not.toHaveAttribute('data-behind-session-panel')
       })
-      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await user.keyboard('{Escape}')
       expect(restoredWindow).not.toHaveAttribute('data-maximized')
     } finally {
       getBoundingRectSpy.mockRestore()
@@ -1703,9 +1764,9 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
           fetchImpl={createHtmlFetchMock()}
         />,
       )
-      const compactBar = await screen.findByTestId('swarm-stage-compact-bar')
-      const revisionBadge = within(compactBar).getByText('r7')
-      const updatedBadge = within(compactBar).getByText('Updated')
+      const compactInfo = (await screen.findByText('@api')).parentElement!
+      const revisionBadge = within(compactInfo).getByText('r7')
+      const updatedBadge = within(compactInfo).getByText('Updated')
       expect(revisionBadge.className).toMatch(/pill/)
       expect(revisionBadge.className).toMatch(/tabular/)
       expect(revisionBadge.className).toMatch(/compactBadge/)

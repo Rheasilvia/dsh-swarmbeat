@@ -1,0 +1,107 @@
+{
+  "name": "swarm_task",
+  "description": "Track, assign, submit, and review swarm tasks.",
+  "variants": {
+    "coordinator": "Track before add: create (review_policy:independent for formal review), assign Worker owner (omit brief after add; assign actual author to unowned QA), assign_reviewer Verifier (adding a verifier alone grants no review authority), get/list (refreshes stale refs), update/move/reopen.",
+    "worker": "Call get first: update ordinary work to done, or for independent review post results then submit (req: task_id, expected_revision, evidence:[{seq}] or staged {artifact_id, revision}) and @mention reviewer with submission_id (republishes need fresh review; report missing assignments to @coordinator).",
+    "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; notify @coordinator on returned).",
+    "monitor": "Read-only task inspection (get/list).",
+    "narrator": "Read-only task inspection (get/list).",
+    "verifierEvidence": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}])."
+  },
+  "parameters": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "description": "Task op (get returns task/submission/verdict; list filters)."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Task ID."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Thread ID (auto-uses sole thread on create) or filter."
+    },
+    "owner": {
+      "type": "string",
+      "description": "Worker owner or filter."
+    },
+    "state": {
+      "type": "string",
+      "enum": ["todo", "in_progress", "waiting", "review", "done", "blocked"],
+      "description": "Task state or filter."
+    },
+    "title": {
+      "type": "string",
+      "description": "Task title."
+    },
+    "acceptance": {
+      "type": "string",
+      "description": "Acceptance criteria."
+    },
+    "review_policy": {
+      "type": "string",
+      "enum": ["ordinary", "independent"],
+      "description": "Set independent for Verifier review."
+    },
+    "reviewer_id": {
+      "oneOf": [{ "type": "string" }, { "type": "null" }],
+      "description": "Separate Verifier member name (not UUID; null clears; required before submit for independent review)."
+    },
+    "brief": {
+      "type": "string",
+      "description": "Optional assign brief (omit after add)."
+    },
+    "waiting": {
+      "type": "json",
+      "description": "Blocker {reason,provider_type?,provider_id?,missing_input?,source_seq?}|null."
+    },
+    "progress": {
+      "type": "json",
+      "description": "{done,total}|null."
+    },
+    "ref_seq": {
+      "type": "integer",
+      "description": "Board seq."
+    },
+    "expected_revision": {
+      "type": "integer",
+      "description": "Expected rev."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Summary."
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Submit proof refs: post results first and pass [{seq}], or staged [{artifact_id, revision}] from stage_artifact.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "artifact_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "seq": { "type": "integer" }
+        }
+      }
+    },
+    "submission_id": {
+      "type": "string",
+      "description": "Active submission ID."
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["accepted", "returned"],
+      "description": "Verdict decision."
+    },
+    "assignment_version": {
+      "type": "integer",
+      "description": "Reviewer assignment_version from get."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Verdict rationale."
+    }
+  }
+}

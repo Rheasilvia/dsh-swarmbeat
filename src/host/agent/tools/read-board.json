@@ -1,0 +1,57 @@
+{
+  "name": "read_board",
+  "description": "Read swarm board messages or status snapshot (ignore own posts).",
+  "parameters": {
+    "since": {
+      "type": "integer",
+      "description": "Actual highest read seq (never unread head; 0 if lost)."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Max posts."
+    },
+    "seqs": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "description": "Exact seqs to fetch omitted text before waiting (keeps cursor)."
+    },
+    "member": {
+      "type": "string",
+      "description": "Member filter."
+    },
+    "direction": {
+      "type": "string",
+      "enum": ["authored", "addressed", "either"],
+      "description": "Member direction."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"],
+      "description": "Kind filter."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Task ID filter."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Thread ID filter."
+    },
+    "query": {
+      "type": "string",
+      "description": "Substring filter."
+    },
+    "include_delivery": {
+      "type": "boolean",
+      "description": "Include receipts."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Channel filter."
+    },
+    "status": {
+      "type": "boolean",
+      "description": "Return swarm status snapshot (live/waiting/stopped members and subscriptions)."
+    }
+  }
+}

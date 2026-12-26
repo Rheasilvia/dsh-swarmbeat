@@ -778,7 +778,7 @@ describe('fetch + ReadableStream SSE transport', () => {
           t={createClientTranslator('en')}
         />,
       )
-      const img = screen.getByTestId('swarm-stage-image')
+      const img = screen.getByRole('img', { name: 'Hero' })
       expect(img.getAttribute('src')).toBe(
         '/subpath/dsh/api/agy-swarm/stage/content?swarmId=s-sub&artifactId=art-sub-img&v=2',
       )

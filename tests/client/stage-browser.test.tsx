@@ -9,6 +9,12 @@ import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function getArtifactButtons(container: HTMLElement): HTMLElement[] {
+  return within(container)
+    .getAllByRole('button')
+    .filter((el) => el.dataset['artifactId'] !== undefined)
+}
+
 function makeArtifact(
   overrides: Partial<StageArtifactView> & { readonly id: string },
 ): StageArtifactView {
@@ -92,16 +98,16 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    fireEvent.error(screen.getByTestId('swarm-stage-image'))
-    const notice = await screen.findByTestId('swarm-stage-missing')
-    expect(notice).toHaveAttribute('role', 'alert')
+    fireEvent.error(screen.getByRole('img', { name: 'Hero Render' }))
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Artifact file not found')
     expect(notice).toHaveTextContent('renders/hero.png')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    const meta = screen.getByTestId('swarm-stage-meta-bar')
-    expect(within(meta).queryByTestId('swarm-stage-missing-badge')).toBeNull()
-    expect(within(meta).getByTestId('swarm-stage-copy-path')).toBeInTheDocument()
-    await user.click(within(meta).getByTestId('swarm-stage-copy-path'))
+    expect(screen.queryByText('Missing')).toBeNull()
+    const copyPathBtn = screen.getByRole('button', { name: 'Copy path' })
+    expect(copyPathBtn).toBeInTheDocument()
+    await user.click(copyPathBtn)
     expect(writeTextSpy).toHaveBeenCalledWith('renders/hero.png')
 
     rerender(
@@ -117,8 +123,11 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         onReferenceArtifact={vi.fn()}
       />,
     )
-    fireEvent.error(screen.getByTestId('swarm-stage-image'))
-    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent('renders/gone.png')
+    fireEvent.error(screen.getByRole('img', { name: 'Gone Render' }))
+    const gonePanel = screen.getByRole('region', { name: 'Gone Render' })
+    const releasedNotice = await within(gonePanel).findByRole('status')
+    expect(releasedNotice).toHaveTextContent('Workspace released')
+    expect(releasedNotice).toHaveTextContent('renders/gone.png')
 
     rerender(
       <SwarmBoardTab
@@ -133,11 +142,10 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         onReferenceArtifact={vi.fn()}
       />,
     )
-    const metaLocal = screen.getByTestId('swarm-stage-meta-bar')
-    expect(within(metaLocal).queryByTestId('swarm-stage-missing-badge')).toBeNull()
-    expect(within(metaLocal).getByRole('link', { name: 'Open' })).toBeInTheDocument()
-    expect(within(metaLocal).getByTestId('swarm-stage-refresh')).toBeInTheDocument()
-    expect(within(metaLocal).getByTestId('swarm-stage-cite')).toBeInTheDocument()
+    expect(screen.queryByText('Missing')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Open' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cite' })).toBeInTheDocument()
   })
 
   it('includes explicit changes in stage selection unread signatures and ignores legacy fileMissing', async () => {
@@ -174,8 +182,8 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    await user.click(screen.getByTestId('swarm-stage-live-toggle'))
-    expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'false')
+    await user.click(screen.getByRole('button', { name: 'Live' }))
+    expect(screen.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'false')
 
     rerender(
       <SwarmBoardTab
@@ -192,20 +200,15 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         t={createClientTranslator('en')}
       />,
     )
-    const railToggle = screen.getByTestId('swarm-stage-browser-toggle')
+    const railToggle = screen.getByRole('button', { name: 'Rail' })
     await user.click(railToggle)
-    const row1 = screen
-      .getAllByTestId('swarm-stage-browser-item')
-      .find((el) => el.dataset['artifactId'] === 'art-1')!
+    const rail = screen.getByRole('complementary', { name: 'Stage Browser' })
+    const row1 = within(rail).getByRole('button', { name: /Frame A/ })
     expect(row1.dataset['unread']).toBe('true')
 
     await user.click(row1)
     expect(row1.dataset['unread']).toBe('false')
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-browser-item')
-        .find((el) => el.dataset['artifactId'] === 'art-2')!,
-    )
+    await user.click(within(rail).getByRole('button', { name: /Frame B/ }))
 
     rerender(
       <SwarmBoardTab
@@ -222,9 +225,7 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         t={createClientTranslator('en')}
       />,
     )
-    const row1Again = screen
-      .getAllByTestId('swarm-stage-browser-item')
-      .find((el) => el.dataset['artifactId'] === 'art-1')!
+    const row1Again = within(rail).getByRole('button', { name: /Frame A/ })
     expect(row1Again.dataset['unread']).toBe('false')
   })
 
@@ -289,81 +290,66 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     )
 
     expect(screen.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
-    const rail = screen.getByTestId('swarm-stage-browser-rail')
+    const rail = screen.getByRole('complementary', { name: 'Stage Browser' })
     expect(rail).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-browser-toggle')).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
+    expect(screen.getByRole('button', { name: 'Rail' })).toHaveAttribute('aria-expanded', 'true')
 
-    const activeTab = screen.getByTestId('swarm-stage-artifact-tab')
-    expect(activeTab).toHaveAttribute('data-artifact-id', 'web-1')
-    expect(activeTab).toHaveTextContent('App Preview')
+    const stagePanel = screen.getByRole('region', { name: 'App Preview' })
+    const activeTitle = document.getElementById(stagePanel.getAttribute('aria-labelledby') ?? '')!
+    expect(activeTitle).toHaveAttribute('data-artifact-id', 'web-1')
+    expect(activeTitle).toHaveTextContent('App Preview')
 
-    const folderBtns = within(rail).getAllByTestId('swarm-stage-folder-toggle')
-    const turnFolderBtn = folderBtns.find((btn) => btn.textContent?.includes('renders/turn'))!
+    const turnFolderBtn = within(rail).getByRole('button', { name: /renders\/turn/ })
     expect(turnFolderBtn).toHaveAttribute('aria-expanded', 'false')
     await user.click(turnFolderBtn)
     expect(turnFolderBtn).toHaveAttribute('aria-expanded', 'true')
-    const turnItemsInitial = within(rail)
-      .getAllByTestId('swarm-stage-browser-item')
-      .filter((el) => el.dataset['artifactId']?.startsWith('render-'))
+    const turnItemsInitial = getArtifactButtons(rail).filter((el) =>
+      el.dataset['artifactId']?.startsWith('render-'),
+    )
     expect(turnItemsInitial).toHaveLength(8)
     expect(turnItemsInitial[0]?.dataset['artifactId']).toBe('render-10')
 
-    const moreBtn = within(rail).getByTestId('swarm-stage-folder-more')
+    const moreBtn = within(rail).getByRole('button', { name: 'Show 2 more' })
     expect(moreBtn).toHaveTextContent('Show 2 more')
     await user.click(moreBtn)
-    const turnItemsAll = within(rail)
-      .getAllByTestId('swarm-stage-browser-item')
-      .filter((el) => el.dataset['artifactId']?.startsWith('render-'))
+    const turnItemsAll = getArtifactButtons(rail).filter((el) =>
+      el.dataset['artifactId']?.startsWith('render-'),
+    )
     expect(turnItemsAll).toHaveLength(10)
 
     await user.click(within(rail).getByRole('button', { name: /Delivered \(2\)/ }))
-    const deliveredRows = within(rail).getAllByTestId('swarm-stage-browser-item')
+    const deliveredRows = getArtifactButtons(rail)
     expect(deliveredRows).toHaveLength(2)
 
     await user.click(within(rail).getByRole('button', { name: /All \(13\)/ }))
     await user.click(within(rail).getByRole('button', { name: '3D' }))
-    expect(
-      within(rail)
-        .getAllByTestId('swarm-stage-browser-item')
-        .map((el) => el.dataset['artifactId']),
-    ).toEqual(['model-1'])
+    expect(getArtifactButtons(rail).map((el) => el.dataset['artifactId'])).toEqual(['model-1'])
 
     await user.click(within(rail).getByRole('button', { name: 'All' }))
     const searchInput = within(rail).getByRole('searchbox', { name: 'Search artifacts' })
     await user.type(searchInput, '#21')
-    expect(
-      within(rail)
-        .getAllByTestId('swarm-stage-browser-item')
-        .map((el) => el.dataset['artifactId']),
-    ).toEqual(['model-1'])
+    expect(getArtifactButtons(rail).map((el) => el.dataset['artifactId'])).toEqual(['model-1'])
 
     await user.clear(searchInput)
     await user.type(searchInput, 'writer')
-    expect(
-      within(rail)
-        .getAllByTestId('swarm-stage-browser-item')
-        .map((el) => el.dataset['artifactId']),
-    ).toEqual(['doc-1'])
+    expect(getArtifactButtons(rail).map((el) => el.dataset['artifactId'])).toEqual(['doc-1'])
 
     await user.clear(searchInput)
     await user.click(within(rail).getByRole('button', { name: 'Docs' }))
-    await user.click(within(rail).getByTestId('swarm-stage-browser-item'))
-    expect(screen.getByTestId('swarm-stage-counter')).toHaveTextContent('1 / 1')
+    await user.click(within(rail).getByRole('button', { name: /Final Report/ }))
+    expect(screen.getByText('1 / 1')).toBeInTheDocument()
     await user.click(within(rail).getByRole('button', { name: 'All' }))
-    expect(screen.getByTestId('swarm-stage-counter')).toHaveTextContent('12 / 13')
+    expect(screen.getByText('12 / 13')).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-stage-next'))
-    expect(screen.getByTestId('swarm-stage-counter')).toHaveTextContent('13 / 13')
-    await user.click(screen.getByTestId('swarm-stage-next'))
-    expect(screen.getByTestId('swarm-stage-counter')).toHaveTextContent('1 / 13')
-    await user.click(screen.getByTestId('swarm-stage-prev'))
-    expect(screen.getByTestId('swarm-stage-counter')).toHaveTextContent('13 / 13')
+    await user.click(screen.getByRole('button', { name: 'Next artifact' }))
+    expect(screen.getByText('13 / 13')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Next artifact' }))
+    expect(screen.getByText('1 / 13')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Previous artifact' }))
+    expect(screen.getByText('13 / 13')).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
-    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rail' }))
+    expect(screen.queryByRole('complementary', { name: 'Stage Browser' })).toBeNull()
   })
 
   it('auto-collapses into a closeable narrow drawer with Esc dismissal, honors Reel handoff nonce, syncs sibling strip order and scrollIntoView, and passes axe-core', async () => {
@@ -467,55 +453,54 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         />,
       )
 
-      const tailTile = screen.getByTestId('swarm-reel-tail-tile')
+      const tailTile = within(screen.getByRole('region', { name: '交付预览卷' })).getByRole(
+        'button',
+        { name: /打开舞台/ },
+      )
       await user.click(tailTile)
 
-      expect(screen.getByTestId('swarm-stage-browser-rail')).toBeInTheDocument()
-      expect(screen.queryByTestId('swarm-stage-sibling-strip')).toBeNull()
+      expect(screen.getByRole('complementary', { name: '产物浏览器' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '向左滚动同目录' })).toBeNull()
       await expectNoA11yViolations(container)
 
       act(() => {
         for (const notify of callbacks) notify(520)
       })
       expect(paneWidth).toBe(520)
-      const drawer = screen.getByTestId('swarm-stage-browser-rail')
+      const drawer = screen.getByRole('complementary', { name: '产物浏览器' })
       expect(drawer).toHaveAttribute('data-narrow', 'true')
       await expectNoA11yViolations(container)
 
       const outerEscape = vi.fn()
       window.addEventListener('keydown', outerEscape)
-      fireEvent.keyDown(window, { key: 'Escape' })
-      expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('complementary', { name: '产物浏览器' })).toBeNull()
       expect(outerEscape).not.toHaveBeenCalled()
-      expect(document.activeElement).toBe(screen.getByTestId('swarm-stage-browser-toggle'))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '目录' }))
       window.removeEventListener('keydown', outerEscape)
 
-      await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
-      await user.click(screen.getByTestId('swarm-stage-browser-close'))
-      expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+      await user.click(screen.getByRole('button', { name: '目录' }))
+      await user.click(screen.getByRole('button', { name: '关闭产物浏览器' }))
+      expect(screen.queryByRole('complementary', { name: '产物浏览器' })).toBeNull()
 
       act(() => {
         for (const notify of callbacks) notify(960)
       })
-      await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
-      const rail = screen.getByTestId('swarm-stage-browser-rail')
+      await user.click(screen.getByRole('button', { name: '目录' }))
+      const rail = screen.getByRole('complementary', { name: '产物浏览器' })
       const search = within(rail).getByRole('searchbox', { name: '搜索产物' })
       await user.type(search, 'renders/turntable')
-      const railOrder = within(rail)
-        .getAllByTestId('swarm-stage-browser-item')
-        .map((el) => el.dataset['artifactId'])
+      const railOrder = getArtifactButtons(rail).map((el) => el.dataset['artifactId'])
       expect(railOrder).toEqual(['sib-exp', 'sib-new', 'sib-old'])
 
-      await user.click(within(rail).getAllByTestId('swarm-stage-browser-item')[0]!)
-      const strip = screen.getByTestId('swarm-stage-sibling-strip')
-      const stripOrder = within(strip)
-        .getAllByTestId('swarm-stage-sibling-item')
-        .map((el) => el.dataset['artifactId'])
+      await user.click(getArtifactButtons(rail)[0]!)
+      const strip = screen.getByRole('region', { name: 'renders/turntable' })
+      const stripOrder = getArtifactButtons(strip).map((el) => el.dataset['artifactId'])
       expect(stripOrder).toEqual(railOrder)
       expect(scrollIntoViewMock).toHaveBeenCalled()
 
       scrollIntoViewMock.mockClear()
-      await user.click(within(strip).getAllByTestId('swarm-stage-sibling-item')[1]!)
+      await user.click(getArtifactButtons(strip)[1]!)
       expect(scrollIntoViewMock).toHaveBeenCalled()
       await expectNoA11yViolations(container)
     } finally {
@@ -576,59 +561,53 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
-    expect(screen.queryByTestId('swarm-stage-sibling-strip')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-pane')).toHaveAttribute('data-compact', 'true')
+    expect(screen.queryByRole('complementary', { name: 'Stage Browser' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Scroll siblings left' })).toBeNull()
+    expect(container.querySelector('[data-stage-host="pane"]')).toHaveAttribute(
+      'data-compact',
+      'true',
+    )
 
-    const trigger = screen.getByTestId('swarm-stage-switcher-trigger')
+    const trigger = screen.getByRole('button', { name: 'Quick switch staged artifact' })
     await user.click(trigger)
     const menu = screen.getByRole('dialog', { name: 'Quick switch staged artifact' })
-    expect(menu).toHaveAttribute('data-testid', 'swarm-stage-switcher-menu')
-    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(3)
+    expect(getArtifactButtons(menu)).toHaveLength(3)
     expect(within(menu).getByText('renders')).toBeInTheDocument()
     expect(within(menu).getByText('models')).toBeInTheDocument()
     await expectNoA11yViolations(container)
 
     await user.click(within(menu).getByRole('button', { name: /Delivered \(2\)/ }))
-    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(2)
+    expect(getArtifactButtons(menu)).toHaveLength(2)
 
     await user.click(within(menu).getByRole('button', { name: '3D' }))
-    expect(
-      within(menu)
-        .getAllByTestId('swarm-stage-switcher-item')
-        .map((el) => el.dataset['artifactId']),
-    ).toEqual(['pip-3d'])
+    expect(getArtifactButtons(menu).map((el) => el.dataset['artifactId'])).toEqual(['pip-3d'])
 
     await user.click(within(menu).getByRole('button', { name: 'All' }))
     await user.click(within(menu).getByRole('button', { name: /All \(3\)/ }))
     const search = within(menu).getByRole('searchbox', { name: 'Search artifacts' })
     await user.type(search, 'detail')
-    expect(
-      within(menu)
-        .getAllByTestId('swarm-stage-switcher-item')
-        .map((el) => el.dataset['artifactId']),
-    ).toEqual(['pip-img-2'])
+    expect(getArtifactButtons(menu).map((el) => el.dataset['artifactId'])).toEqual(['pip-img-2'])
 
     const outerEscape = vi.fn()
     window.addEventListener('keydown', outerEscape)
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
     expect(outerEscape).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(trigger)
     window.removeEventListener('keydown', outerEscape)
 
     await user.click(trigger)
-    const reopened = screen.getByTestId('swarm-stage-switcher-menu')
-    const heroItem = within(reopened)
-      .getAllByTestId('swarm-stage-switcher-item')
-      .find((el) => el.dataset['artifactId'] === 'pip-img')!
+    const reopened = screen.getByRole('dialog', { name: 'Quick switch staged artifact' })
+    const heroItem = getArtifactButtons(reopened).find(
+      (el) => el.dataset['artifactId'] === 'pip-img',
+    )!
     await user.click(heroItem)
-    expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
-    expect(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'pip-img'),
-    ).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
+    const stageTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
+    expect(within(stageTabs).getByRole('tab', { name: /Hero Shot/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
     prefsStore.dispose()
   })
 
@@ -693,34 +672,27 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    const railA = screen.getByTestId('swarm-stage-browser-rail')
-    const turnFolderA = within(railA)
-      .getAllByTestId('swarm-stage-folder-toggle')
-      .find((btn) => btn.textContent?.includes('renders/turn'))!
+    const railA = screen.getByRole('complementary', { name: 'Stage Browser' })
+    const turnFolderA = within(railA).getByRole('button', { name: /renders\/turn/ })
     expect(turnFolderA).toHaveAttribute('aria-expanded', 'false')
     await user.click(turnFolderA)
-    await user.click(within(railA).getByTestId('swarm-stage-folder-more'))
+    await user.click(within(railA).getByRole('button', { name: 'Show 2 more' }))
     expect(
-      within(railA)
-        .getAllByTestId('swarm-stage-browser-item')
-        .filter((el) => el.dataset['artifactId']?.startsWith('Alpha-r-')),
+      getArtifactButtons(railA).filter((el) => el.dataset['artifactId']?.startsWith('Alpha-r-')),
     ).toHaveLength(10)
 
     await user.click(within(railA).getByRole('button', { name: /Delivered \(2\)/ }))
     await user.click(within(railA).getByRole('button', { name: 'Docs' }))
     const searchA = within(railA).getByRole('searchbox', { name: 'Search artifacts' })
     await user.type(searchA, 'Alpha')
-    expect(within(railA).getAllByTestId('swarm-stage-browser-item')).toHaveLength(1)
+    expect(getArtifactButtons(railA)).toHaveLength(1)
 
-    await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
-    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rail' }))
+    expect(screen.queryByRole('complementary', { name: 'Stage Browser' })).toBeNull()
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await user.click(screen.getByRole('tab', { name: 'Stage' }))
-    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-browser-toggle')).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    )
+    expect(screen.queryByRole('complementary', { name: 'Stage Browser' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rail' })).toHaveAttribute('aria-expanded', 'false')
 
     rerender(
       <SwarmBoardTab
@@ -734,7 +706,7 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    const railB = screen.getByTestId('swarm-stage-browser-rail')
+    const railB = screen.getByRole('complementary', { name: 'Stage Browser' })
     expect(within(railB).getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue('')
     expect(within(railB).getByRole('button', { name: /All \(13\)/ })).toHaveAttribute(
       'aria-pressed',
@@ -744,17 +716,13 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       'aria-pressed',
       'true',
     )
-    const turnFolderB = within(railB)
-      .getAllByTestId('swarm-stage-folder-toggle')
-      .find((btn) => btn.textContent?.includes('renders/turn'))!
+    const turnFolderB = within(railB).getByRole('button', { name: /renders\/turn/ })
     expect(turnFolderB).toHaveAttribute('aria-expanded', 'false')
     await user.click(turnFolderB)
     expect(
-      within(railB)
-        .getAllByTestId('swarm-stage-browser-item')
-        .filter((el) => el.dataset['artifactId']?.startsWith('Beta-r-')),
+      getArtifactButtons(railB).filter((el) => el.dataset['artifactId']?.startsWith('Beta-r-')),
     ).toHaveLength(8)
-    expect(within(railB).getByTestId('swarm-stage-folder-more')).toHaveTextContent('Show 2 more')
+    expect(within(railB).getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument()
 
     rerender(
       <SwarmBoardTab
@@ -768,9 +736,9 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
-    await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
-    const railARevisited = screen.getByTestId('swarm-stage-browser-rail')
+    expect(screen.queryByRole('complementary', { name: 'Stage Browser' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rail' }))
+    const railARevisited = screen.getByRole('complementary', { name: 'Stage Browser' })
     expect(within(railARevisited).getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue(
       '',
     )

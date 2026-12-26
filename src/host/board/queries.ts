@@ -9,17 +9,17 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
-import { addressText } from './validation.ts'
-import { fitMessages, fitMessagesNewest } from './fs-store.ts'
+import { fitMessages, fitMessagesNewest } from '@host/persistence'
+import { addressText } from './roster/validation.ts'
 import {
   postsFromMessages,
   type BoardReadView,
   type ReadBoardOptions,
   type ReadBoardResult,
 } from './types.ts'
-import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
-import type { BoardReceiptStore } from './receipts.ts'
-import { copyDefined } from './roster-hydration.ts'
+import { channelsForMemberAt, isChannelActiveAt } from './messaging/channels.ts'
+import type { BoardReceiptStore } from './messaging/receipts.ts'
+import { copyDefined } from './roster/hydration.ts'
 import { matchesBoardSearchFilter, validateReadBoardFilters } from './search.ts'
 
 export function decorateBoardMessage(
@@ -81,51 +81,50 @@ export function visibleMessagesForMember(
   const { records, membersMap, channelsMap } = state
   const view = options.channel ?? ''
   const allPosts = postsFromMessages(records)
+  let filtered: readonly BoardPostRecord[]
   if (view === '*') {
-    return allPosts.map((msg) => decorateBoardMessage(state, msg))
-  }
-  if (view.length > 0) {
+    filtered = allPosts
+  } else if (view.length > 0) {
     const targetChannel = view.toLowerCase()
-    return allPosts
-      .filter((msg) => (msg.channel ?? 'main') === targetChannel)
-      .map((msg) => decorateBoardMessage(state, msg))
+    filtered = allPosts.filter((msg) => (msg.channel ?? 'main') === targetChannel)
+  } else {
+    const member =
+      typeof memberOrName === 'string'
+        ? (membersMap.get(memberOrName.toLowerCase()) ?? null)
+        : memberOrName
+    if (member === null) return []
+    if (seesAllChannels(member)) {
+      filtered = allPosts
+    } else {
+      const parsedCache = new Map<number, ParsedMentions>()
+      const memberNames = [...membersMap.keys()]
+      filtered = allPosts.filter((msg) => {
+        const ch = msg.channel ?? 'main'
+        if (ch === 'main' || msg.agent === member.name) return true
+        const seq = Number(msg.seq) || 0
+        const subscribed = new Set(channelsForMemberAt(records, member, seq))
+        if (subscribed.has('*') || subscribed.has(ch)) return true
+        let parsed = parsedCache.get(seq)
+        if (parsed === undefined) {
+          parsed = parseMentions(addressText(msg), {
+            roster: memberNames,
+            channels: channelsMap.keys(),
+            acceptUnknownChannels: true,
+          })
+          parsedCache.set(seq, parsed)
+        }
+        if (addressesMember(parsed, member)) return true
+        const activeParsed: ParsedMentions = {
+          ...parsed,
+          channels: parsed.channels.filter((chName) =>
+            isChannelActiveAt(records, channelsMap, chName, seq),
+          ),
+        }
+        return addressesChannel(activeParsed, { ...member, channels: [...subscribed] })
+      })
+    }
   }
-  const member =
-    typeof memberOrName === 'string'
-      ? (membersMap.get(memberOrName.toLowerCase()) ?? null)
-      : memberOrName
-  if (member === null) return []
-  if (seesAllChannels(member)) {
-    return allPosts.map((msg) => decorateBoardMessage(state, msg))
-  }
-  const parsedCache = new Map<number, ParsedMentions>()
-  const memberNames = [...membersMap.keys()]
-  return allPosts
-    .filter((msg) => {
-      const ch = msg.channel ?? 'main'
-      if (ch === 'main' || msg.agent === member.name) return true
-      const seq = Number(msg.seq) || 0
-      const subscribed = new Set(channelsForMemberAt(records, member, seq))
-      if (subscribed.has('*') || subscribed.has(ch)) return true
-      let parsed = parsedCache.get(seq)
-      if (parsed === undefined) {
-        parsed = parseMentions(addressText(msg), {
-          roster: memberNames,
-          channels: channelsMap.keys(),
-          acceptUnknownChannels: true,
-        })
-        parsedCache.set(seq, parsed)
-      }
-      if (addressesMember(parsed, member)) return true
-      const activeParsed: ParsedMentions = {
-        ...parsed,
-        channels: parsed.channels.filter((chName) =>
-          isChannelActiveAt(records, channelsMap, chName, seq),
-        ),
-      }
-      return addressesChannel(activeParsed, { ...member, channels: [...subscribed] })
-    })
-    .map((msg) => decorateBoardMessage(state, msg))
+  return filtered.map((msg) => decorateBoardMessage(state, msg))
 }
 
 export function messageConcernsMember(
@@ -207,13 +206,13 @@ function formatCutNote(
     mode !== 'seqs' && channelView.length > 0
       ? ` Pass channel ${JSON.stringify(channelView)} again.`
       : ''
-  if (mode === 'oldest') {
-    return `Only the oldest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read on with since=${String(tailFromSeq)}.${suffix}`
-  }
-  if (mode === 'newest') {
-    return `Only the newest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read older ones with since.${suffix}`
-  }
-  return `Only ${String(returnedCount)} of ${String(chosenCount)} messages asked for fit in the output; ask for the rest by seqs.${suffix}`
+  const detail =
+    mode === 'oldest'
+      ? `the oldest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read on with since=${String(tailFromSeq)}.`
+      : mode === 'newest'
+        ? `the newest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read older ones with since.`
+        : `${String(returnedCount)} of ${String(chosenCount)} messages asked for fit in the output; ask for the rest by seqs.`
+  return `Only ${detail}${suffix}`
 }
 
 export function readMemberBoard(

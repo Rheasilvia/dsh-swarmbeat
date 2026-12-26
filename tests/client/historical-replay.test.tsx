@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SwarmGraphPanel } from '@client/ui'
 import type { BoardEventRecord, DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
@@ -9,6 +10,7 @@ afterEach(() => cleanup())
 
 describe('Ticket 11 historical cut bar and graph replay UI', () => {
   it('shows Viewing #N of M, Return to Live, Incomplete history, preserves cursor on live append, and passes axe', async () => {
+    const user = userEvent.setup()
     const t = createClientTranslator('en')
     const ts = '2026-12-23T12:00:00.000Z'
     const snapshot: SwarmProjectionSnapshot = {
@@ -120,17 +122,16 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
       />,
     )
 
-    expect(screen.queryByTestId('swarm-historical-cut-bar')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
 
-    const scrubber = screen.getByTestId('swarm-graph-scrubber')
+    const scrubber = screen.getByRole('slider', { name: 'Timeline scrubber' })
     fireEvent.change(scrubber, { target: { value: '1' } })
 
-    const cutBar = screen.getByTestId('swarm-historical-cut-bar')
+    const cutBar = screen.getByRole('status')
     expect(cutBar.textContent).toContain('#1')
     expect(cutBar.textContent).toContain('2')
-    expect(screen.getAllByTestId('swarm-graph-live')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-graph-live')).toHaveTextContent(/return to live/i)
-    expect(screen.getByTestId('swarm-graph-live')).not.toHaveTextContent(/^live$/i)
+    expect(screen.getAllByRole('button', { name: /return to live/i })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /^live$/i })).toBeNull()
 
     const appendedMessages: DecoratedBoardMessage[] = [
       ...messages,
@@ -152,13 +153,15 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
         t={t}
       />,
     )
-    expect((screen.getByTestId('swarm-graph-scrubber') as HTMLInputElement).value).toBe('1')
-    expect(screen.getByTestId('swarm-historical-cut-bar').textContent).toContain('3')
+    expect(
+      (screen.getByRole('slider', { name: 'Timeline scrubber' }) as HTMLInputElement).value,
+    ).toBe('1')
+    expect(screen.getByRole('status').textContent).toContain('3')
 
     await expectNoA11yViolations(container)
 
-    fireEvent.click(screen.getByRole('button', { name: /return to live/i }))
-    expect(screen.queryByTestId('swarm-historical-cut-bar')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /return to live/i }))
+    expect(screen.queryByRole('status')).toBeNull()
 
     rerender(
       <SwarmGraphPanel
@@ -169,8 +172,10 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
         t={t}
       />,
     )
-    fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '1' } })
-    expect(screen.getByTestId('swarm-historical-cut-bar').textContent).toMatch(/incomplete/i)
+    fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
+      target: { value: '1' },
+    })
+    expect(screen.getByRole('status').textContent).toMatch(/incomplete/i)
   })
 
   it('paginates across hasMore history responses and flags incomplete if truncation persists', async () => {
@@ -242,11 +247,13 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
         t={t}
       />,
     )
-    fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '1' } })
-    await screen.findByTestId('swarm-historical-cut-bar')
+    fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
+      target: { value: '1' },
+    })
+    await screen.findByRole('status')
     await waitFor(() => {
       expect(calls.some((u) => u.includes('afterEventSeq=1'))).toBe(true)
-      expect(screen.getByTestId('swarm-historical-cut-bar').textContent).not.toMatch(/incomplete/i)
+      expect(screen.getByRole('status').textContent).not.toMatch(/incomplete/i)
     })
   })
 })

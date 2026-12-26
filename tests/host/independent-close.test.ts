@@ -143,8 +143,9 @@ it('blocks closure of an orphaned independent task despite other done tasks and 
   expect(reloaded.board.posts().some((p) => p.text.startsWith('[done]'))).toBe(false)
 })
 
-it('reports each lost approval on a coordinator republish even for unchanged bytes', async () => {
-  const { swarm, assign, task, submit, decide, finish, get, publish } = await market()
+it('preserves approval on unchanged title repeat and reports each lost approval on changed bytes', async () => {
+  const { swarm, assign, task, submit, decide, finish, get, publish, workspaceRoot } =
+    await market()
   await assign()
   await task('create', {
     id: 'page',
@@ -159,6 +160,18 @@ it('reports each lost approval on a coordinator republish even for unchanged byt
     await submit([original], id)
     await decide('accepted', id)
   }
+  const titleOnly = await swarm.executeTool('coordinator', 'stage_artifact', {
+    path: 'report.html',
+    title: 'Final version',
+  })
+  expect(titleOnly).toMatchObject({
+    artifactId: original.artifact_id,
+    revision: original.revision,
+    unchanged: true,
+  })
+  expect(titleOnly).not.toHaveProperty('invalidatedTaskIds')
+  expect(get().accepted_submission_id).not.toBeNull()
+  writeFileSync(join(workspaceRoot, 'report.html'), 'v2-changed')
   const updated = await swarm.executeTool('coordinator', 'stage_artifact', {
     path: 'report.html',
     title: 'Final version',
@@ -214,6 +227,8 @@ it('requires current independent acceptance and rechecks disk content at the clo
   await submit([final])
   await decide()
   await publish('v2')
+  expect(get().state).toBe('done')
+  await publish('v2-modified')
   await expect(finish()).rejects.toThrow(/qa.*submit/i)
   await submit([await publish('v3')])
   await decide()

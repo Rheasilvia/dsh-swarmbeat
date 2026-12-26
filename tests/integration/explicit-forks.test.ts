@@ -1537,7 +1537,6 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         name: 'batch',
         tasks: ['slice A', 'slice B', 'slice C'],
         fork: 'racer',
-        model: 'mock-backup',
         brief: 'parallel hypothesis test',
       },
       rootExec,

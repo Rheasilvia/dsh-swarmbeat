@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { DshAgentAdapter, type DshAdapterRuntime, type DshAgentAdapterOptions } from '@host/adapter'
+import { HostIoService } from '@host/persistence'
 import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
@@ -10,23 +11,28 @@ import {
   type SwarmVolatilePluginConfig,
   type SwarmVolatileRef,
 } from './config.ts'
+import { registerSwarmHttpRoutes, type SwarmHttpRouteOptions } from './http/index.ts'
 import {
-  registerSwarmHttpRoutes,
-  type SwarmHttpRouteOptions,
-  type SwarmLookupProvider,
-} from './http-api.ts'
-import { AgySwarmService } from './service.ts'
+  buildSwarmToolsForMember,
+  type BuildSwarmToolsOptions,
+  type MemberToolSet,
+} from './plugins/definitions.ts'
+import { AgySwarmService, type SwarmLookupProvider } from './service/index.ts'
 
 export {
   AgySwarmService,
+  buildSwarmToolsForMember,
   DshAgentAdapter,
+  HostIoService,
   readSwarmPluginConfig,
   registerSwarmHttpRoutes,
   resolveSwarmRootDir,
 }
 export type {
+  BuildSwarmToolsOptions,
   DshAdapterRuntime,
   DshAgentAdapterOptions,
+  MemberToolSet,
   SwarmHttpRouteOptions,
   SwarmLookupProvider,
   SwarmPluginConfig,
@@ -39,6 +45,11 @@ export type {
 export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
-export function apply(ctx: Context, config: SwarmPluginConfigSource): void {
-  ctx.plugin(AgySwarmService, config)
+export async function apply(ctx: Context, config: SwarmPluginConfigSource): Promise<void> {
+  await ctx.plugin(HostIoService)
+  await ctx.plugin(AgySwarmService, config)
+  await ctx.inject(['agySwarm'], (scope) => {
+    const disposeRoutes = registerSwarmHttpRoutes(scope, scope.agySwarm)
+    scope.effect(() => disposeRoutes)
+  })
 }

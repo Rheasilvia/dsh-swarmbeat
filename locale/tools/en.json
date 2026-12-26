@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SwarmBeat tools",
-    "description": "Registers the swarm, post_message, read_board, swarm_wait, and stage_artifact tools."
+    "description": "Registers the swarm, swarm_thread, swarm_task, post_message, read_board, swarm_wait, and stage_artifact tools."
   }
 }

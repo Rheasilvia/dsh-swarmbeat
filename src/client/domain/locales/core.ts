@@ -1,6 +1,5 @@
 export const CORE_LOCALE_ENTRIES = [
   ['section.title', 'Swarm 协同', 'Swarm'],
-  ['section.emptyTitle', '尚未激活 Swarm', 'No active swarm'],
   [
     'section.emptyHint',
     '运行 /swarmit [目标] 以开启多智能体协同消息板。',
@@ -215,7 +214,6 @@ export const CORE_LOCALE_ENTRIES = [
   ['stage.tabsLabel', '舞台产物标签', 'Staged artifacts'],
   ['stage.scrollTabsLeft', '向左滚动标签', 'Scroll tabs left'],
   ['stage.scrollTabsRight', '向右滚动标签', 'Scroll tabs right'],
-  ['stage.pathLabel', '路径', 'Path'],
   ['stage.loading', '正在加载产物…', 'Loading artifact…'],
   ['stage.missing', '未找到产物文件', 'Artifact file not found'],
   ['stage.loadError', '产物加载失败', 'Failed to load artifact'],

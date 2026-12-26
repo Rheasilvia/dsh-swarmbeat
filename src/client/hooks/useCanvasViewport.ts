@@ -21,9 +21,9 @@ import {
   type CanvasZoomControlsState,
   type Point2D,
   type ViewBoxRect,
-} from '@client/domain/canvas-viewport'
+} from '@client/domain/viewport'
 
-export type { CanvasViewport, CanvasZoomControlsState } from '@client/domain/canvas-viewport'
+export type { CanvasViewport, CanvasZoomControlsState } from '@client/domain/viewport'
 
 const PAN_THRESHOLD_PX = 4
 const EMPTY_DRAG_OFFSETS: Readonly<Record<string, Point2D>> = {}

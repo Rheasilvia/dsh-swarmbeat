@@ -1,7 +1,7 @@
 .cardRow {
   gap: 6px;
   margin: 4px 0;
-  padding: 8px 10px;
+  padding: 4px 10px;
   border-radius: var(--swarm-radius-md);
   border: 1px solid var(--swarm-border-2);
   background: var(--swarm-surface-1);
@@ -13,7 +13,8 @@
 .rowButton {
   gap: 8px;
   width: 100%;
-  padding: 0;
+  min-height: 24px;
+  padding: 4px 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -54,17 +55,17 @@
 .cardRow[data-state='ok'] .cardState,
 .cardRow[data-state='done'] .cardState {
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .cardRow[data-state='error'] .cardState {
-  color: var(--swarm-error);
+  color: var(--swarm-error-label);
 }
 
 .cardRow[data-state='running'] .cardState,
 .cardRow[data-state='preparing'] .cardState {
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .detailsPre {

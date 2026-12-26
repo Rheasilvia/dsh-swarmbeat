@@ -1,10 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { StageArtifactView, SwarmMemberView, TaskBoardSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
-import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
-import { cx } from '@client/components/class-names'
+import { resolveSwarmDisplayTitle } from '@client/domain/surface'
+import type { SessionTokenUsageSnapshot } from '@client/domain/usage'
+import { cx } from '@client/components/cx'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
@@ -16,16 +16,17 @@ import {
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
 import { renderSyncFallback } from './BoardSyncFallback.tsx'
-import { BoardViewProvider } from './BoardViewContext.tsx'
+import { BoardViewProvider, toStagePaneModel } from './BoardViewContext.tsx'
 import { StallDisclosurePanel, StallHeaderTrigger } from './StallBanner.tsx'
 import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
-import { SwarmMembersPane } from './SwarmMembersPane.tsx'
-import { SwarmOverviewPane } from './SwarmOverviewPane.tsx'
-import { SwarmStagePane, type StageDocumentRenderers } from './SwarmStagePane.tsx'
-import { useBoardTasks } from './useBoardTasks.ts'
+import { SwarmMembersPane } from '@client/features/overview/SwarmMembersPane'
+import { SwarmOverviewPane } from '@client/features/overview/SwarmOverviewPane'
+import { SwarmStagePane, type StageDocumentRenderers } from '@client/features/stage/SwarmStagePane'
+import { useBoardTasks } from '@client/features/overview/useHostTasks'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
 import { useSyncBannerText } from './useReconnectBannerGrace.ts'
+import { resolveRovingTabIndex } from './reducer.ts'
 
 export type { SwarmBoardViewTab }
 
@@ -123,20 +124,10 @@ function SwarmBoardReadyView({
   }, [activeTab, onOverviewActiveChange])
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void {
-    let nextIndex: number | null = null
-    if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex + 1) % SWARM_BOARD_VIEW_TABS.length
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex - 1 + SWARM_BOARD_VIEW_TABS.length) % SWARM_BOARD_VIEW_TABS.length
-    } else if (event.key === 'Home') {
-      nextIndex = 0
-    } else if (event.key === 'End') {
-      nextIndex = SWARM_BOARD_VIEW_TABS.length - 1
-    }
-    if (nextIndex === null) return
-    event.preventDefault()
-    const targetTab = SWARM_BOARD_VIEW_TABS[nextIndex]
+    const nextIndex = resolveRovingTabIndex(event.key, currentIndex, SWARM_BOARD_VIEW_TABS.length)
+    const targetTab = nextIndex !== null ? SWARM_BOARD_VIEW_TABS[nextIndex] : undefined
     if (targetTab === undefined) return
+    event.preventDefault()
     selectTab(targetTab)
     tabRefs.current[targetTab]?.focus()
   }
@@ -154,6 +145,7 @@ function SwarmBoardReadyView({
 
   const syncBannerText = useSyncBannerText(syncState, snapshot.swarmId, t)
 
+  const stageModel = useMemo(() => toStagePaneModel(state, actions), [actions, state])
   const panelClass = cx(primitives['col'], primitives['grow'], css['panel'])
   const scrollClass = cx(primitives['grow'], css['panelScroll'])
 
@@ -215,7 +207,6 @@ function SwarmBoardReadyView({
         {syncBannerText !== null ? (
           <output
             className={cx(primitives['row'], primitives['shrink0'], css['syncBanner'])}
-            data-testid="swarm-board-sync-banner"
             data-stream={syncState.stream.status}
             data-degraded={syncState.stream.degraded ? 'true' : 'false'}
           >
@@ -262,7 +253,6 @@ function SwarmBoardReadyView({
                 id={`${baseId}-tab-${tabId}`}
                 type="button"
                 role="tab"
-                aria-label={label}
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel-${tabId}`}
                 tabIndex={selected ? 0 : -1}
@@ -277,7 +267,7 @@ function SwarmBoardReadyView({
               >
                 <span>{label}</span>
                 {count !== null ? (
-                  <span className={cx(primitives['tabular'], css['tabCount'])}>
+                  <span aria-hidden="true" className={cx(primitives['tabular'], css['tabCount'])}>
                     {String(count)}
                   </span>
                 ) : null}
@@ -296,6 +286,8 @@ function SwarmBoardReadyView({
           {activeTab === 'overview' ? (
             <div className={scrollClass}>
               <SwarmOverviewPane
+                state={state}
+                actions={actions}
                 t={t}
                 tasks={tasks}
                 {...(fetchImpl !== undefined ? { fetchImpl } : {})}
@@ -341,6 +333,7 @@ function SwarmBoardReadyView({
               >
                 <SwarmStagePane
                   t={t}
+                  stageModel={stageModel}
                   onPopOutToPip={actions.popOutStageToPip}
                   onReferenceArtifact={onReferenceArtifact}
                   {...(fetchImpl !== undefined ? { fetchImpl } : {})}
@@ -388,7 +381,12 @@ function SwarmBoardReadyView({
         >
           {activeTab === 'members' ? (
             <div className={scrollClass}>
-              <SwarmMembersPane t={t} />
+              <SwarmMembersPane
+                snapshot={state.snapshot}
+                latestPostByAgent={state.latestPostByAgent}
+                onOpenWorkerChat={actions.onOpenWorkerChat}
+                t={t}
+              />
             </div>
           ) : null}
         </div>

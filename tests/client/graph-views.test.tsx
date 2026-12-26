@@ -14,9 +14,82 @@ function parseSvgViewBox(svg: Element): [number, number, number, number] {
   return [parts[0]!, parts[1]!, parts[2]!, parts[3]!]
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+}
+
+function getGraphNode(name: string): HTMLElement {
+  return screen.getByRole('graphics-symbol', {
+    name: new RegExp(`^@${escapeRegExp(name)} \\(`, 'u'),
+  })
+}
+
+function queryGraphNode(name: string): HTMLElement | null {
+  return screen.queryByRole('graphics-symbol', {
+    name: new RegExp(`^@${escapeRegExp(name)} \\(`, 'u'),
+  })
+}
+
+function findGraphNode(name: string): Promise<HTMLElement> {
+  return screen.findByRole('graphics-symbol', {
+    name: new RegExp(`^@${escapeRegExp(name)} \\(`, 'u'),
+  })
+}
+
+function getGraphEdge(from: string, to: string): HTMLElement {
+  return screen.getByRole('graphics-symbol', {
+    name: new RegExp(`: @${escapeRegExp(from)} -> @${escapeRegExp(to)} \\(`, 'u'),
+  })
+}
+
+function queryGraphEdge(from: string, to: string): HTMLElement | null {
+  return screen.queryByRole('graphics-symbol', {
+    name: new RegExp(`: @${escapeRegExp(from)} -> @${escapeRegExp(to)} \\(`, 'u'),
+  })
+}
+
+function getHiveCoordinator(): HTMLElement {
+  return screen.getByRole('graphics-symbol', { name: /\(Coordinator,/u })
+}
+
+function getHiveGroup(title: string): HTMLElement {
+  return screen.getByRole('graphics-symbol', {
+    name: new RegExp(`^Workstream group: ${escapeRegExp(title)} \\(`, 'u'),
+  })
+}
+
+function queryHiveGroup(title: string): HTMLElement | null {
+  return screen.queryByRole('graphics-symbol', {
+    name: new RegExp(`^Workstream group: ${escapeRegExp(title)} \\(`, 'u'),
+  })
+}
+
+function findHiveGroup(title: string): Promise<HTMLElement> {
+  return screen.findByRole('graphics-symbol', {
+    name: new RegExp(`^Workstream group: ${escapeRegExp(title)} \\(`, 'u'),
+  })
+}
+
+function getLiveButton(): HTMLElement {
+  return screen.getByRole('button', { name: /^(?:Live|Return to Live)$/u })
+}
+
+function getGraphStats(): HTMLElement {
+  return screen.getByText(/posts over/u)
+}
+
+function setupFakeTimerUser() {
+  vi.useFakeTimers()
+  vi.stubGlobal('jest', {
+    advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms),
+  })
+  return userEvent.setup({ delay: null })
+}
+
 describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', () => {
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -27,7 +100,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     const { container, rerender } = render(
       <SwarmGraphPanel {...props} messages={messages.slice(0, 1)} />,
     )
-    const api = screen.getByTestId('swarm-graph-edge-coordinator-api')
+    const api = getGraphEdge('coordinator', 'api')
     const first = api.querySelector('[data-signal="head"]')
     expect(first).toBeInTheDocument()
     api.focus()
@@ -44,9 +117,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(api.querySelector('[data-signal="head"]')).toBe(second)
     rerender(<SwarmGraphPanel {...props} messages={messages.slice(0, 3)} />)
     expect(api.querySelector('[data-signal="head"]')).toBeNull()
-    const reply = screen.getByTestId('swarm-graph-edge-api-coordinator')
+    const reply = getGraphEdge('api', 'coordinator')
     expect(reply.querySelector('[data-signal="edge"]')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#2 @coordinator')
+    expect(screen.getByText('#2 @coordinator')).toBeInTheDocument()
     await expectNoA11yViolations(container)
   })
 
@@ -64,7 +137,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     }
     const { container, rerender } = render(<SwarmGraphPanel {...props} messages={[broadcast]} />)
     expect(container.querySelector('[data-signal="edge"]')).toBeNull()
-    await user.click(screen.getByTestId('swarm-graph-expand-all'))
+    await user.click(screen.getByRole('switch', { name: 'Expand @all' }))
     expect(container.querySelectorAll('[data-kind="all"] [data-signal="edge"]')).toHaveLength(3)
     const system = {
       ...broadcast,
@@ -77,8 +150,8 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(container.querySelector('[data-signal]')).toBeNull()
   })
 
-  it('keeps playback signals on the replay cursor across pause, seek and speed changes', () => {
-    vi.useFakeTimers()
+  it('keeps playback signals on the replay cursor across pause, seek and speed changes', async () => {
+    const user = setupFakeTimerUser()
     const { snapshot, graph, messages } = SWARM_SCENARIO_FIXTURES.default
     render(
       <SwarmGraphPanel
@@ -90,38 +163,39 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     )
     const canvas = screen.getByLabelText('Swarm mention topology graph')
     const speed = screen.getByRole('combobox', { name: 'Playback speed' })
-    const play = () => fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
-    play()
+    const scrubber = screen.getByRole('slider', { name: 'Timeline scrubber' })
+    const play = () => user.click(screen.getByRole('button', { name: 'Play replay' }))
+    await play()
     expect(canvas.querySelector('[data-signal]')).toBeNull()
     act(() => {
       vi.advanceTimersByTime(900)
     })
     const head = canvas.querySelector('[data-signal="head"]')
     expect(head).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Pause replay' }))
+    await user.click(screen.getByRole('button', { name: 'Pause replay' }))
     expect(canvas).toHaveAttribute('data-paused')
     act(() => {
       vi.advanceTimersByTime(2000)
     })
     expect(canvas.querySelector('[data-signal="head"]')).toBe(head)
-    play()
+    await play()
     expect(canvas).not.toHaveAttribute('data-paused')
     expect(canvas.querySelector('[data-signal="head"]')).toBe(head)
-    fireEvent.change(speed, { target: { value: '2' } })
+    await user.selectOptions(speed, '2')
     act(() => {
       vi.advanceTimersByTime(450)
     })
     expect(canvas.querySelectorAll('[data-signal="head"]')).toHaveLength(2)
-    fireEvent.change(speed, { target: { value: '4' } })
+    await user.selectOptions(speed, '4')
     expect(canvas).toHaveAttribute('data-fast')
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '6' } })
+    fireEvent.change(scrubber, { target: { value: '6' } })
     expect(canvas.querySelector('[data-signal="edge"]')).toBeNull()
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
+    fireEvent.change(scrubber, { target: { value: '1' } })
     expect(canvas).not.toHaveAttribute('data-paused')
     expect(canvas).not.toHaveAttribute('data-fast')
     expect(canvas).toHaveStyle({ '--signal-duration': '900ms' })
     expect(canvas.querySelector('[data-signal="head"]')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('swarm-graph-live'))
+    await user.click(screen.getByRole('button', { name: 'Return to Live' }))
     expect(canvas).not.toHaveAttribute('data-paused')
     expect(canvas).not.toHaveAttribute('data-fast')
     expect(canvas).toHaveStyle({ '--signal-duration': '900ms' })
@@ -142,7 +216,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     expect(screen.getByLabelText('Swarm mention topology graph')).toBeInTheDocument()
 
-    const edge = screen.getByTestId('swarm-graph-edge-coordinator-api')
+    const edge = getGraphEdge('coordinator', 'api')
     expect(edge).toHaveAttribute('role', 'graphics-symbol')
     expect(edge).toHaveAttribute('tabindex', '0')
     expect(edge).not.toHaveAttribute('data-selected', 'true')
@@ -152,7 +226,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     await user.keyboard('{Enter}')
     expect(edge).toHaveAttribute('data-selected', 'true')
     expect(edge).toHaveAttribute('aria-current', 'true')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#2 @coordinator')
+    expect(screen.getByText('#2 @coordinator')).toBeInTheDocument()
 
     await user.keyboard(' ')
     expect(edge).not.toHaveAttribute('data-selected', 'true')
@@ -179,15 +253,19 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    await user.click(screen.getByTestId('swarm-graph-hide-inactive'))
+    await user.click(screen.getByRole('switch', { name: 'Hide inactive' }))
     await user.selectOptions(screen.getByRole('combobox', { name: 'Playback pacing' }), 'realtime')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Playback speed' }), '4')
 
     await user.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(screen.queryByTestId('swarm-graph-panel')).toBeNull()
+    expect(screen.queryByRole('slider', { name: 'Timeline scrubber' })).toBeNull()
+    expect(screen.queryByLabelText('Swarm mention topology graph')).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    expect(screen.getByTestId('swarm-graph-hide-inactive')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Hide inactive' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
     expect(screen.getByRole('combobox', { name: 'Playback pacing' })).toHaveValue('realtime')
     expect(screen.getByRole('combobox', { name: 'Playback speed' })).toHaveValue('4')
     prefsStore.dispose()
@@ -260,7 +338,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       },
     ]
 
-    const { container } = render(
+    render(
       <SwarmGraphPanel
         snapshot={snapshot}
         messages={messages}
@@ -269,38 +347,44 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.queryByTestId('swarm-graph-node-narrator')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-node-monitor')).toBeNull()
-    const betaNode = screen.getByTestId('swarm-graph-node-beta')
+    expect(queryGraphNode('narrator')).toBeNull()
+    expect(queryGraphNode('monitor')).toBeNull()
+    const betaNode = getGraphNode('beta')
     expect(betaNode).toHaveAttribute('data-killed', 'true')
     expect(betaNode).toHaveAttribute('data-no-mention', 'true')
-    expect(screen.getByTestId('swarm-graph-all-badge')).toHaveTextContent('@all 1')
-    expect(container.querySelector('[data-kind="all"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '@all 1' })).toBeInTheDocument()
+    const getBroadcastEdges = () =>
+      screen
+        .queryAllByRole('graphics-symbol', { name: /^Inspect interaction edge:/u })
+        .filter((edge) => edge.getAttribute('data-kind') === 'all')
+    expect(getBroadcastEdges()).toHaveLength(0)
 
-    await user.click(screen.getByTestId('swarm-graph-expand-all'))
-    expect(container.querySelectorAll('[data-kind="all"]')).toHaveLength(2)
+    await user.click(screen.getByRole('switch', { name: 'Expand @all' }))
+    expect(getBroadcastEdges()).toHaveLength(2)
 
-    const alphaNode = screen.getByTestId('swarm-graph-node-alpha')
+    const alphaNode = getGraphNode('alpha')
     await user.click(alphaNode)
     expect(alphaNode).toHaveAttribute('aria-current', 'true')
     await user.click(alphaNode)
     expect(alphaNode).not.toHaveAttribute('aria-current')
 
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('3/4 posts')
+    expect(getGraphStats()).toHaveTextContent('3/4 posts')
 
-    await user.click(screen.getByTestId('swarm-graph-hide-inactive'))
+    await user.click(screen.getByRole('switch', { name: 'Hide inactive' }))
     await user.click(screen.getByRole('button', { name: 'Jump to start' }))
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('0/4 posts over 0s')
-    expect(screen.getByTestId('swarm-graph-node-alpha')).toBeInTheDocument()
+    expect(getGraphStats()).toHaveTextContent('0/4 posts over 0s')
+    expect(getGraphNode('alpha')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/4 posts')
-    expect(screen.queryByTestId('swarm-graph-node-beta')).toBeNull()
+    fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
+      target: { value: '1' },
+    })
+    expect(getGraphStats()).toHaveTextContent('1/4 posts')
+    expect(queryGraphNode('beta')).toBeNull()
   })
 
-  it('formats duration spans and realtime pacing delays across replay', () => {
-    vi.useFakeTimers()
+  it('formats duration spans and realtime pacing delays across replay', async () => {
+    const user = setupFakeTimerUser()
     const baseSnapshot = SWARM_SCENARIO_FIXTURES.default.snapshot
     const emptyGraph = { nodes: [], edges: [] }
     const mkMsg = (seq: number, time: string): DecoratedBoardMessage => ({
@@ -320,7 +404,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 42s')
+    expect(getGraphStats()).toHaveTextContent('2 posts over 42s')
 
     rerender(
       <SwarmGraphPanel
@@ -330,7 +414,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 6m 29s')
+    expect(getGraphStats()).toHaveTextContent('2 posts over 6m 29s')
 
     const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
     prefsStore.setGraphPrefs({ pacing: 'realtime', speed: 2 })
@@ -343,29 +427,29 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 1h 1m')
+    expect(getGraphStats()).toHaveTextContent('2 posts over 1h 1m')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    await user.click(screen.getByRole('button', { name: 'Play replay' }))
     act(() => {
       vi.advanceTimersByTime(450)
     })
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/2 posts')
+    expect(getGraphStats()).toHaveTextContent('1/2 posts')
 
     act(() => {
       vi.advanceTimersByTime(1900)
     })
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/2 posts')
+    expect(getGraphStats()).toHaveTextContent('1/2 posts')
 
     act(() => {
       vi.advanceTimersByTime(100)
     })
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 1h 1m')
+    expect(getGraphStats()).toHaveTextContent('2 posts over 1h 1m')
     prefsStore.dispose()
   })
 
   it('renders empty state, bounded pill widths, 3-vs-5 node layouts, and distinct reciprocal edge geometry', () => {
     const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
-    const { container, rerender } = render(
+    const { rerender } = render(
       <SwarmGraphPanel
         snapshot={null}
         messages={[]}
@@ -410,9 +494,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    const coordNode = screen.getByTestId('swarm-graph-node-coordinator')
-    const shortNode = screen.getByTestId('swarm-graph-node-a')
-    const longNode = screen.getByTestId('swarm-graph-node-very-long-worker-identifier-name')
+    const coordNode = getGraphNode('coordinator')
+    const shortNode = getGraphNode('a')
+    const longNode = getGraphNode('very-long-worker-identifier-name')
     const coordRect = coordNode.querySelector('rect')!
     const shortRect = shortNode.querySelector('rect')!
     const longRect = longNode.querySelector('rect')!
@@ -436,10 +520,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(viewBoxParts[0]).toBeLessThan(0)
     expect(viewBoxParts[1]).toBeLessThan(0)
 
-    const singlePath = screen
-      .getByTestId('swarm-graph-edge-coordinator-a')
-      .querySelector('path')
-      ?.getAttribute('d')
+    const singlePath = getGraphEdge('coordinator', 'a').querySelector('path')?.getAttribute('d')
 
     const replyMsg: DecoratedBoardMessage = {
       seq: 2,
@@ -466,11 +547,8 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(container.querySelectorAll('[data-testid^="swarm-graph-node-"]')).toHaveLength(5)
-    const reciprocalPath = screen
-      .getByTestId('swarm-graph-edge-coordinator-a')
-      .querySelector('path')
-      ?.getAttribute('d')
+    expect(screen.getAllByRole('graphics-symbol', { name: /^@.+ \(/u })).toHaveLength(5)
+    const reciprocalPath = getGraphEdge('coordinator', 'a').querySelector('path')?.getAttribute('d')
     expect(singlePath).toContain('M ')
     expect(reciprocalPath).toContain('M ')
     expect(singlePath).not.toBe(reciprocalPath)
@@ -531,14 +609,14 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-graph-edge-coordinator-fix-1')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-edge-coordinator-fix-2')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-edge-fix-1-fix-2')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-edge-coordinator-team')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-graph-edge-coordinator-fix-0')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-edge-coordinator-fix-01')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-edge-fix-1-fix-1')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-edge-coordinator-team-1')).toBeNull()
+    expect(getGraphEdge('coordinator', 'fix-1')).toBeInTheDocument()
+    expect(getGraphEdge('coordinator', 'fix-2')).toBeInTheDocument()
+    expect(getGraphEdge('fix-1', 'fix-2')).toBeInTheDocument()
+    expect(getGraphEdge('coordinator', 'team')).toBeInTheDocument()
+    expect(queryGraphEdge('coordinator', 'fix-0')).toBeNull()
+    expect(queryGraphEdge('coordinator', 'fix-01')).toBeNull()
+    expect(queryGraphEdge('fix-1', 'fix-1')).toBeNull()
+    expect(queryGraphEdge('coordinator', 'team-1')).toBeNull()
     await expectNoA11yViolations(container)
   })
 
@@ -590,7 +668,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
   })
 
   it('steps forward with Next step, pauses playback, transitions to Live at head, and disables at head or empty', async () => {
-    vi.useFakeTimers()
+    const user = setupFakeTimerUser()
     const { snapshot, graph, messages } = SWARM_SCENARIO_FIXTURES.default
     const { rerender } = render(
       <SwarmGraphPanel
@@ -614,37 +692,31 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     )
 
     const nextBtn = screen.getByRole('button', { name: 'Next step' })
-    const liveBtn = screen.getByTestId('swarm-graph-live')
+    const liveBtn = getLiveButton()
     expect(liveBtn).toHaveAttribute('aria-pressed', 'true')
     expect(nextBtn).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Previous step' }))
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(getGraphStats()).toHaveTextContent(
       `${String(messages.length - 1)}/${String(messages.length)} posts`,
     )
     expect(liveBtn).toHaveAttribute('aria-pressed', 'false')
     expect(nextBtn).toBeEnabled()
 
-    fireEvent.click(nextBtn)
+    await user.click(nextBtn)
     expect(liveBtn).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
-      `${String(messages.length)} posts`,
-    )
+    expect(getGraphStats()).toHaveTextContent(`${String(messages.length)} posts`)
     expect(nextBtn).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    await user.click(screen.getByRole('button', { name: 'Play replay' }))
     act(() => {
       vi.advanceTimersByTime(900)
     })
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
-      `1/${String(messages.length)} posts`,
-    )
+    expect(getGraphStats()).toHaveTextContent(`1/${String(messages.length)} posts`)
     expect(screen.getByRole('button', { name: 'Pause replay' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
-      `2/${String(messages.length)} posts`,
-    )
+    await user.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(getGraphStats()).toHaveTextContent(`2/${String(messages.length)} posts`)
     expect(screen.getByRole('button', { name: 'Play replay' })).toBeInTheDocument()
   })
 
@@ -663,18 +735,24 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-graph-sector-ws-api')).toHaveTextContent('Backend API')
-    expect(screen.getByTestId('swarm-graph-sector-ws-web')).toHaveTextContent('Web Board UI')
-    expect(screen.getByTestId('swarm-graph-sector-ch-main')).toHaveTextContent('#main')
-
     const svg = screen.getByLabelText('Swarm mention topology graph')
+    const apiSector = within(svg).getByText('Backend API').closest('g')!
+    const webSector = within(svg).getByText('Web Board UI').closest('g')!
+    const mainSector = within(svg).getByText('#main').closest('g')!
+    expect(apiSector).toHaveTextContent('Backend API')
+    expect(webSector).toHaveTextContent('Web Board UI')
+    expect(mainSector).toHaveTextContent('#main')
+
     const children = Array.from(svg.children)
-    const lastSectorIdx = children.findLastIndex((el) =>
-      (el.getAttribute('data-testid') ?? '').startsWith('swarm-graph-sector-'),
+    const lastSectorIdx = Math.max(
+      children.indexOf(apiSector),
+      children.indexOf(webSector),
+      children.indexOf(mainSector),
     )
-    const firstEdgeIdx = children.findIndex((el) =>
-      (el.getAttribute('data-testid') ?? '').startsWith('swarm-graph-edge-'),
-    )
+    const edgeElements = within(svg).getAllByRole('graphics-symbol', {
+      name: /^Inspect interaction edge:/u,
+    })
+    const firstEdgeIdx = Math.min(...edgeElements.map((el) => children.indexOf(el)))
     expect(lastSectorIdx).toBeGreaterThan(-1)
     expect(firstEdgeIdx).toBeGreaterThan(lastSectorIdx)
 
@@ -690,8 +768,8 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.queryByTestId('swarm-graph-sector-ws-api')).toBeNull()
-    const singleSector = screen.getByTestId('swarm-graph-sector-ch-main')
+    expect(within(svg).queryByText('Backend API')).toBeNull()
+    const singleSector = within(svg).getByText('#main').closest('g')!
     expect(singleSector).toHaveTextContent('#main')
     const annulusPath = singleSector.querySelector('path')?.getAttribute('d') ?? ''
     const arcMatches = annulusPath.match(/A\s/gu) ?? []
@@ -741,13 +819,13 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-graph-sector-ch-main')).toHaveTextContent('#main')
-    expect(screen.getByTestId('swarm-graph-sector-ch-ops')).toHaveTextContent('#ops')
-    expect(screen.queryByTestId('swarm-graph-sector-ch-legacy')).toBeNull()
+    expect(within(svg).getByText('#main')).toBeInTheDocument()
+    expect(within(svg).getByText('#ops')).toBeInTheDocument()
+    expect(within(svg).queryByText('#legacy')).toBeNull()
 
     const mainRadii = new Set(
       ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].map((id) => {
-        const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+        const rect = getGraphNode(id).querySelector('rect')!
         const cx = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2
         const cy = Number(rect.getAttribute('y')) + Number(rect.getAttribute('height')) / 2
         return Math.round(Math.hypot(cx, cy))
@@ -779,7 +857,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     const splitMainRadii = new Set(
       ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w8'].map((id) => {
-        const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+        const rect = getGraphNode(id).querySelector('rect')!
         const cx = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2
         const cy = Number(rect.getAttribute('y')) + Number(rect.getAttribute('height')) / 2
         return Math.round(Math.hypot(cx, cy))
@@ -871,19 +949,13 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       }
     }
 
-    const coordRect = screen.getByTestId('swarm-graph-node-coordinator').querySelector('rect')!
+    const coordRect = getGraphNode('coordinator').querySelector('rect')!
     const coordW = Number(coordRect.getAttribute('width'))
     const coordH = Number(coordRect.getAttribute('height'))
     const safetyRadius = Math.hypot(coordW / 2, coordH / 2) + 36
 
-    const alphaBetaPath = screen
-      .getByTestId('swarm-graph-edge-alpha-beta')
-      .querySelector('path')!
-      .getAttribute('d')!
-    const betaAlphaPath = screen
-      .getByTestId('swarm-graph-edge-beta-alpha')
-      .querySelector('path')!
-      .getAttribute('d')!
+    const alphaBetaPath = getGraphEdge('alpha', 'beta').querySelector('path')!.getAttribute('d')!
+    const betaAlphaPath = getGraphEdge('beta', 'alpha').querySelector('path')!.getAttribute('d')!
     const alphaBeta = parseQuad(alphaBetaPath)
     const betaAlpha = parseQuad(betaAlphaPath)
 
@@ -892,22 +964,17 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(alphaBetaPath).not.toBe(betaAlphaPath)
 
     const coordAlpha = parseQuad(
-      screen
-        .getByTestId('swarm-graph-edge-coordinator-alpha')
-        .querySelector('path')!
-        .getAttribute('d')!,
+      getGraphEdge('coordinator', 'alpha').querySelector('path')!.getAttribute('d')!,
     )
     const alphaCoord = parseQuad(
-      screen
-        .getByTestId('swarm-graph-edge-alpha-coordinator')
-        .querySelector('path')!
-        .getAttribute('d')!,
+      getGraphEdge('alpha', 'coordinator').querySelector('path')!.getAttribute('d')!,
     )
     const portDist = Math.hypot(coordAlpha.sx - alphaCoord.ex, coordAlpha.sy - alphaCoord.ey)
     expect(portDist).toBeGreaterThan(1)
   })
 
   it('hides edge count badges by default even when count > 1, revealing them on hover, focus, selection, or active signal', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const { container, rerender } = render(
       <SwarmGraphPanel
@@ -919,22 +986,22 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const coordToApi = screen.getByTestId('swarm-graph-edge-coordinator-api')
-    const coordToWeb = screen.getByTestId('swarm-graph-edge-coordinator-web')
-    const apiToCoord = screen.getByTestId('swarm-graph-edge-api-coordinator')
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const coordToApi = getGraphEdge('coordinator', 'api')
+    const coordToWeb = getGraphEdge('coordinator', 'web')
+    const apiToCoord = getGraphEdge('api', 'coordinator')
+    const apiNode = getGraphNode('api')
 
-    expect(coordToApi.querySelector('text')).toBeNull()
-    expect(coordToWeb.querySelector('text')).toBeNull()
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
+    expect(within(coordToWeb).queryByText(/\d+/u)).toBeNull()
     expect(Number(coordToApi.querySelector('path')?.getAttribute('stroke-width'))).toBeGreaterThan(
       1.25,
     )
 
-    fireEvent.mouseEnter(coordToApi)
+    await user.hover(coordToApi)
     expect(coordToApi).toHaveTextContent('2')
-    expect(coordToWeb.querySelector('text')).toBeNull()
-    fireEvent.mouseLeave(coordToApi)
-    expect(coordToApi.querySelector('text')).toBeNull()
+    expect(within(coordToWeb).queryByText(/\d+/u)).toBeNull()
+    await user.unhover(coordToApi)
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
 
     act(() => {
       coordToApi.focus()
@@ -943,32 +1010,49 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     act(() => {
       coordToApi.blur()
     })
-    expect(coordToApi.querySelector('text')).toBeNull()
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
 
-    fireEvent.click(coordToApi)
+    await user.click(coordToApi)
+    await user.unhover(coordToApi)
+    act(() => {
+      coordToApi.blur()
+    })
     expect(coordToApi).toHaveTextContent('2')
-    fireEvent.click(coordToApi)
-    expect(coordToApi.querySelector('text')).toBeNull()
+    await user.click(coordToApi)
+    await user.unhover(coordToApi)
+    act(() => {
+      coordToApi.blur()
+    })
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
 
-    fireEvent.mouseEnter(apiNode)
+    await user.hover(apiNode)
     expect(coordToApi).toHaveTextContent('2')
     expect(apiToCoord).toHaveTextContent('1')
-    expect(coordToWeb.querySelector('text')).toBeNull()
-    fireEvent.mouseLeave(apiNode)
-    expect(coordToApi.querySelector('text')).toBeNull()
+    expect(within(coordToWeb).queryByText(/\d+/u)).toBeNull()
+    await user.unhover(apiNode)
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
 
-    fireEvent.click(apiNode)
+    await user.click(apiNode)
+    await user.unhover(apiNode)
+    act(() => {
+      apiNode.blur()
+    })
     expect(coordToApi).toHaveTextContent('2')
     expect(apiToCoord).toHaveTextContent('1')
-    fireEvent.click(apiNode)
-    expect(coordToApi.querySelector('text')).toBeNull()
+    await user.click(apiNode)
+    await user.unhover(apiNode)
+    act(() => {
+      apiNode.blur()
+    })
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
 
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } })
+    const scrubber = screen.getByRole('slider', { name: 'Timeline scrubber' })
+    fireEvent.change(scrubber, { target: { value: '3' } })
     expect(apiToCoord).toHaveTextContent('1')
-    expect(coordToApi.querySelector('text')).toBeNull()
-    expect(coordToWeb.querySelector('text')).toBeNull()
+    expect(within(coordToApi).queryByText(/\d+/u)).toBeNull()
+    expect(within(coordToWeb).queryByText(/\d+/u)).toBeNull()
 
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '2' } })
+    fireEvent.change(scrubber, { target: { value: '2' } })
     expect(coordToApi).toHaveTextContent('2')
 
     rerender(
@@ -985,6 +1069,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
   })
 
   it('drags worker and coordinator pills past 4px without toggling selection and restores layout via Reset layout', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const { rerender } = render(
       <SwarmGraphPanel
@@ -1002,15 +1087,15 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     const svg = screen.getByLabelText('Swarm mention topology graph')
     const initialViewBox = svg.getAttribute('viewBox')
 
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
-    const coordNode = screen.getByTestId('swarm-graph-node-coordinator')
+    const apiNode = getGraphNode('api')
+    const coordNode = getGraphNode('coordinator')
     const apiRect = apiNode.querySelector('rect')!
     const coordRect = coordNode.querySelector('rect')!
     const initialApiX = Number(apiRect.getAttribute('x'))
     const initialApiY = Number(apiRect.getAttribute('y'))
     const initialCoordX = Number(coordRect.getAttribute('x'))
     const initialCoordY = Number(coordRect.getAttribute('y'))
-    const edgePathEl = screen.getByTestId('swarm-graph-edge-coordinator-api').querySelector('path')!
+    const edgePathEl = getGraphEdge('coordinator', 'api').querySelector('path')!
     const initialEdgeD = edgePathEl.getAttribute('d')
 
     fireEvent.pointerDown(apiNode, { button: 0, clientX: 100, clientY: 100, pointerId: 1 })
@@ -1034,7 +1119,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(Number(coordRect.getAttribute('x'))).toBeCloseTo(initialCoordX - 30, 1)
     expect(Number(coordRect.getAttribute('y'))).toBeCloseTo(initialCoordY + 20, 1)
 
-    fireEvent.click(resetBtn)
+    await user.click(resetBtn)
     expect(resetBtn).toBeDisabled()
     expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(initialApiX, 1)
     expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(initialApiY, 1)
@@ -1068,7 +1153,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     )
 
     const resetBtn = screen.getByRole('button', { name: 'Reset layout' })
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiNode = getGraphNode('api')
     const apiRect = apiNode.querySelector('rect')!
     const initialApiX = Number(apiRect.getAttribute('x'))
     const initialApiY = Number(apiRect.getAttribute('y'))
@@ -1131,7 +1216,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       toJSON: () => ({}),
     })
 
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiNode = getGraphNode('api')
     const apiRect = apiNode.querySelector('rect')!
     const startApiX = Number(apiRect.getAttribute('x'))
     const startApiY = Number(apiRect.getAttribute('y'))
@@ -1174,6 +1259,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
   })
 
   it('preserves drag offsets across replay stepping, keeps UI prefs clean, resets on swarmId change, and passes a11y', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const storage = createMemoryStorageAdapter()
     const prefsStore = createUiPreferencesStore({ storage })
@@ -1190,7 +1276,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiNode = getGraphNode('api')
     const apiRect = apiNode.querySelector('rect')!
     const initialApiX = Number(apiRect.getAttribute('x'))
     const initialApiY = Number(apiRect.getAttribute('y'))
@@ -1207,7 +1293,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(JSON.stringify(prefsStore.getSnapshot())).toBe(initialPrefsJson)
     expect(storage.getItem('swarmbeat.ui-prefs.v1')).toBeNull()
 
-    fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '2' } })
+    fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
+      target: { value: '2' },
+    })
     expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
     expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(draggedApiY, 1)
 
@@ -1215,14 +1303,14 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(Number(nodeSignalRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
     expect(Number(nodeSignalRect.getAttribute('y'))).toBeCloseTo(draggedApiY, 1)
 
-    const coordToApiEdge = screen.getByTestId('swarm-graph-edge-coordinator-api')
+    const coordToApiEdge = getGraphEdge('coordinator', 'api')
     const edgeSignalRoute = coordToApiEdge.querySelector('[data-signal="edge"] path')!
     const baseEdgePath = coordToApiEdge.querySelector('path')!.getAttribute('d')
     expect(edgeSignalRoute.getAttribute('d')).toBe(baseEdgePath)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Previous step' }))
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
     expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
-    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+    await user.click(screen.getByRole('button', { name: 'Next step' }))
     expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
 
     await expectNoA11yViolations(container)
@@ -1243,12 +1331,14 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     )
 
     expect(screen.getByRole('button', { name: '重置布局' })).toBeDisabled()
-    expect(
-      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('x')),
-    ).toBeCloseTo(initialApiX, 1)
-    expect(
-      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('y')),
-    ).toBeCloseTo(initialApiY, 1)
+    expect(Number(getGraphNode('api').querySelector('rect')!.getAttribute('x'))).toBeCloseTo(
+      initialApiX,
+      1,
+    )
+    expect(Number(getGraphNode('api').querySelector('rect')!.getAttribute('y'))).toBeCloseTo(
+      initialApiY,
+      1,
+    )
 
     rerender(
       <SwarmGraphPanel
@@ -1261,9 +1351,10 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
     expect(screen.getByRole('button', { name: 'Reset layout' })).toBeDisabled()
-    expect(
-      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('x')),
-    ).toBeCloseTo(initialApiX, 1)
+    expect(Number(getGraphNode('api').querySelector('rect')!.getAttribute('x'))).toBeCloseTo(
+      initialApiX,
+      1,
+    )
 
     await expectNoA11yViolations(container)
     prefsStore.dispose()
@@ -1291,37 +1382,40 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     )
 
     expect(setGraphPrefsSpy).not.toHaveBeenCalled()
-    expect(screen.getByTestId('swarm-graph-mode-mentions')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('swarm-graph-mode-hive')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Mentions' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Hive' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByLabelText('Swarm mention topology graph')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-hide-inactive')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-expand-all')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-reset-layout')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Hide inactive' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Expand @all' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reset layout' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
-    const statsBeforeToggle = screen.getByTestId('swarm-graph-stats').textContent
+    const statsBeforeToggle = getGraphStats().textContent
 
-    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
     expect(setGraphPrefsSpy).toHaveBeenCalledTimes(1)
     expect(setGraphPrefsSpy).toHaveBeenLastCalledWith({ viewMode: 'hive' })
     expect(prefsStore.getSnapshot().graph.viewMode).toBe('hive')
-    expect(screen.getByTestId('swarm-graph-mode-hive')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('swarm-graph-mode-mentions')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Hive' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Mentions' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
     expect(screen.getByLabelText('Swarm workstream hive honeycomb')).toBeInTheDocument()
     expect(screen.queryByLabelText('Swarm mention topology graph')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-hide-inactive')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-expand-all')).toBeNull()
-    expect(screen.queryByTestId('swarm-graph-reset-layout')).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Hide inactive' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Expand @all' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reset layout' })).toBeNull()
     expect(screen.getByRole('combobox', { name: 'Playback pacing' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Playback speed' })).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(statsBeforeToggle ?? '')
+    expect(getGraphStats()).toHaveTextContent(statsBeforeToggle ?? '')
     expect(screen.getByRole('button', { name: 'Next step' })).toBeEnabled()
     expect(screen.getByText('Tasks done')).toBeInTheDocument()
     expect(screen.getByText('Message just sent')).toBeInTheDocument()
     expect(screen.queryByText('@mention, width = count')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Next step' }))
-    expect(screen.getByTestId('swarm-graph-live')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(screen.getByRole('tab', { name: 'Board' }))
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
@@ -1346,7 +1440,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(screen.getByLabelText('Swarm 工作流蜂巢图')).toBeInTheDocument()
     expect(screen.getByText('任务完成')).toBeInTheDocument()
     expect(screen.getByText('刚发送消息')).toBeInTheDocument()
-    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
+    await user.click(screen.getByRole('button', { name: '提及' }))
     expect(reloadedStore.getSnapshot().graph.viewMode).toBe('mentions')
     expect(screen.getByLabelText('Swarm 协同提及拓扑图')).toBeInTheDocument()
     reloadedStore.dispose()
@@ -1494,29 +1588,29 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.queryByTestId('swarm-hive-member-monitor')).toBeNull()
-    expect(screen.queryByTestId('swarm-hive-member-narrator')).toBeNull()
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('1 of 5 done')
-    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-state', 'done')
-    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveTextContent('3/3')
-    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-state', 'active')
-    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-sending', 'true')
-    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveTextContent('1/2')
-    expect(screen.getByTestId('swarm-hive-hex-ws-qa')).toHaveAttribute('data-state', 'blocked')
-    expect(screen.getByTestId('swarm-hive-hex-ws-queued')).toHaveAttribute('data-state', 'queued')
-    expect(screen.getByTestId('swarm-hive-hex-hex-ops')).toHaveTextContent('ops')
+    expect(queryGraphNode('monitor')).toBeNull()
+    expect(queryGraphNode('narrator')).toBeNull()
+    expect(getHiveCoordinator()).toHaveTextContent('1 of 5 done')
+    expect(getHiveGroup('Backend API')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('Backend API')).toHaveTextContent('3/3')
+    expect(getHiveGroup('Web UI')).toHaveAttribute('data-state', 'active')
+    expect(getHiveGroup('Web UI')).toHaveAttribute('data-sending', 'true')
+    expect(getHiveGroup('Web UI')).toHaveTextContent('1/2')
+    expect(getHiveGroup('qa')).toHaveAttribute('data-state', 'blocked')
+    expect(getHiveGroup('Release')).toHaveAttribute('data-state', 'queued')
+    expect(getHiveGroup('ops')).toHaveTextContent('ops')
 
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
-    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-sending', 'true')
-    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-state', 'done')
-    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveTextContent('1/1')
-    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-state', 'queued')
-    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveTextContent('0/1')
+    expect(getHiveGroup('Backend API')).toHaveAttribute('data-sending', 'true')
+    expect(getHiveGroup('Backend API')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('Backend API')).toHaveTextContent('1/1')
+    expect(getHiveGroup('Web UI')).toHaveAttribute('data-state', 'queued')
+    expect(getHiveGroup('Web UI')).toHaveTextContent('0/1')
 
     await user.click(screen.getByRole('button', { name: 'Jump to start' }))
     await user.click(screen.getByRole('button', { name: 'Next step' }))
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('data-sending', 'true')
-    await user.click(screen.getByTestId('swarm-graph-live'))
+    expect(getHiveCoordinator()).toHaveAttribute('data-sending', 'true')
+    await user.click(screen.getByRole('button', { name: 'Return to Live' }))
 
     rerender(
       <SwarmBoardTab
@@ -1532,11 +1626,11 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toHaveTextContent('#backend')
-    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toHaveTextContent('1/2')
-    expect(screen.getByTestId('swarm-hive-hex-hex-qa')).toHaveTextContent('qa')
-    expect(screen.getByTestId('swarm-hive-hex-hex-ops')).toHaveTextContent('ops')
-    expect(screen.queryByTestId('swarm-hive-hex-ch-old-ch')).toBeNull()
+    expect(getHiveGroup('#backend')).toHaveTextContent('#backend')
+    expect(getHiveGroup('#backend')).toHaveTextContent('1/2')
+    expect(getHiveGroup('qa')).toHaveTextContent('qa')
+    expect(getHiveGroup('ops')).toHaveTextContent('ops')
+    expect(queryHiveGroup('#old-ch')).toBeNull()
 
     rerender(
       <SwarmBoardTab
@@ -1551,7 +1645,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toBeInTheDocument()
+    expect(getHiveGroup('#backend')).toBeInTheDocument()
 
     const tier3Snapshot: SwarmProjectionSnapshot = {
       ...tier1Snapshot,
@@ -1593,9 +1687,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-hive-hex-hex-alpha')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-hive-hex-hex-beta')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-hive-hex-ch-old-ch')).toBeNull()
+    expect(getHiveGroup('alpha')).toBeInTheDocument()
+    expect(getHiveGroup('beta')).toBeInTheDocument()
+    expect(queryHiveGroup('#old-ch')).toBeNull()
     prefsStore.dispose()
   })
 
@@ -1642,7 +1736,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
           t={createClientTranslator('en')}
         />,
       )
-      const tiles = Array.from(container.querySelectorAll('[data-testid^="swarm-hive-hex-"]'))
+      const tiles = screen.getAllByRole('graphics-symbol', { name: /^Workstream group: /u })
       expect(tiles).toHaveLength(count)
 
       const centers: Array<{ readonly x: number; readonly y: number }> = [{ x: 0, y: 0 }]
@@ -1698,14 +1792,14 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
     expect(hiveSvg.querySelectorAll('[stroke-dasharray]')).toHaveLength(0)
-    expect(hiveSvg.querySelectorAll('[data-testid^="swarm-hive-member-"]')).toHaveLength(3)
-    expect(screen.getByTestId('swarm-hive-overflow-ws-big')).toHaveTextContent('+3')
-    expect(screen.getByTestId('swarm-hive-hex-ws-big')).toHaveAttribute(
-      'aria-label',
-      expect.stringContaining('6 members'),
-    )
+    expect(
+      within(hiveSvg).getAllByRole('graphics-symbol', { name: /^@.+ \((?!Coordinator,)/u }),
+    ).toHaveLength(3)
+    const bigHex = getHiveGroup('Platform Core')
+    expect(within(bigHex).getByText('+3')).toBeInTheDocument()
+    expect(bigHex).toHaveAttribute('aria-label', expect.stringContaining('6 members'))
     await expectNoA11yViolations(container)
     prefsStore.dispose()
   })
@@ -1731,20 +1825,19 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const memberApi = screen.getByTestId('swarm-hive-member-api')
+    const memberApi = getGraphNode('api')
     await user.click(memberApi)
     expect(memberApi).toHaveAttribute('aria-current', 'true')
-    const apiHex = screen.getByTestId('swarm-hive-hex-ws-api')
+    const apiHex = getHiveGroup('Backend API')
     expect(apiHex).not.toHaveAttribute('aria-current')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#3 @api')
-    await user.click(screen.getByTestId('swarm-graph-filter-agent'))
+    expect(screen.getByText('#3 @api')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Filter @api' }))
     expect(onFilter).toHaveBeenCalledWith('api')
 
     await user.click(apiHex)
     expect(apiHex).toHaveAttribute('aria-current', 'true')
     expect(memberApi).not.toHaveAttribute('aria-current')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Backend API')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#3 @api')
+    expect(screen.getByText('Backend API · #3 @api')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Jump to #3' }))
     expect(onJump).toHaveBeenCalledWith(3)
@@ -1755,9 +1848,10 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     await user.keyboard(' ')
     expect(apiHex).toHaveAttribute('aria-current', 'true')
 
-    await user.click(screen.getByTestId('swarm-hive-coordinator'))
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('aria-current', 'true')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('@coordinator')
+    const coordHex = getHiveCoordinator()
+    await user.click(coordHex)
+    expect(coordHex).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByText(/^#\d+ @coordinator$/u)).toBeInTheDocument()
 
     await expectNoA11yViolations(container)
     prefsStore.dispose()
@@ -1838,17 +1932,16 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    await user.click(screen.getByTestId('swarm-hive-hex-ws-pair'))
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Core Pair')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#1 @alpha')
-    expect(screen.queryByTestId('swarm-graph-filter-agent')).toBeNull()
+    await user.click(getHiveGroup('Core Pair'))
+    expect(screen.getByText('Core Pair · #1 @alpha')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Filter @/u })).toBeNull()
     expect(screen.getByRole('button', { name: 'Jump to #1' })).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-hive-hex-ws-idle'))
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Idle Track')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent(
+    await user.click(getHiveGroup('Idle Track'))
+    const emptyPreviewMsg = screen.getByText(
       'Scrub the timeline or click a node/edge to inspect a post.',
     )
+    expect(within(emptyPreviewMsg.parentElement!).getByText('Idle Track')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Jump to #/ })).toBeNull()
     prefsStore.dispose()
   })
@@ -1909,11 +2002,11 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     expect(screen.getByText('No graph nodes available.')).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
     expect(screen.queryByText('No graph nodes available.')).toBeNull()
-    const coordHex = screen.getByTestId('swarm-hive-coordinator')
+    const coordHex = getHiveCoordinator()
     expect(coordHex).toHaveAttribute('aria-label', expect.stringContaining('@lead'))
-    expect(screen.getByTestId('swarm-hive-hex-hex-api')).toBeInTheDocument()
+    expect(getHiveGroup('api')).toBeInTheDocument()
 
     await user.click(coordHex)
     expect(coordHex).toHaveAttribute('aria-current', 'true')
@@ -1938,7 +2031,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('data-sending', 'true')
+    expect(getHiveCoordinator()).toHaveAttribute('data-sending', 'true')
     prefsStore.dispose()
   })
 
@@ -2024,15 +2117,15 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    await user.click(screen.getByTestId('swarm-hive-hex-ws-pair'))
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Core Pair')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#1 @alpha')
-    expect(screen.queryByTestId('swarm-graph-filter-agent')).toBeNull()
+    await user.click(getHiveGroup('Core Pair'))
+    expect(screen.getByText('Core Pair · #1 @alpha')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Filter @/u })).toBeNull()
 
-    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
-    expect(screen.getByTestId('swarm-graph-preview')).not.toHaveTextContent('Core Pair')
-    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#2 @gamma')
-    expect(screen.getByTestId('swarm-graph-filter-agent')).toHaveTextContent('Filter @gamma')
+    await user.click(screen.getByRole('button', { name: 'Mentions' }))
+    const previewMeta = screen.getByText('#2 @gamma')
+    expect(previewMeta).toBeInTheDocument()
+    expect(previewMeta.parentElement).not.toHaveTextContent('Core Pair')
+    expect(screen.getByRole('button', { name: 'Filter @gamma' })).toBeInTheDocument()
 
     prefsStore.dispose()
   })
@@ -2068,17 +2161,18 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const coordPill = screen.getByTestId('swarm-graph-node-lead')
+    const coordPill = getGraphNode('lead')
     expect(coordPill).toHaveAttribute('data-coord', 'true')
 
-    const longPill = screen.getByTestId(`swarm-graph-node-${longName}`)
+    const longPill = getGraphNode(longName)
     const rectWidth = Number(longPill.querySelector('rect')?.getAttribute('width'))
     expect(rectWidth).toBe(196)
-    const labelText = longPill.querySelector('text')?.textContent ?? ''
-    expect(labelText).toBe('worker-long-name-2…')
-    expect(labelText.length).toBeLessThanOrEqual(19)
+    const pillLabel = within(longPill).getByText('worker-long-name-2…')
+    expect(pillLabel).toBeInTheDocument()
+    expect(pillLabel.textContent.length).toBeLessThanOrEqual(19)
     expect(longPill).toHaveAttribute('aria-label', `@${longName} (worker, working)`)
-    expect(longPill.querySelector('title')?.textContent).toBe(`@${longName}`)
+    const longTooltip = within(longPill).getByText(`@${longName}`)
+    expect(longTooltip.tagName.toLowerCase()).toBe('title')
 
     await expectNoA11yViolations(container)
   })
@@ -2153,22 +2247,16 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const coordAvatar = screen
-      .getByTestId('swarm-hive-coordinator')
-      .querySelector('[data-member-role="coordinator"]')!
+    const coordAvatar = getHiveCoordinator().querySelector('[data-member-role="coordinator"]')!
     expect(coordAvatar.getAttribute('width')).toBe('44')
     expect(coordAvatar.getAttribute('height')).toBe('44')
 
-    const soloAvatar = screen
-      .getByTestId('swarm-hive-member-solo')
-      .querySelector('[data-member-role="worker"]')!
+    const soloAvatar = getGraphNode('solo').querySelector('[data-member-role="worker"]')!
     expect(soloAvatar.getAttribute('width')).toBe('34')
     expect(soloAvatar.getAttribute('height')).toBe('34')
 
     for (const id of ['pair-a', 'pair-b', 'quad-a', 'quad-d']) {
-      const avatar = screen
-        .getByTestId(`swarm-hive-member-${id}`)
-        .querySelector('[data-member-role="worker"]')!
+      const avatar = getGraphNode(id).querySelector('[data-member-role="worker"]')!
       expect(avatar.getAttribute('width')).toBe('24')
       expect(avatar.getAttribute('height')).toBe('24')
     }
@@ -2185,22 +2273,21 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    const mentionsCoordAvatar = screen
-      .getByTestId('swarm-graph-node-coordinator')
-      .querySelector('[data-member-role="coordinator"]')!
+    const mentionsCoordAvatar = getGraphNode('coordinator').querySelector(
+      '[data-member-role="coordinator"]',
+    )!
     expect(mentionsCoordAvatar.getAttribute('width')).toBe('24')
     expect(mentionsCoordAvatar.getAttribute('height')).toBe('24')
 
-    const mentionsSoloAvatar = screen
-      .getByTestId('swarm-graph-node-solo')
-      .querySelector('[data-member-role="worker"]')!
+    const mentionsSoloAvatar = getGraphNode('solo').querySelector('[data-member-role="worker"]')!
     expect(mentionsSoloAvatar.getAttribute('width')).toBe('24')
     expect(mentionsSoloAvatar.getAttribute('height')).toBe('24')
 
     prefsStore.dispose()
   })
 
-  it('zooms both Mentions and Hive canvases around the pointer on wheel, prevents page scroll, supports pinch, and clamps 0.5x-3x', () => {
+  it('zooms both Mentions and Hive canvases around the pointer on wheel, prevents page scroll, supports pinch, and clamps 0.5x-3x', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
     render(
@@ -2328,8 +2415,8 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     const minZoomVb = parseSvgViewBox(mentionsSvg)
     expect(minZoomVb[2]).toBeCloseTo(initialMentionsVb[2] * 2, 0)
 
-    fireEvent.click(screen.getByTestId('swarm-graph-mode-hive'))
-    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
+    const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
     vi.spyOn(hiveSvg, 'getBoundingClientRect').mockReturnValue(rect)
     const initialHiveVb = parseSvgViewBox(hiveSvg)
 
@@ -2347,7 +2434,8 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     prefsStore.dispose()
   })
 
-  it('pans canvases on blank-space drag > 4px, keeps <= 4px Hive clicks working, and scales zoomed Mentions node drag', () => {
+  it('pans canvases on blank-space drag > 4px, keeps <= 4px Hive clicks working, and scales zoomed Mentions node drag', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
     render(
@@ -2402,7 +2490,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     const expectedZoomScale = Math.max(zoomedVbBeforeDrag[2] / rectW, zoomedVbBeforeDrag[3] / rectH)
     expect(expectedZoomScale).toBeLessThan(0.6)
 
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiNode = getGraphNode('api')
     const apiRect = apiNode.querySelector('rect')!
     const apiXBefore = Number(apiRect.getAttribute('x'))
     const apiYBefore = Number(apiRect.getAttribute('y'))
@@ -2426,10 +2514,10 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(apiXBeforeCtm + 20, 1)
     fireEvent.pointerUp(apiNode, { clientX: 50, clientY: 0, pointerId: 3 })
 
-    fireEvent.click(screen.getByTestId('swarm-graph-mode-hive'))
-    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
+    const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
     const initialHiveVb = parseSvgViewBox(hiveSvg)
-    const coordHex = screen.getByTestId('swarm-hive-coordinator')
+    const coordHex = getHiveCoordinator()
 
     fireEvent.pointerDown(coordHex, { button: 0, clientX: 10, clientY: 10, pointerId: 4 })
     fireEvent.pointerMove(coordHex, { clientX: 12, clientY: 12, pointerId: 4 })
@@ -2438,7 +2526,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(coordHex).toHaveAttribute('aria-current', 'true')
     expect(parseSvgViewBox(hiveSvg)).toEqual(initialHiveVb)
 
-    const workerMember = screen.getByTestId('swarm-hive-member-api')
+    const workerMember = getGraphNode('api')
     fireEvent.pointerDown(workerMember, { button: 0, clientX: 20, clientY: 20, pointerId: 5 })
     fireEvent.pointerMove(workerMember, { clientX: 60, clientY: 45, pointerId: 5 })
     fireEvent.pointerUp(workerMember, { clientX: 60, clientY: 45, pointerId: 5 })
@@ -2468,15 +2556,15 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
     const initialMentionsVb = parseSvgViewBox(mentionsSvg)
-    const controls = screen.getByTestId('swarm-graph-zoom-controls')
-    const zoomOutBtn = screen.getByTestId('swarm-graph-zoom-out')
-    const zoomResetBtn = screen.getByTestId('swarm-graph-zoom-reset')
-    const zoomInBtn = screen.getByTestId('swarm-graph-zoom-in')
-    const resetLayoutBtn = screen.getByTestId('swarm-graph-reset-layout')
+    const controls = screen.getByRole('group', { name: 'Canvas zoom controls' })
+    const zoomOutBtn = screen.getByRole('button', { name: 'Zoom out' })
+    const zoomResetBtn = screen.getByRole('button', { name: /Reset view/u })
+    const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' })
+    const resetLayoutBtn = screen.getByRole('button', { name: 'Reset layout' })
 
-    expect(screen.getByRole('group', { name: 'Canvas zoom controls' })).toBe(controls)
+    expect(controls).toBeInTheDocument()
     expect(zoomResetBtn).toHaveTextContent('100%')
-    expect(zoomResetBtn).toHaveAccessibleName(/100%/)
+    expect(zoomResetBtn).toHaveAccessibleName('100% Reset view')
     expect(zoomResetBtn).toBeDisabled()
     expect(zoomInBtn).toBeEnabled()
     expect(zoomOutBtn).toBeEnabled()
@@ -2484,7 +2572,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     await user.click(zoomInBtn)
     expect(zoomResetBtn).toHaveTextContent('125%')
-    expect(zoomResetBtn).toHaveAccessibleName(/125%/)
+    expect(zoomResetBtn).toHaveAccessibleName('125% Reset view')
     expect(zoomResetBtn).toBeEnabled()
     expect(resetLayoutBtn).toBeEnabled()
     expect(parseSvgViewBox(mentionsSvg)[2]).toBeCloseTo(initialMentionsVb[2] / 1.25, 0)
@@ -2518,20 +2606,18 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(zoomResetBtn).toBeEnabled()
     expect(resetLayoutBtn).toBeEnabled()
 
-    const apiNode = screen.getByTestId('swarm-graph-node-api')
-    fireEvent.dblClick(apiNode)
+    const apiNode = getGraphNode('api')
+    await user.dblClick(apiNode)
     expect(zoomResetBtn).toBeEnabled()
     expect(parseSvgViewBox(mentionsSvg)).not.toEqual(initialMentionsVb)
 
-    fireEvent.dblClick(screen.getByTestId('swarm-graph-edge-coordinator-api'))
+    await user.dblClick(getGraphEdge('coordinator', 'api'))
     expect(zoomResetBtn).toBeEnabled()
 
-    const sectorPath = mentionsSvg.querySelector('[data-testid^="swarm-graph-sector-"] path')!
-    expect(sectorPath.closest('[data-testid^="swarm-graph-sector-"]')).toHaveAttribute(
-      'pointer-events',
-      'none',
-    )
-    fireEvent.dblClick(sectorPath)
+    const sectorGroup = within(mentionsSvg).getByText('Backend API').closest('g')!
+    expect(sectorGroup).toHaveAttribute('pointer-events', 'none')
+    const sectorPath = sectorGroup.querySelector('path')!
+    await user.dblClick(sectorPath)
     expect(zoomResetBtn).toBeDisabled()
     expect(parseSvgViewBox(mentionsSvg)).toEqual(initialMentionsVb)
 
@@ -2547,26 +2633,27 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     await user.click(zoomInBtn)
     expect(zoomResetBtn).toHaveTextContent('125%')
-    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('100%')
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
+    const hiveZoomResetBtn = screen.getByRole('button', { name: /Reset view/u })
+    expect(hiveZoomResetBtn).toHaveTextContent('100%')
+    expect(hiveZoomResetBtn).toBeDisabled()
 
-    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
     const initialHiveVb = parseSvgViewBox(hiveSvg)
-    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('125%')
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(hiveZoomResetBtn).toHaveTextContent('125%')
 
-    fireEvent.dblClick(screen.getByTestId('swarm-hive-coordinator'))
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeEnabled()
+    await user.dblClick(getHiveCoordinator())
+    expect(hiveZoomResetBtn).toBeEnabled()
 
-    fireEvent.dblClick(hiveSvg)
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
+    await user.dblClick(hiveSvg)
+    expect(hiveZoomResetBtn).toBeDisabled()
     expect(parseSvgViewBox(hiveSvg)).toEqual(initialHiveVb)
 
     await expectNoA11yViolations(container)
 
-    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('125%')
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(hiveZoomResetBtn).toHaveTextContent('125%')
 
     rerender(
       <SwarmGraphPanel
@@ -2578,12 +2665,13 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('zh')}
       />,
     )
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('100%')
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
-    expect(screen.getByTestId('swarm-graph-zoom-in')).toHaveAccessibleName('放大')
-    expect(screen.getByTestId('swarm-graph-zoom-out')).toHaveAccessibleName('缩小')
+    const zhZoomResetBtn = screen.getByRole('button', { name: /重置视图/u })
+    expect(zhZoomResetBtn).toHaveTextContent('100%')
+    expect(zhZoomResetBtn).toBeDisabled()
+    expect(screen.getByRole('button', { name: '放大' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '缩小' })).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
+    await user.click(screen.getByRole('button', { name: '提及' }))
     await expectNoA11yViolations(container)
 
     prefsStore.dispose()
@@ -2604,11 +2692,10 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
     expect(mentionsSvg.querySelector(':scope > title')).toBeNull()
-    expect(screen.getByTestId('swarm-graph-node-api').querySelector('title')?.textContent).toBe(
-      '@api',
-    )
+    const apiTooltip = within(getGraphNode('api')).getByText('@api')
+    expect(apiTooltip.tagName.toLowerCase()).toBe('title')
 
-    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
     const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
     expect(hiveSvg.querySelector(':scope > title')).toBeNull()
     await expectNoA11yViolations(container)
@@ -2679,7 +2766,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     }
 
     const nodePolar = (id: string) => {
-      const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+      const rect = getGraphNode(id).querySelector('rect')!
       const x = Number(rect.getAttribute('x'))
       const y = Number(rect.getAttribute('y'))
       const width = Number(rect.getAttribute('width'))
@@ -2730,10 +2817,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       expect(pos.y + pos.height).toBeLessThanOrEqual(vb6[1] + vb6[3])
     }
 
-    const bowedPath = screen
-      .getByTestId('swarm-graph-edge-p1-p4')
-      .querySelector('path')!
-      .getAttribute('d')!
+    const bowedPath = getGraphEdge('p1', 'p4').querySelector('path')!.getAttribute('d')!
     const qMatch =
       /^M\s+([-\d.]+)\s+([-\d.]+)\s+Q\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)$/u.exec(
         bowedPath.trim(),
@@ -2817,8 +2901,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
           t={createClientTranslator('en')}
         />,
       )
-      const mainPath = screen
-        .getByTestId('swarm-graph-sector-ch-main')
+      const mainPath = within(screen.getByLabelText('Swarm mention topology graph'))
+        .getByText('#main')
+        .closest('g')!
         .querySelector('path')!
         .getAttribute('d')!
       const sectorMatch =
@@ -2950,21 +3035,18 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     const workstreams = screen.getByRole('region', { name: 'Workstreams' })
     const apiCard = within(workstreams).getByText('@api').closest('article')!
     const webCard = within(workstreams).getByText('@web').closest('article')!
-    expect(apiCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'blocked')
-    expect(webCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'blocked')
+    expect(within(apiCard).getByText('blocked')).toHaveAttribute('data-state', 'blocked')
+    expect(within(webCard).getByText('blocked')).toHaveAttribute('data-state', 'blocked')
     expect(apiCard).toHaveTextContent(/stopping/i)
     expect(webCard).toHaveTextContent(/unconfirmed/i)
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    expect(await screen.findByTestId('swarm-hive-hex-hex-api')).toHaveAttribute(
-      'data-state',
-      'blocked',
-    )
-    expect(screen.getByTestId('swarm-hive-hex-hex-web')).toHaveAttribute('data-state', 'blocked')
+    expect(await findHiveGroup('api')).toHaveAttribute('data-state', 'blocked')
+    expect(getHiveGroup('web')).toHaveAttribute('data-state', 'blocked')
 
     await user.click(screen.getByRole('button', { name: 'Mentions' }))
-    const apiNode = await screen.findByTestId('swarm-graph-node-api')
-    const webNode = screen.getByTestId('swarm-graph-node-web')
+    const apiNode = await findGraphNode('api')
+    const webNode = getGraphNode('web')
     expect(apiNode).toHaveAttribute('aria-label', expect.stringMatching(/stopping/i))
     expect(webNode).toHaveAttribute('aria-label', expect.stringMatching(/unconfirmed/i))
     expect(apiNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
@@ -3064,34 +3146,25 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
 
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('0 of 3 done')
+    expect(getHiveCoordinator()).toHaveTextContent('0 of 3 done')
     for (const id of ['finisher', 'stage-maker', 'verifier']) {
-      const tile = screen.getByTestId(`swarm-hive-hex-hex-${id}`)
+      const tile = getHiveGroup(id)
       expect(tile).toHaveAttribute('data-state', 'stopped')
       expect(tile).toHaveTextContent('0/1')
     }
 
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
-    expect(screen.getByTestId('swarm-hive-hex-hex-finisher')).toHaveAttribute(
-      'data-state',
-      'queued',
-    )
-    expect(screen.getByTestId('swarm-hive-hex-hex-verifier')).toHaveAttribute(
-      'data-state',
-      'queued',
-    )
+    expect(getHiveGroup('finisher')).toHaveAttribute('data-state', 'queued')
+    expect(getHiveGroup('verifier')).toHaveAttribute('data-state', 'queued')
     await user.click(screen.getByRole('button', { name: 'Previous step' }))
-    expect(screen.getByTestId('swarm-hive-hex-hex-finisher')).toHaveAttribute('data-state', 'done')
-    expect(screen.getByTestId('swarm-hive-hex-hex-stage-maker')).toHaveAttribute(
-      'data-state',
-      'done',
-    )
-    expect(screen.getByTestId('swarm-hive-hex-hex-verifier')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('finisher')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('stage-maker')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('verifier')).toHaveAttribute('data-state', 'done')
 
-    await user.click(screen.getByTestId('swarm-graph-live'))
+    await user.click(screen.getByRole('button', { name: 'Return to Live' }))
     await user.click(screen.getByRole('button', { name: 'Mentions' }))
-    const verifierNode = await screen.findByTestId('swarm-graph-node-verifier')
+    const verifierNode = await findGraphNode('verifier')
     expect(verifierNode).toHaveAttribute('aria-label', expect.stringMatching(/stopped/i))
     expect(verifierNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotKilled/)
 
@@ -3115,9 +3188,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('3 of 3 done')
+    expect(getHiveCoordinator()).toHaveTextContent('3 of 3 done')
     for (const id of ['finisher', 'stage-maker', 'verifier']) {
-      const tile = screen.getByTestId(`swarm-hive-hex-hex-${id}`)
+      const tile = getHiveGroup(id)
       expect(tile).toHaveAttribute('data-state', 'done')
       expect(tile).toHaveTextContent('1/1')
     }
@@ -3176,16 +3249,10 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-hive-hex-ws-finisher')).toHaveAttribute(
-      'data-state',
-      'stopped',
-    )
-    expect(screen.getByTestId('swarm-hive-hex-ws-finisher')).toHaveTextContent('0/1')
-    expect(screen.getByTestId('swarm-hive-hex-ws-stage')).toHaveAttribute('data-state', 'done')
-    expect(screen.getByTestId('swarm-hive-hex-ws-verifier')).toHaveAttribute(
-      'data-state',
-      'stopped',
-    )
+    expect(getHiveGroup('Finisher')).toHaveAttribute('data-state', 'stopped')
+    expect(getHiveGroup('Finisher')).toHaveTextContent('0/1')
+    expect(getHiveGroup('Stage')).toHaveAttribute('data-state', 'done')
+    expect(getHiveGroup('Verifier')).toHaveAttribute('data-state', 'stopped')
     prefsStore.dispose()
   })
 })

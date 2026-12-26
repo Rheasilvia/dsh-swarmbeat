@@ -6,12 +6,9 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
-import {
-  deriveWorkerSurfaceSummary,
-  resolveSwarmDisplayTitle,
-} from '@client/domain/swarm-surface-state'
-import { cx } from '@client/components/class-names'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/members'
+import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { StageHostMode } from '@client/state/preferences'
@@ -60,7 +57,6 @@ export function SwarmStatusBar({
   return (
     <section
       className={cx(tokensCss['swarmTokens'], primitives['shrink0'], css['root'])}
-      data-testid="swarm-status-bar"
       aria-label={`${titleText} (${t('board.status.running')})`}
     >
       <div className={cx(primitives['col'], css['body'])}>
@@ -149,10 +145,7 @@ export function SwarmStatusBar({
         </div>
 
         {activeArtifact !== null ? (
-          <div
-            className={cx(primitives['row'], primitives['minW0'], css['stageRow'])}
-            data-testid="swarm-status-stage-indicator"
-          >
+          <div className={cx(primitives['row'], primitives['minW0'], css['stageRow'])}>
             <span className={cx(primitives['pill'], primitives['shrink0'], css['countPill'])}>
               {t('board.tabs.stage')}
             </span>
@@ -179,23 +172,23 @@ export function SwarmStatusBar({
                 [
                   [
                     onOpenStagePip,
-                    'swarm-status-stage-pip',
+                    'pip',
                     stageOpen && !stageMinimized && stageHost === 'pip',
                     t('stage.pipTitle'),
                   ],
                   [
                     onOpenStageBoard,
-                    'swarm-status-stage-board',
+                    'board',
                     stageOpen && stageHost === 'board-tab',
                     t('status.stageBoard'),
                   ],
                 ] as const
-              ).map(([handler, testId, pressed, label]) =>
+              ).map(([handler, actionId, pressed, label]) =>
                 handler !== undefined ? (
                   <button
-                    key={testId}
+                    key={actionId}
                     type="button"
-                    data-testid={testId}
+                    data-stage-pip-trigger={actionId === 'pip' ? 'status' : undefined}
                     aria-pressed={pressed}
                     className={cx(primitives['focusRing'], css['stageSwitchBtn'])}
                     onClick={handler}

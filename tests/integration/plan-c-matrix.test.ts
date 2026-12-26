@@ -16,7 +16,7 @@ import {
   type BoardEventRecord,
   type TaskBoardSnapshot,
 } from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt } from '@host/agent'
 import { ScriptedSwarmAdapter } from '../host/swarm/scripted/adapter.ts'
 
 const tempDirs: string[] = []
@@ -630,8 +630,8 @@ describe('Plan C V1-V10 integration matrix', () => {
     expect(passiveCoord.sections[0]?.text).not.toContain('## Swarm Monitor (Active Mode)')
 
     const compressed = readFileSync(join(process.cwd(), 'lib/prompts.br'))
-    expect(compressed.length).toBeLessThanOrEqual(11_500)
-    const decoded = JSON.parse(brotliDecompressSync(compressed).toString('utf8')) as string[]
-    expect(decoded.length).toBeGreaterThanOrEqual(28)
+    expect(compressed.length).toBeLessThanOrEqual(8_300)
+    const decoded = JSON.parse(brotliDecompressSync(compressed).toString('utf8')) as unknown[]
+    expect(decoded.length).toBeGreaterThanOrEqual(25)
   })
 })

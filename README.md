@@ -239,8 +239,10 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
-- **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.3.0-rc.5` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+- The **Coordinator** stays on DSH's native root model/effort selector. **Executor Model** and **Executor Effort** are per-root preferences saved independently via **Save Executor** (`GET`/`POST /api/agy-swarm/executor`) into `$DSH_HOME/swarmbeat/swarmbeat.sqlite` (WAL mode, guarded by `HostIoService`); live options always come from DSH via read-only `GET /api/agy-swarm/models` without creating a board or persisting model catalogs.
+- Saving an Executor choice affects subsequent `swarm add` batches in that root session and initializes genuinely new root sessions across the same `DSH_HOME` without changing existing members, other existing roots, or DSH defaults; explicitly saving **Follow Root** resets both the current root and future new roots to follow their live root.
+- **Save** writes the six general profile fields atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** unsets user overrides for those six fields without changing Executor preferences, and CLI `--patch` overlays or concurrent edits are refused inline.
+- Shipped DSH `0.3.0-rc.5` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset the six general options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 </details>
 
@@ -248,7 +250,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 
 Workers make additional calls through your configured DSH model. Briefs and board messages are visible to other members and may enter model requests. Keep secrets out. A read-only prompt is a request, so restrict tool and file permissions in DSH before starting.
 
-By default, `swarm{action:"add"}` inherits the caller's active provider, full model ID and explicit reasoning effort, including on a fork. To choose a different model for `add` or `model`, copy `provider` and the full `id` from `swarm{action:"models"}` into separate fields, for example `provider: "magpie-gateway", model: "group/cli-pool"`. Keep every slash in the ID. If several providers offer the same ID or a catalog is unavailable, supplying both fields avoids guessing.
+The coordinator uses DSH's native selector. New members added with `swarm{action:"add"}` follow that root session's **Executor Model** and **Executor Effort** from `/swarmit settings` (or follow the live root, including Worker helpers, when set to **Follow Root**); `add` rejects `provider`/`model` (`invalid_request`). For later authorized `swarm{action:"model"}` switches (and quota recovery), pass `provider` and the full `id` from `swarm{action:"models"}` (e.g. `provider: "magpie-gateway", model: "group/cli-pool"`, keeping all slashes); manual holds, status, and ownership checks remain enforced.
 
 When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child preserving uncommitted changes. If any clone fails, SwarmBeat rolls back the newly cloned workspaces atomically. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
 

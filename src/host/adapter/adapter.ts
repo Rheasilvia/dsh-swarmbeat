@@ -17,9 +17,9 @@ import type {
   SwarmTurnDelivery,
   SwitchModelOptions,
 } from '@host/swarm'
-import { requireDshAgents, requireDshLlm } from '../dsh-compat.ts'
+import { requireDshAgents, requireDshLlm } from '../compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
-import { DshAgentComposer } from './agent-composer.ts'
+import { DshAgentComposer } from './composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
 import {
   attachLiveDshMember,
@@ -28,14 +28,23 @@ import {
   resumeDshMember,
   snapshotDshLiveMemberStates,
   type MemberAttachBaseDeps,
-} from './member-resume.ts'
-import { currentMemberTurn, confirmMemberStopped, interruptMemberTurn } from './member-interrupt.ts'
-import { stopDshMemberSession } from './member-stop.ts'
-import { applyDshModelSelection, listDshModels, toDshSelection } from './model-catalog.ts'
+} from './members/resume.ts'
+import {
+  confirmMemberStopped,
+  currentMemberTurn,
+  interruptMemberTurn,
+  stopDshMemberSession,
+} from './members/control.ts'
+import {
+  applyDshModelSelection,
+  listDshModels,
+  resolveDshModelInfo,
+  toDshSelection,
+} from './spawn/catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
-import { DshSessionRegistry } from './session-registry.ts'
-import { createDshForkCompat, spawnDshMember } from './spawn-strategies.ts'
-import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
+import { DshSessionRegistry } from './sessions.ts'
+import { createDshForkCompat, spawnDshMember } from './spawn/strategies.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './wake.ts'
 
 export type { DshAdapterRuntime }
 
@@ -55,6 +64,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly #reg = new DshSessionRegistry()
   readonly #composer: DshAgentComposer
   readonly #fork: ForkCompat
+  readonly #attachBaseDeps: MemberAttachBaseDeps
+  readonly tracksHandoffAdmission = true
   #rt: DshAdapterRuntime | null = null
   #disposed = false
 
@@ -69,6 +80,16 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       requireRuntime: () => this.#requireRt(),
       ...(options.channels !== undefined ? { channels: options.channels } : {}),
     })
+    this.#attachBaseDeps = {
+      registry: this.#reg,
+      composer: this.#composer,
+      isDisposed: () => this.#disposed,
+      getRuntime: () => this.#rt,
+      requireRuntime: () => this.#requireRt(),
+      ...(options.onChildRegistered !== undefined
+        ? { onChildRegistered: options.onChildRegistered }
+        : {}),
+    }
     if (options.runtime !== undefined) this.bindRuntime(options.runtime)
   }
 
@@ -82,7 +103,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.#reg.registerDisposer(
       this.#ctx.on('agent/created', async ({ agent }) => {
         await handleDshMemberCreated({
-          ...this.#attachBase(),
+          ...this.#attachBaseDeps,
           rootAgentId: this.#root.id,
           pendingMemberAttaches: this.#attaching,
           attach: (member, live) => this.#attachLive(member, live),
@@ -148,15 +169,23 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     confirmMemberStopped(this.#ctx, this.#liveMember(m), p, m.dsh_session_id ?? m.conversation_id)
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
-    let agent: Agent | null
-    if (delivery.kind === 'assignment') {
-      if (this.#disposed) throw new Error('cannot dispatch an assignment after swarm disposal')
-      agent = this.#reg.resolveAgentByName(this.#ctx, member.name)
-      if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
-    } else {
-      if (this.#disposed) throw new Error('cannot wake after swarm disposal')
-      agent = await this.#ensureLive(member)
-      if (agent === null) throw new Error(`cannot wake unavailable member @${member.name}`)
+    if (this.#disposed) {
+      throw new Error(
+        delivery.kind === 'assignment'
+          ? 'cannot dispatch an assignment after swarm disposal'
+          : 'cannot wake after swarm disposal',
+      )
+    }
+    const agent =
+      delivery.kind === 'assignment'
+        ? this.#reg.resolveAgentByName(this.#ctx, member.name)
+        : await this.#ensureLive(member)
+    if (agent === null) {
+      throw new Error(
+        delivery.kind === 'assignment'
+          ? `cannot dispatch to unavailable worker @${member.name}`
+          : `cannot wake unavailable member @${member.name}`,
+      )
     }
     if (this.#disposed || member.manual_pause || member.killed || member.finished)
       throw new Error('Member unavailable for delivery')
@@ -165,6 +194,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         summary: summarizeDelivery(delivery),
         reason: delivery.reason,
         seqs: delivery.seqs,
+        ...(delivery.deliveryId !== undefined ? { deliveryId: delivery.deliveryId } : {}),
       }),
     )
   }
@@ -209,23 +239,15 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   stopMember(member: SwarmMemberRecord): Promise<void> {
-    const pending = this.#stopping.get(member.name)
-    if (pending !== undefined) return pending
-    const stop = Promise.resolve()
-      .then(() =>
-        stopDshMemberSession({
-          ctx: this.#ctx,
-          registry: this.#reg,
-          forkCompat: this.#fork,
-          getRuntime: () => this.#rt,
-          member,
-        }),
-      )
-      .finally(() => {
-        this.#stopping.delete(member.name)
-      })
-    this.#stopping.set(member.name, stop)
-    return stop
+    return this.#inFlight(this.#stopping, member.name, () =>
+      stopDshMemberSession({
+        ctx: this.#ctx,
+        registry: this.#reg,
+        forkCompat: this.#fork,
+        getRuntime: () => this.#rt,
+        member,
+      }),
+    )
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
@@ -246,6 +268,10 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> {
     return listDshModels(this.#ctx, query)
+  }
+
+  resolveModelInfo(provider: string, model: string) {
+    return resolveDshModelInfo(this.#ctx, provider, model)
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
@@ -294,35 +320,25 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     })
   }
 
-  #trackAttach(name: string, task: () => Promise<Agent | null>): Promise<Agent | null> {
-    const key = name.toLowerCase()
-    const pending = this.#attaching.get(key)
+  #inFlight<T>(map: Map<string, Promise<T>>, key: string, task: () => Promise<T>): Promise<T> {
+    const pending = map.get(key)
     if (pending !== undefined) return pending
     const p = Promise.resolve()
       .then(task)
       .finally(() => {
-        this.#attaching.delete(key)
+        map.delete(key)
       })
-    this.#attaching.set(key, p)
+    map.set(key, p)
     return p
   }
 
-  #attachBase(): MemberAttachBaseDeps {
-    return {
-      registry: this.#reg,
-      composer: this.#composer,
-      isDisposed: () => this.#disposed,
-      getRuntime: () => this.#rt,
-      requireRuntime: () => this.#requireRt(),
-      ...(this.#opts.onChildRegistered !== undefined
-        ? { onChildRegistered: this.#opts.onChildRegistered }
-        : {}),
-    }
+  #trackAttach(name: string, task: () => Promise<Agent | null>): Promise<Agent | null> {
+    return this.#inFlight(this.#attaching, name.toLowerCase(), task)
   }
 
   #attachLive(member: SwarmMemberRecord, live: Agent): Promise<Agent | null> {
     return this.#trackAttach(member.name, () =>
-      attachLiveDshMember({ ...this.#attachBase(), member, agent: live }),
+      attachLiveDshMember({ ...this.#attachBaseDeps, member, agent: live }),
     )
   }
 
@@ -337,7 +353,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     if (live !== undefined) return this.#attachLive(member, live)
     return this.#trackAttach(member.name, () =>
       resumeDshMember({
-        ...this.#attachBase(),
+        ...this.#attachBaseDeps,
         ctx: this.#ctx,
         rootAgent: this.#root,
         member,

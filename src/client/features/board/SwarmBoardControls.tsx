@@ -2,7 +2,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo } from 'react'
 import type { BoardSearchDirection } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmBoardFeed.module.css'
 import { isQuickFilterEqual, type BoardChannelFilter, type BoardQuickFilter } from './filter.ts'
@@ -111,7 +111,7 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
           type="search"
           aria-label={t('board.searchLabel')}
           placeholder={t('board.searchPlaceholder')}
-          className={css['searchInput']}
+          className={cx(primitives['focusRing'], css['searchInput'])}
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
         />

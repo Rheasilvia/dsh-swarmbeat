@@ -1,5 +1,5 @@
 const HOST_OUTER =
-  '^src/host/(adapter|plugins)/|^src/host/(index|tools|commands|service|http-api|projection|config|dsh-compat|swarm-mount)\\.ts$'
+  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
 
 module.exports = {
   forbidden: [
@@ -13,12 +13,12 @@ module.exports = {
     {
       name: 'shared-entrypoint-boundary',
       comment:
-        'Files outside src/shared/ may import src/shared/index.ts or src/shared/prompts.ts, never internal modules.',
+        'Files outside src/shared/ may import only src/shared/index.ts, never internal modules.',
       severity: 'error',
       from: { pathNot: '^src/shared/' },
       to: {
         path: '^src/shared/',
-        pathNot: '^src/shared/(index|prompts)\\.ts$',
+        pathNot: '^src/shared/index\\.ts$',
       },
     },
     {
@@ -51,6 +51,37 @@ module.exports = {
       to: { path: '^tests/' },
     },
     {
+      name: 'host-agent-entrypoint-boundary',
+      comment:
+        'Only src/host/agent/index.ts is public; internal prompts, skills, and tools modules are private to src/host/agent/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/agent/' },
+      to: {
+        path: '^src/host/agent/',
+        pathNot: '^src/host/agent/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-http-entrypoint-boundary',
+      comment: 'Only src/host/http/index.ts is public; internal HTTP/SSE modules are private.',
+      severity: 'error',
+      from: { pathNot: '^src/host/http/' },
+      to: {
+        path: '^src/host/http/',
+        pathNot: '^src/host/http/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-service-entrypoint-boundary',
+      comment: 'Only src/host/service/index.ts is public; internal service modules are private.',
+      severity: 'error',
+      from: { pathNot: '^src/host/service/' },
+      to: {
+        path: '^src/host/service/',
+        pathNot: '^src/host/service/index\\.ts$',
+      },
+    },
+    {
       name: 'host-platform-entrypoint-boundary',
       comment:
         'Only src/host/platform/index.ts is public; internal modules are private to src/host/platform/.',
@@ -59,6 +90,17 @@ module.exports = {
       to: {
         path: '^src/host/platform/',
         pathNot: '^src/host/platform/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-persistence-entrypoint-boundary',
+      comment:
+        'Only src/host/persistence/index.ts is public; internal storage, log, and SQLite modules are private to src/host/persistence/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/persistence/' },
+      to: {
+        path: '^src/host/persistence/',
+        pathNot: '^src/host/persistence/index\\.ts$',
       },
     },
     {
@@ -125,7 +167,17 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(platform|board|wake|workspace|swarm|adapter)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter|http|service)/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-engines-dag-agent',
+      comment:
+        'Host agent domain (prompts, skills, tools) is a pure leaf and may depend only on shared, never Node built-ins or other host engines.',
+      severity: 'error',
+      from: { path: '^src/host/agent/' },
+      to: {
+        pathNot: '^src/host/agent/|^src/shared/',
       },
     },
     {
@@ -140,12 +192,69 @@ module.exports = {
       },
     },
     {
+      name: 'host-engines-dag-persistence',
+      comment:
+        'Host persistence layer may depend only on shared, platform, compat, Node built-ins, and external runtime types, never domain engines or outer host layers.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/' },
+      to: {
+        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
+      },
+    },
+    {
+      name: 'host-persistence-internal-dag-core',
+      comment:
+        'Persistence shared core primitives must not depend on board or sqlite storage domains.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/core/' },
+      to: { path: '^src/host/persistence/(board|sqlite)/' },
+    },
+    {
+      name: 'host-persistence-internal-dag-board-no-sqlite',
+      comment: 'Board file persistence must remain isolated from DSH_HOME SQLite persistence.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/board/' },
+      to: { path: '^src/host/persistence/sqlite/' },
+    },
+    {
+      name: 'host-persistence-internal-dag-sqlite-no-board',
+      comment:
+        'DSH_HOME SQLite persistence must remain isolated from Swarm board file persistence.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/sqlite/' },
+      to: { path: '^src/host/persistence/board/' },
+    },
+    {
       name: 'host-engines-dag-board',
       comment:
-        'Host board engine may depend only on shared and platform, never wake, workspace, swarm, or outer host modules.',
+        'Host board engine may depend only on shared, platform, and persistence, never wake, workspace, swarm, or outer host modules.',
       severity: 'error',
       from: { path: '^src/host/board/' },
       to: { path: `^src/host/(wake|workspace|swarm)/|${HOST_OUTER}` },
+    },
+    {
+      name: 'host-service-no-io-or-http-direct',
+      comment:
+        'Host application service layer must not import node:fs, node:sqlite, or src/host/http/; inbound adapters depend inward on service ports and all storage I/O routes through @host/persistence.',
+      severity: 'error',
+      from: { path: '^src/host/service/' },
+      to: { path: '^node:(fs|fs/promises|sqlite)$|^src/host/http/' },
+    },
+    {
+      name: 'host-service-executor-pure-ports',
+      comment:
+        'Session executor use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
+      severity: 'error',
+      from: { path: '^src/host/service/executor\\.ts$' },
+      to: { path: '^src/host/persistence/' },
+    },
+    {
+      name: 'host-http-no-persistence-direct',
+      comment:
+        'Host HTTP transport layer must not import persistence or node:sqlite directly; go through SwarmLookupProvider and Board facades.',
+      severity: 'error',
+      from: { path: '^src/host/http/' },
+      to: { path: '^src/host/persistence/|^node:sqlite$' },
     },
     {
       name: 'host-engines-dag-workspace',
@@ -295,6 +404,50 @@ module.exports = {
       },
     },
     {
+      name: 'client-feature-stage-isolated',
+      comment: 'Client stage feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/stage/' },
+      to: { path: '^src/client/features/(?!stage/)' },
+    },
+    {
+      name: 'client-feature-graph-isolated',
+      comment: 'Client graph feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/graph/' },
+      to: { path: '^src/client/features/(?!graph/)' },
+    },
+    {
+      name: 'client-feature-chat-isolated',
+      comment: 'Client chat feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/chat/' },
+      to: { path: '^src/client/features/(?!chat/)' },
+    },
+    {
+      name: 'client-feature-session-isolated',
+      comment: 'Client session feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/session/' },
+      to: { path: '^src/client/features/(?!session/)' },
+    },
+    {
+      name: 'client-feature-overview-dag',
+      comment:
+        'Client overview feature may depend only on stage (thumb and curation), never board, graph, chat, or session.',
+      severity: 'error',
+      from: { path: '^src/client/features/overview/' },
+      to: { path: '^src/client/features/(?!overview/|stage/)' },
+    },
+    {
+      name: 'client-feature-board-dag',
+      comment:
+        'Client board workspace shell may compose overview, stage, and graph, never chat or session.',
+      severity: 'error',
+      from: { path: '^src/client/features/board/' },
+      to: { path: '^src/client/features/(chat|session)/' },
+    },
+    {
       name: 'client-dsh-layer',
       comment: 'Client dsh layer must not import public client entrypoints or playground.',
       severity: 'error',
@@ -322,7 +475,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^playground/' },
       to: {
-        path: '^src/(?!shared/(index|prompts)\\.ts$|client/(sync|prefs|ui)\\.ts$)|^tests/(?!fixtures/)',
+        path: '^src/(?!shared/index\\.ts$|client/(sync|prefs|ui)\\.ts$)|^tests/(?!fixtures/)',
       },
     },
   ],

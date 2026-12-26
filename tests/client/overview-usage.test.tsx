@@ -22,6 +22,22 @@ function buckets(
   }
 }
 
+const USAGE_TRIGGER_NAME = /tokens ·|Token usage unavailable|暂无 token 用量/u
+
+function getOverallOverviewCard(): HTMLElement {
+  const card = screen.getByRole('heading', { level: 3 }).closest('article')
+  if (card === null) throw new Error('Expected overview hero article')
+  return card
+}
+
+function getUsageTrigger(scope: HTMLElement): HTMLElement {
+  return within(scope).getByRole('button', { name: USAGE_TRIGGER_NAME })
+}
+
+function queryUsageTrigger(scope: HTMLElement): HTMLElement | null {
+  return within(scope).queryByRole('button', { name: USAGE_TRIGGER_NAME })
+}
+
 describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
   afterEach(() => {
     cleanup()
@@ -50,8 +66,8 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     expect(onOverviewActiveChange).toHaveBeenLastCalledWith(true)
-    expect(screen.queryByTestId('swarm-overview-overall-usage')).toBeNull()
-    expect(screen.queryAllByTestId('swarm-overview-workstream-usage')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: USAGE_TRIGGER_NAME })).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Loading token usage…' })).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Members' }))
     expect(onOverviewActiveChange).toHaveBeenLastCalledWith(false)
@@ -133,18 +149,13 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const overall = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overall).toHaveTextContent('530K tokens · 80% cache')
+    expect(getUsageTrigger(getOverallOverviewCard())).toHaveTextContent('530K tokens · 80% cache')
 
     const workstreams = screen.getByRole('region', { name: 'Workstreams' })
     const apiCard = within(workstreams).getByText('Backend API').closest('article')!
-    expect(within(apiCard).getByTestId('swarm-overview-workstream-usage')).toHaveTextContent(
-      '12.2K tokens · 88% cache',
-    )
+    expect(getUsageTrigger(apiCard)).toHaveTextContent('12.2K tokens · 88% cache')
     const webCard = within(workstreams).getByText('Web UI').closest('article')!
-    expect(within(webCard).getByTestId('swarm-overview-workstream-usage')).toHaveTextContent(
-      '517K tokens · 80% cache',
-    )
+    expect(getUsageTrigger(webCard)).toHaveTextContent('517K tokens · 80% cache')
 
     rerender(
       <SwarmBoardTab
@@ -174,9 +185,7 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '530K tokens · 80% 缓存',
-    )
+    expect(getUsageTrigger(getOverallOverviewCard())).toHaveTextContent('530K tokens · 80% 缓存')
   })
 
   it('formats compact counts, zero-prompt sessions, 0% cache, exact 100%, and 99.96% partial hits without rounding to 100%', () => {
@@ -296,9 +305,7 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
 
     const workstreams = screen.getByRole('region', { name: 'Workstreams' })
     const cardText = (title: string) =>
-      within(within(workstreams).getByText(title).closest('article')!).getByTestId(
-        'swarm-overview-workstream-usage',
-      ).textContent
+      getUsageTrigger(within(workstreams).getByText(title).closest('article')!).textContent
 
     expect(cardText('w517')).toBe('517 tokens · 80% cache')
     expect(cardText('w999')).toBe('999 tokens · 75% cache')
@@ -392,16 +399,16 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const overall = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overall).toHaveTextContent('5.2K tokens · 74% cache')
+    const overallCard = getOverallOverviewCard()
+    const overallTrigger = getUsageTrigger(overallCard)
+    expect(overallTrigger).toHaveTextContent('5.2K tokens · 74% cache')
 
-    const overallTrigger = within(overall).getByRole('button')
     expect(overallTrigger).toHaveAttribute('aria-expanded', 'false')
-    expect(within(overall).queryByRole('tooltip')).toBeNull()
+    expect(within(overallCard).queryByRole('tooltip')).toBeNull()
 
     await user.hover(overallTrigger)
     expect(overallTrigger).toHaveAttribute('aria-expanded', 'true')
-    const tooltip = within(overall).getByRole('tooltip')
+    const tooltip = within(overallCard).getByRole('tooltip')
     expect(tooltip).toBeVisible()
     expect(tooltip).toHaveTextContent('Uncached input1,000')
     expect(tooltip).toHaveTextContent('Cache read3,000')
@@ -414,26 +421,25 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
     await expectNoA11yViolations(container)
 
     await user.unhover(overallTrigger)
-    expect(within(overall).queryByRole('tooltip')).toBeNull()
+    expect(within(overallCard).queryByRole('tooltip')).toBeNull()
 
     act(() => {
       overallTrigger.focus()
     })
     expect(overallTrigger).toHaveAttribute('aria-expanded', 'true')
-    expect(within(overall).getByRole('tooltip')).toBeVisible()
+    expect(within(overallCard).getByRole('tooltip')).toBeVisible()
 
     await user.keyboard('{Escape}')
     expect(overallTrigger).toHaveAttribute('aria-expanded', 'false')
-    expect(within(overall).queryByRole('tooltip')).toBeNull()
+    expect(within(overallCard).queryByRole('tooltip')).toBeNull()
 
-    const workstreamTrigger = within(
-      screen.getByTestId('swarm-overview-workstream-usage'),
-    ).getByRole('button')
+    const apiCard = within(screen.getByRole('region', { name: 'Workstreams' }))
+      .getByText('API Slice')
+      .closest('article')!
+    const workstreamTrigger = getUsageTrigger(apiCard)
     await user.tab()
     expect(workstreamTrigger).toHaveFocus()
-    const wsTooltip = within(screen.getByTestId('swarm-overview-workstream-usage')).getByRole(
-      'tooltip',
-    )
+    const wsTooltip = within(apiCard).getByRole('tooltip')
     expect(wsTooltip).toHaveTextContent('Output500')
     expect(wsTooltip).not.toHaveTextContent('Coordinator')
   })
@@ -518,31 +524,28 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '13.2K tokens · 95% cache',
-    )
+    expect(getUsageTrigger(getOverallOverviewCard())).toHaveTextContent('13.2K tokens · 95% cache')
 
     const workstreams = screen.getByRole('region', { name: 'Workstreams' })
     const multiCard = within(workstreams).getByText('Core Integration').closest('article')!
-    const multiUsage = within(multiCard).getByTestId('swarm-overview-workstream-usage')
-    expect(multiUsage).toHaveTextContent('10K tokens · 98% cache')
-    expect(multiUsage).toHaveTextContent('Shared')
+    const multiTrigger = getUsageTrigger(multiCard)
+    expect(multiTrigger).toHaveTextContent('10K tokens · 98% cache')
+    expect(within(multiCard).getByText('Shared')).toBeInTheDocument()
 
-    await user.hover(within(multiUsage).getByRole('button'))
-    expect(within(multiUsage).getByRole('tooltip')).toHaveTextContent(
+    await user.hover(multiTrigger)
+    expect(within(multiCard).getByRole('tooltip')).toHaveTextContent(
       'Reflects full session of shared owner; Overall counts each session once. (@api)',
     )
 
     const apiOnlyCard = within(workstreams).getByText('API Contract').closest('article')!
-    const apiOnlyUsage = within(apiOnlyCard).getByTestId('swarm-overview-workstream-usage')
-    expect(apiOnlyUsage).toHaveTextContent('100 tokens · 0% cache')
-    expect(apiOnlyUsage).toHaveTextContent('Shared')
+    expect(getUsageTrigger(apiOnlyCard)).toHaveTextContent('100 tokens · 0% cache')
+    expect(within(apiOnlyCard).getByText('Shared')).toBeInTheDocument()
 
     const coordCard = within(workstreams).getByText('Coord Only').closest('article')!
-    expect(within(coordCard).queryByTestId('swarm-overview-workstream-usage')).toBeNull()
+    expect(queryUsageTrigger(coordCard)).toBeNull()
 
     const ghostCard = within(workstreams).getByText('Ghost Slice').closest('article')!
-    expect(within(ghostCard).queryByTestId('swarm-overview-workstream-usage')).toBeNull()
+    expect(queryUsageTrigger(ghostCard)).toBeNull()
 
     await expectNoA11yViolations(container)
 
@@ -565,12 +568,8 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
     expect(within(derivedWorkstreams).queryByText('@narrator')).toBeNull()
     expect(within(derivedWorkstreams).getByText('@retired')).toBeInTheDocument()
     const retiredCard = within(derivedWorkstreams).getByText('@retired').closest('article')!
-    expect(within(retiredCard).getByTestId('swarm-overview-workstream-usage')).toHaveTextContent(
-      '1.1K tokens · 80% 缓存',
-    )
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '13.2K tokens · 95% 缓存',
-    )
+    expect(getUsageTrigger(retiredCard)).toHaveTextContent('1.1K tokens · 80% 缓存')
+    expect(getUsageTrigger(getOverallOverviewCard())).toHaveTextContent('13.2K tokens · 95% 缓存')
     await expectNoA11yViolations(container)
   })
 
@@ -647,28 +646,25 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const overall = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overall).toHaveTextContent('1.7K tokens · 90% cache')
-    expect(overall).toHaveTextContent('Partial')
-    await user.hover(within(overall).getByRole('button'))
-    expect(within(overall).getByRole('tooltip')).toHaveTextContent(
+    const overallCard = getOverallOverviewCard()
+    const overallTrigger = getUsageTrigger(overallCard)
+    expect(overallTrigger).toHaveTextContent('1.7K tokens · 90% cache')
+    expect(within(overallCard).getByText('Partial')).toBeInTheDocument()
+    await user.hover(overallTrigger)
+    expect(within(overallCard).getByRole('tooltip')).toHaveTextContent(
       'Omitted sessions: 3 · Migration required: 1',
     )
 
     const workstreams = screen.getByRole('region', { name: 'Workstreams' })
     const partialCard = within(workstreams).getByText('Partial Pair').closest('article')!
-    expect(within(partialCard).getByTestId('swarm-overview-workstream-usage')).toHaveTextContent(
-      '550 tokens · 90% cache',
-    )
-    expect(within(partialCard).getByTestId('swarm-overview-workstream-usage')).toHaveTextContent(
-      'Partial',
-    )
+    expect(getUsageTrigger(partialCard)).toHaveTextContent('550 tokens · 90% cache')
+    expect(within(partialCard).getByText('Partial')).toBeInTheDocument()
 
     const pendingCard = within(workstreams).getByText('Pending Pair').closest('article')!
-    const pendingUsage = within(pendingCard).getByTestId('swarm-overview-workstream-usage')
-    expect(pendingUsage).toHaveTextContent('—')
-    await user.hover(within(pendingUsage).getByRole('button'))
-    expect(within(pendingUsage).getByRole('tooltip')).toHaveTextContent(
+    const pendingTrigger = getUsageTrigger(pendingCard)
+    expect(pendingTrigger).toHaveTextContent('—')
+    await user.hover(pendingTrigger)
+    expect(within(pendingCard).getByRole('tooltip')).toHaveTextContent(
       'No member sessions have recorded token usage yet.',
     )
 
@@ -694,8 +690,11 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('…')
-    expect(screen.getByTestId('swarm-overview-overall-usage').textContent).not.toContain('—')
+    const loadingStatus = within(getOverallOverviewCard()).getByRole('status', {
+      name: 'Loading token usage…',
+    })
+    expect(loadingStatus).toHaveTextContent('…')
+    expect(loadingStatus.textContent).not.toContain('—')
     await expectNoA11yViolations(container)
 
     rerender(
@@ -717,10 +716,11 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const serviceUnavailable = screen.getByTestId('swarm-overview-overall-usage')
-    expect(serviceUnavailable).toHaveTextContent('—')
-    await user.hover(within(serviceUnavailable).getByRole('button'))
-    expect(within(serviceUnavailable).getByRole('tooltip')).toHaveTextContent(
+    const unavailableCard = getOverallOverviewCard()
+    const unavailableTrigger = getUsageTrigger(unavailableCard)
+    expect(unavailableTrigger).toHaveTextContent('—')
+    await user.hover(unavailableTrigger)
+    expect(within(unavailableCard).getByRole('tooltip')).toHaveTextContent(
       'Token usage is unavailable in this host profile.',
     )
 
@@ -753,7 +753,7 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('—')
+    expect(getUsageTrigger(getOverallOverviewCard())).toHaveTextContent('—')
     await expectNoA11yViolations(container)
   })
 
@@ -807,18 +807,19 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const overall = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overall).toHaveTextContent('550 tokens · 80% cache')
-    expect(overall).toHaveTextContent('Partial')
-    await user.hover(within(overall).getByRole('button'))
-    expect(within(overall).getByRole('tooltip')).toHaveTextContent(
+    const overallCard = getOverallOverviewCard()
+    const overallTrigger = getUsageTrigger(overallCard)
+    expect(overallTrigger).toHaveTextContent('550 tokens · 80% cache')
+    expect(within(overallCard).getByText('Partial')).toBeInTheDocument()
+    await user.hover(overallTrigger)
+    expect(within(overallCard).getByRole('tooltip')).toHaveTextContent(
       'Omitted sessions: 1 · Migration required: 1',
     )
 
     const apiCard = within(screen.getByRole('region', { name: 'Workstreams' }))
       .getByText('API Slice')
       .closest('article')!
-    const wsUsage = within(apiCard).getByTestId('swarm-overview-workstream-usage')
+    const wsUsage = getUsageTrigger(apiCard)
     const chatBtn = within(apiCard).getByRole('button', { name: 'Chat' })
     expect(wsUsage.compareDocumentPosition(chatBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
@@ -842,10 +843,11 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
       />,
     )
 
-    const migrationOnly = screen.getByTestId('swarm-overview-overall-usage')
-    expect(migrationOnly).toHaveTextContent('—')
-    await user.hover(within(migrationOnly).getByRole('button'))
-    expect(within(migrationOnly).getByRole('tooltip')).toHaveTextContent(
+    const migrationOnlyCard = getOverallOverviewCard()
+    const migrationOnlyTrigger = getUsageTrigger(migrationOnlyCard)
+    expect(migrationOnlyTrigger).toHaveTextContent('—')
+    await user.hover(migrationOnlyTrigger)
+    expect(within(migrationOnlyCard).getByRole('tooltip')).toHaveTextContent(
       '需要迁移会话记录后才能统计 token 用量。',
     )
 
@@ -868,10 +870,9 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '1.1K tokens · 90% cache',
-    )
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('Partial')
+    const nanCard = getOverallOverviewCard()
+    expect(getUsageTrigger(nanCard)).toHaveTextContent('1.1K tokens · 90% cache')
+    expect(within(nanCard).getByText('Partial')).toBeInTheDocument()
 
     rerender(
       <SwarmBoardTab
@@ -886,8 +887,10 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-error')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-overview-overall-usage')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Failed to load narrator overview: Invalid overview',
+    )
+    expect(screen.queryByRole('button', { name: USAGE_TRIGGER_NAME })).toBeNull()
 
     rerender(
       <SwarmBoardTab
@@ -902,7 +905,9 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-empty')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-overview-overall-usage')).toBeNull()
+    expect(
+      screen.getByText('No narrator overview yet. Add a @narrator member to maintain view.json.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: USAGE_TRIGGER_NAME })).toBeNull()
   })
 })

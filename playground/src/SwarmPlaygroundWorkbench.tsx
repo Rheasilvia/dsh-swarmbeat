@@ -216,7 +216,7 @@ export function SwarmPlaygroundWorkbench({
   )
 
   return (
-    <div className={css['root']} data-testid="swarm-playground-workbench">
+    <div className={css['root']}>
       <SwarmPlaygroundHeader
         scenario={scenario}
         syncMode={syncMode}

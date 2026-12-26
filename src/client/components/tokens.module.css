@@ -7,36 +7,58 @@
   --bee-cutout: var(--swarm-avatar-cutout, var(--swarm-surface-layer-2));
   --swarm-graph-signal: light-dark(#b74313, #ff9260);
   --swarm-graph-halo: light-dark(#af441e, #ffc7a4);
-  --swarm-accent: var(--dsw-alias-state-business-primary, #4d6bfe);
-  --swarm-accent-bg: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
-  --swarm-success: var(--dsw-alias-state-success-primary, #16a34a);
-  --swarm-success-bg: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
-  --swarm-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
+  --swarm-accent: var(--dsw-alias-state-business-primary, light-dark(#4d6bfe, #6b84ff));
+  --swarm-accent-solid: #3b55e6;
+  --swarm-accent-label: light-dark(#2c48d8, #9eb0ff);
+  --swarm-accent-bg: var(
+    --dsw-alias-state-business-tertiary,
+    color-mix(in srgb, var(--swarm-accent) 15%, transparent)
+  );
+  --swarm-success: var(--dsw-alias-state-success-primary, light-dark(#16a34a, #22c55e));
+  --swarm-success-label: light-dark(#156d35, #4ade80);
+  --swarm-success-bg: var(
+    --dsw-alias-state-success-tertiary,
+    color-mix(in srgb, var(--swarm-success) 15%, transparent)
+  );
+  --swarm-warn: var(--dsw-alias-state-warn-primary, light-dark(#f59e0b, #fbbf24));
   --swarm-warn-bg: color-mix(in srgb, var(--swarm-warn) 14%, transparent);
-  --swarm-warn-label: var(--dsw-alias-state-warn-label, #d97706);
-  --swarm-error: var(--dsw-alias-state-error-primary, #dc2626);
+  --swarm-warn-label: var(--dsw-alias-state-warn-label, light-dark(#b45309, #fbbf24));
+  --swarm-error: var(--dsw-alias-state-error-primary, light-dark(#dc2626, #f87171));
+  --swarm-error-label: light-dark(#b91c1c, #fca5a5);
   --swarm-error-bg: color-mix(in srgb, var(--swarm-error) 14%, transparent);
-  --swarm-idle: var(--dsw-alias-state-idle-primary, #9ca3af);
+  --swarm-idle: var(--dsw-alias-state-idle-primary, light-dark(#9ca3af, #6b7280));
   --swarm-on-color: var(--dsw-alias-label-on-color, #ffffff);
   --swarm-surface-base: var(--dsw-alias-bg-base, light-dark(#f5f6f8, #0f1117));
   --swarm-surface-layer-1: var(--dsw-alias-bg-layer-1, light-dark(#f9fafb, #161922));
   --swarm-surface-layer-2: var(--dsw-alias-bg-layer-2, light-dark(#ffffff, #1c202b));
   --swarm-surface-1: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.06));
-  --swarm-surface-2: var(--dsw-alias-bg-layer-2, #ffffff);
+  --swarm-surface-2: var(--swarm-surface-layer-2);
+  --swarm-surface-menu: var(--dsw-specific-menu, var(--swarm-surface-2));
+  --swarm-menu-backdrop: var(--dsw-menu-backdrop-filter, none);
   --swarm-border-1: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
   --swarm-border-2: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
   --swarm-border-3: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.36));
+  --swarm-border-selected: var(--dsw-alias-border-selected, var(--swarm-accent));
   --swarm-label-1: var(--dsw-alias-label-primary, inherit);
   --swarm-label-2: var(--dsw-alias-label-secondary, inherit);
   --swarm-label-3: var(--dsw-alias-label-tertiary, inherit);
   --swarm-label-caption: var(--dsw-alias-label-caption, inherit);
+  --swarm-deep-diving: var(--dsw-alias-label-deep-diving, var(--swarm-accent-label));
   --swarm-hover: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
   --swarm-hover-accent: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.14));
   --swarm-surface-platform: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
+  --swarm-turn-trigger-bg: var(--dsw-alias-turn-trigger-bg, var(--swarm-code-bg));
   --swarm-track-bg: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.28));
+  --swarm-shadow-tint: light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.42));
+  --swarm-elevation-panel: var(--dsw-elevation-panel, 0 12px 28px var(--swarm-shadow-tint));
+  --swarm-elevation-prominent: var(--dsw-elevation-prominent, 0 8px 28px var(--swarm-shadow-tint));
+  --swarm-elevation-subtle: 0 2px 8px var(--swarm-shadow-tint);
+  --swarm-elevation-xs: 0 1px 2px var(--swarm-shadow-tint);
   --swarm-radius-sm: var(--dsw-radius-sm, 6px);
   --swarm-radius-md: var(--dsw-radius-md, 8px);
   --swarm-radius-xl: var(--dsw-radius-xl, 12px);
+  --swarm-radius-lg: var(--dsw-radius-lg, var(--swarm-radius-xl));
+  --swarm-radius-panel: var(--dsw-radius-panel, 14px);
   --swarm-code-bg: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.1));
   --swarm-font-code: var(
     --ds-font-family-code,
@@ -47,4 +69,7 @@
     Consolas,
     monospace
   );
+  --swarm-font-markdown-code: var(--dsw-font-markdown-code-font-family, var(--swarm-font-code));
+  --swarm-image-outline: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  --swarm-stage-media-bg: #000;
 }

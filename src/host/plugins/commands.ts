@@ -9,7 +9,7 @@ import {
   SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
-import { lookupOptionalService } from '../dsh-compat.ts'
+import { lookupOptionalService } from '../compat.ts'
 
 export const name = 'swarmbeat-commands'
 export const inject = ['commands'] as const

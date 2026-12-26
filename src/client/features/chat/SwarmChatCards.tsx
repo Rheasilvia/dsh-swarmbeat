@@ -2,7 +2,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmChatCards.module.css'
@@ -12,7 +12,7 @@ import {
   shouldRenderSwarmCommandCard,
   summarizeToolCardArgs,
   type ToolCardState,
-} from './tool-card-descriptors.ts'
+} from './tools.ts'
 
 export interface SwarmCommandCardProps {
   readonly node: {
@@ -54,7 +54,6 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
   return (
     <div
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
-      data-testid="swarm-command-card"
       data-state={state}
     >
       <button
@@ -121,7 +120,6 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
   return (
     <div
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
-      data-testid={`swarm-tool-card-${toolName}`}
       data-state={state}
     >
       <button

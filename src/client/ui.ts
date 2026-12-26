@@ -1,3 +1,5 @@
+import './components/tokens.module.css'
+import './components/primitives.module.css'
 export {
   MemberAvatar,
   MemberAvatarSvg,
@@ -11,7 +13,7 @@ export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,
-} from './features/board/SwarmStagePipWindow.tsx'
+} from '@client/features/stage/pip/SwarmStagePipWindow'
 export {
   clampPipGeometry,
   computePipAnchorInset,
@@ -19,15 +21,15 @@ export {
   NARROW_PANE_BREAKPOINT,
   type PipAnchorInset,
   type PipHostLayout,
-} from './features/board/pip-geometry.ts'
+} from '@client/features/stage/pip/geometry'
 export {
   resolveMemberSessionId,
   type SessionTokenUsageEntry,
   type SessionTokenUsageSnapshot,
   type TokenUsageBuckets,
-} from './domain/token-usage.ts'
+} from '@client/domain/usage'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
-export { deriveHiveSummary } from './features/graph/hive.ts'
+export { deriveHiveSummary } from '@client/features/graph/layout/hive'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'
 export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx'
@@ -50,19 +52,26 @@ export {
   type PromptSuggestionSessionDismissal,
   type ResolvedPromptSuggestion,
   type ResolvePromptSuggestionContext,
-} from './domain/prompt-suggestion.ts'
+} from '@client/domain/suggestions'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,
   type SwarmSettingsPopoverProps,
-} from './features/session/SwarmSettingsPopover.tsx'
+} from '@client/features/session/settings/SwarmSettingsPopover'
+export {
+  IDLE_SWARM_SESSION_EXECUTOR,
+  IDLE_SWARM_SETTINGS_CATALOG,
+  type SwarmExecutorSaveResult,
+  type SwarmSessionExecutorState,
+  type SwarmSettingsCatalogState,
+} from '@client/features/session/settings/catalog'
 export {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
   type SwarmSettingsValues,
-} from './features/session/settings-draft.ts'
+} from '@client/features/session/settings/draft'
 export { SwarmStatusBar } from './features/session/SwarmStatusBar.tsx'
 export {
   CanvasZoomControls,
@@ -76,7 +85,7 @@ export {
   type CanvasViewport,
   type CanvasZoomControlsState,
   type ViewBoxRect,
-} from './domain/canvas-viewport.ts'
+} from '@client/domain/viewport'
 export {
   useCanvasLayoutState,
   useCanvasViewport,

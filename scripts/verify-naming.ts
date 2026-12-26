@@ -1,7 +1,8 @@
 import { existsSync, readdirSync } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-interface NamingViolation {
+export interface NamingViolation {
   readonly file: string
   readonly rule: string
   readonly detail: string
@@ -54,7 +55,9 @@ function collectTargetFiles(rootDir: string, currentDir: string, out: string[]):
       entry.name.endsWith('.ts') ||
       entry.name.endsWith('.tsx') ||
       entry.name.endsWith('.css') ||
-      (relPosix.startsWith('src/shared/prompts/') && entry.name.endsWith('.md'))
+      (relPosix.startsWith('src/host/agent/prompts/') && entry.name.endsWith('.md')) ||
+      (relPosix.startsWith('src/host/agent/skills/') && entry.name.endsWith('.md')) ||
+      (relPosix.startsWith('src/host/agent/tools/') && entry.name.endsWith('.json'))
     ) {
       out.push(fullPath)
     }
@@ -123,7 +126,14 @@ function checkFilenameCase(fullPath: string, relPosix: string): NamingViolation 
     }
   }
 
-  if (suffix === '.css' || suffix === '.md') {
+  if (suffix === '.css' || suffix === '.md' || suffix === '.json') {
+    if (
+      suffix === '.md' &&
+      relPosix.startsWith('src/host/agent/skills/') &&
+      fileName === 'SKILL.md'
+    ) {
+      return null
+    }
     return KEBAB_CASE.test(stem)
       ? null
       : {
@@ -155,7 +165,28 @@ function checkFilenameCase(fullPath: string, relPosix: string): NamingViolation 
   return null
 }
 
-function checkDirectoryStutter(fullPath: string, relPosix: string): NamingViolation | null {
+const STUTTER_STOP_TOKENS = new Set(['src', 'index', 'all', 'use'])
+
+function addDirectoryTokens(tokens: Map<string, string>, name: string, label: string): void {
+  const pushOne = (raw: string): void => {
+    if (raw.length < 3 || STUTTER_STOP_TOKENS.has(raw)) return
+    if (!tokens.has(raw)) tokens.set(raw, label)
+    if (raw.endsWith('s') && raw.length > 3) {
+      const singular = raw.slice(0, -1)
+      if (singular.length >= 3 && !STUTTER_STOP_TOKENS.has(singular) && !tokens.has(singular)) {
+        tokens.set(singular, label)
+      }
+    }
+  }
+  pushOne(name)
+  if (name.includes('-')) {
+    for (const part of name.split('-')) {
+      pushOne(part)
+    }
+  }
+}
+
+export function checkDirectoryStutter(fullPath: string, relPosix: string): NamingViolation | null {
   if (
     !relPosix.startsWith('src/host/') &&
     !relPosix.startsWith('src/shared/') &&
@@ -174,21 +205,11 @@ function checkDirectoryStutter(fullPath: string, relPosix: string): NamingViolat
     return null
   }
   const tokens = new Map<string, string>()
-  const addToken = (name: string, label: string): void => {
-    if (name.length < 3) return
-    if (!tokens.has(name)) tokens.set(name, label)
-    if (name.endsWith('s') && name.length > 3) {
-      const singular = name.slice(0, -1)
-      if (singular.length >= 3 && !tokens.has(singular)) {
-        tokens.set(singular, label)
-      }
-    }
-  }
-  addToken(dir, dir)
+  addDirectoryTokens(tokens, dir, dir)
   if (dir === 'src') {
     const grandDir = basename(dirname(parentDir))
     if (grandDir.length > 0 && grandDir !== '.') {
-      addToken(grandDir, `${grandDir}/${dir}`)
+      addDirectoryTokens(tokens, grandDir, `${grandDir}/${dir}`)
     }
   }
   for (const [token, dirLabel] of tokens) {
@@ -203,8 +224,10 @@ function checkDirectoryStutter(fullPath: string, relPosix: string): NamingViolat
   return null
 }
 
-function main(): void {
-  const rootDir = process.cwd()
+export function auditNaming(rootDir: string): {
+  readonly filesChecked: number
+  readonly violations: readonly NamingViolation[]
+} {
   const files: string[] = []
   for (const rootName of SCAN_ROOTS) {
     const rootPath = join(rootDir, rootName)
@@ -231,7 +254,11 @@ function main(): void {
       violations.push(stutterViolation)
     }
   }
+  return { filesChecked: files.length, violations }
+}
 
+function main(): void {
+  const { filesChecked, violations } = auditNaming(process.cwd())
   if (violations.length > 0) {
     for (const violation of violations) {
       process.stderr.write(`${violation.file} [${violation.rule}]: ${violation.detail}\n`)
@@ -241,8 +268,10 @@ function main(): void {
   }
 
   process.stdout.write(
-    `verify:naming passed (${String(files.length)} files checked, 0 violations)\n`,
+    `verify:naming passed (${String(filesChecked)} files checked, 0 violations)\n`,
   )
 }
 
-main()
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main()
+}

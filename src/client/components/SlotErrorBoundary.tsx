@@ -1,8 +1,8 @@
 import { Component, type ReactNode } from 'react'
-import { cx } from './class-names.ts'
+import { cx } from './cx.ts'
+import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './SlotErrorBoundary.module.css'
-import tokensCss from './tokens.module.css'
 
 export interface SlotErrorBoundaryProps {
   readonly fallback?: ReactNode | ((error: Error, reset: () => void) => ReactNode)
@@ -79,14 +79,12 @@ export class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErr
       return (
         <div
           role="alert"
-          data-testid="swarm-slot-error-fallback"
           className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['fallback'])}
         >
           <span>{this.props.fallbackText ?? 'Swarm view failed to render'}</span>
           <button
             type="button"
             className={cx(primitives['pill'], primitives['focusRing'], css['retryButton'])}
-            data-testid="swarm-slot-error-retry"
             onClick={this.handleReset}
           >
             {this.props.retryLabel ?? 'Retry'}

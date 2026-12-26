@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { access, mkdir, readdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { removeTreeAsync } from '@host/platform'
-import { SWARM_WORKSPACE_MODES, type SwarmWorkspaceMode, type WorkspaceDescriptor } from '@shared'
+import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '@shared'
 import { copyWorkspaceTree } from './copy.ts'
 import {
   classifyBranchGitFailure,
@@ -56,18 +56,10 @@ function sanitizeMemberDirName(name: string): string {
   return sanitized.length > 0 ? sanitized : 'member'
 }
 
-function isSwarmWorkspaceMode(value: string): value is SwarmWorkspaceMode {
-  return SWARM_WORKSPACE_MODES.some((mode) => mode === value)
-}
-
 function unsupportedWorkspaceModeError(value: unknown): Error {
   return new Error(
     `unsupported workspace action ${JSON.stringify(value)}; use inherit, share or branch`,
   )
-}
-
-function assertNeverMode(value: never): never {
-  throw unsupportedWorkspaceModeError(value)
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -106,9 +98,6 @@ export class WorkspaceManager {
 
   async create(options: CreateWorkspaceOptions): Promise<WorkspaceDescriptor> {
     const kind = options.kind ?? 'inherit'
-    if (!isSwarmWorkspaceMode(kind)) {
-      throw unsupportedWorkspaceModeError(kind)
-    }
     switch (kind) {
       case 'inherit':
         return { kind: 'inherit', path: this.root, owned: false }
@@ -117,7 +106,7 @@ export class WorkspaceManager {
       case 'branch':
         return this.mkBranch(options.memberName)
       default:
-        return assertNeverMode(kind)
+        throw unsupportedWorkspaceModeError(kind)
     }
   }
 
@@ -128,14 +117,9 @@ export class WorkspaceManager {
     if (sourceWorkspace === null || sourceWorkspace === undefined) {
       return null
     }
-    switch (sourceWorkspace.kind) {
-      case 'inherit':
-        return null
-      case 'share':
-      case 'branch':
-        break
-      default:
-        return assertNeverMode(sourceWorkspace.kind)
+    if (sourceWorkspace.kind === 'inherit') return null
+    if (sourceWorkspace.kind !== 'share' && sourceWorkspace.kind !== 'branch') {
+      throw unsupportedWorkspaceModeError(sourceWorkspace.kind)
     }
     const sourcePath = sourceWorkspace.path
     if (sourcePath.length === 0 || !(await pathExists(sourcePath))) {
@@ -238,6 +222,12 @@ export class WorkspaceManager {
     return null
   }
 
+  private async addDetachedWorktree(dest: string, ref: string) {
+    const res = await this.git.runText(['worktree', 'add', '--detach', dest, ref], this.root)
+    if (isGitFailure(res)) await this.cleanDest(dest)
+    return res
+  }
+
   private async tryWt(dest: string): Promise<WorktreeAttempt> {
     const precondition = this.precond()
     if (precondition !== null) {
@@ -247,12 +237,8 @@ export class WorkspaceManager {
     if (isGitFailure(headResult)) {
       return { ok: false, ...classifyBranchGitFailure(headResult, 'head') }
     }
-    const addResult = await this.git.runText(
-      ['worktree', 'add', '--detach', dest, 'HEAD'],
-      this.root,
-    )
+    const addResult = await this.addDetachedWorktree(dest, 'HEAD')
     if (isGitFailure(addResult)) {
-      await this.cleanDest(dest)
       return { ok: false, ...classifyBranchGitFailure(addResult, 'worktree') }
     }
     return { ok: true }
@@ -272,15 +258,10 @@ export class WorkspaceManager {
   }
 
   private async cleanDest(dest: string): Promise<void> {
-    if (this.isGitRepo() && !this.git.isMissing()) {
-      await this.git.runText(['worktree', 'remove', '--force', dest], this.root)
-    }
-    if (await pathExists(dest)) {
-      await this.rmTree(dest)
-    }
-    if (this.isGitRepo() && !this.git.isMissing()) {
-      await this.git.runText(['worktree', 'prune'], this.root)
-    }
+    const canGit = this.isGitRepo() && !this.git.isMissing()
+    if (canGit) await this.git.runText(['worktree', 'remove', '--force', dest], this.root)
+    if (await pathExists(dest)) await this.rmTree(dest)
+    if (canGit) await this.git.runText(['worktree', 'prune'], this.root)
   }
 
   private async forkWt(
@@ -309,18 +290,10 @@ export class WorkspaceManager {
     }
     const headRef = readStdText(headResult.stdout).trim()
     await this.git.runText(['worktree', 'prune'], this.root)
-    const addResult = await this.git.runText(
-      ['worktree', 'add', '--detach', dest, headRef],
-      this.root,
-    )
+    const addResult = await this.addDetachedWorktree(dest, headRef)
     if (isGitFailure(addResult)) {
-      await this.cleanDest(dest)
       if (requireWorktree) {
-        throw formatGitStepError(
-          `git worktree add failed for ${dest}`,
-          addResult,
-          'git worktree add failed',
-        )
+        throw formatGitStepError(`git worktree add failed for ${dest}`, addResult)
       }
       return null
     }
@@ -354,11 +327,7 @@ export class WorkspaceManager {
       sourcePath,
     )
     if (isGitFailure(diffResult)) {
-      throw formatGitStepError(
-        `git diff --cached failed for ${sourcePath}`,
-        diffResult,
-        'git diff --cached failed',
-      )
+      throw formatGitStepError(`git diff --cached failed for ${sourcePath}`, diffResult)
     }
     const diffStdout = readStdBuffer(diffResult.stdout)
     if (diffStdout.length === 0) {
@@ -370,11 +339,7 @@ export class WorkspaceManager {
       diffStdout,
     )
     if (isGitFailure(applyResult)) {
-      throw formatGitStepError(
-        `git apply --cached failed for ${dest}`,
-        applyResult,
-        'git apply --cached failed',
-      )
+      throw formatGitStepError(`git apply --cached failed for ${dest}`, applyResult)
     }
   }
 

@@ -6,13 +6,10 @@ import {
   canOpenWorkerChat,
   colorForBoardAgent,
   resolveMemberDisplayState,
-} from '@client/domain/member-display'
-import {
-  deriveWorkerSurfaceSummary,
-  resolveSwarmDisplayTitle,
-} from '@client/domain/swarm-surface-state'
+} from '@client/domain/members'
+import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
 import { ChevronIcon } from '@client/components/SwarmIcons'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmSessionSection.module.css'
@@ -52,7 +49,6 @@ export function SwarmSessionSection({
   return (
     <section
       className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['panel'])}
-      data-testid="swarm-session-section"
       data-expanded={expanded ? 'true' : 'false'}
       aria-label={t('section.title')}
     >
@@ -124,11 +120,7 @@ export function SwarmSessionSection({
       </div>
 
       {expanded ? (
-        <div
-          id={detailsId}
-          className={cx(primitives['col'], primitives['minW0'], css['details'])}
-          data-testid="swarm-session-details"
-        >
+        <div id={detailsId} className={cx(primitives['col'], primitives['minW0'], css['details'])}>
           {workers.length === 0 ? (
             <p className={css['emptyHint']}>{t('section.noLiveWorkers')}</p>
           ) : (

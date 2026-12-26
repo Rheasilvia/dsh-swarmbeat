@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { StrictMode, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -19,9 +20,9 @@ import {
 function PrefsHarness({ store }: { readonly store: UiPreferencesStore }) {
   const prefs = useUiPreferences(store)
   return (
-    <div data-testid="prefs-harness">
+    <output>
       {`${prefs.graph.pacing}:${String(prefs.graph.speed)}:${String(prefs.board.follow)}:${prefs.swarms['s1']?.activeTab ?? 'none'}`}
-    </div>
+    </output>
   )
 }
 
@@ -308,7 +309,7 @@ describe('versioned UI preferences store', () => {
     const store = createUiPreferencesStore({ storage })
 
     render(<PrefsHarness store={store} />)
-    expect(screen.getByTestId('prefs-harness')).toHaveTextContent('even:1:true:none')
+    expect(screen.getByRole('status')).toHaveTextContent('even:1:true:none')
 
     act(() => {
       storage.simulateExternalSet(
@@ -325,7 +326,7 @@ describe('versioned UI preferences store', () => {
       )
     })
 
-    expect(screen.getByTestId('prefs-harness')).toHaveTextContent('realtime:4:false:overview')
+    expect(screen.getByRole('status')).toHaveTextContent('realtime:4:false:overview')
 
     store.dispose()
     const beforeDisposedExternal = store.getSnapshot()
@@ -334,6 +335,7 @@ describe('versioned UI preferences store', () => {
   })
 
   it('survives React StrictMode cleanup and remount when stores are retained by useState', async () => {
+    const user = userEvent.setup()
     const storage = createMemoryStorageAdapter()
 
     function StrictModeHarness() {
@@ -343,11 +345,7 @@ describe('versioned UI preferences store', () => {
         return () => store.dispose()
       }, [store])
       return (
-        <button
-          type="button"
-          data-testid="strict-toggle"
-          onClick={() => store.setBoardFollow(!prefs.board.follow)}
-        >
+        <button type="button" onClick={() => store.setBoardFollow(!prefs.board.follow)}>
           {String(prefs.board.follow)}
         </button>
       )
@@ -359,11 +357,9 @@ describe('versioned UI preferences store', () => {
       </StrictMode>,
     )
 
-    expect(screen.getByTestId('strict-toggle')).toHaveTextContent('true')
-    act(() => {
-      screen.getByTestId('strict-toggle').click()
-    })
-    expect(screen.getByTestId('strict-toggle')).toHaveTextContent('false')
+    expect(screen.getByRole('button')).toHaveTextContent('true')
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByRole('button')).toHaveTextContent('false')
 
     act(() => {
       storage.simulateExternalSet(
@@ -379,10 +375,11 @@ describe('versioned UI preferences store', () => {
         }),
       )
     })
-    expect(screen.getByTestId('strict-toggle')).toHaveTextContent('true')
+    expect(screen.getByRole('button')).toHaveTextContent('true')
   })
 
-  it('resolves ephemeral memory fallback across StrictMode mount and defined-to-undefined transitions', () => {
+  it('resolves ephemeral memory fallback across StrictMode mount and defined-to-undefined transitions', async () => {
+    const user = userEvent.setup()
     const errorSpy = vi.spyOn(console, 'error')
     const explicitStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
     explicitStore.setSwarmActiveTab('swarm-a', 'members')
@@ -397,11 +394,7 @@ describe('versioned UI preferences store', () => {
       const [prefs, store] = useResolvedUiPreferences(storeProp)
       const activeTab = prefs.swarms[swarmId]?.activeTab
       return (
-        <button
-          type="button"
-          data-testid="standalone-tab"
-          onClick={() => store.setSwarmActiveTab(swarmId, 'graph')}
-        >
+        <button type="button" onClick={() => store.setSwarmActiveTab(swarmId, 'graph')}>
           {activeTab !== undefined ? `${swarmId}:${activeTab}` : `${swarmId}:default`}
         </button>
       )
@@ -412,7 +405,7 @@ describe('versioned UI preferences store', () => {
         <StandaloneHarness swarmId="swarm-a" storeProp={explicitStore} />
       </StrictMode>,
     )
-    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:members')
+    expect(screen.getByRole('button')).toHaveTextContent('swarm-a:members')
 
     rerender(
       <StrictMode>
@@ -420,12 +413,10 @@ describe('versioned UI preferences store', () => {
       </StrictMode>,
     )
     expect(errorSpy).not.toHaveBeenCalled()
-    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:default')
+    expect(screen.getByRole('button')).toHaveTextContent('swarm-a:default')
 
-    act(() => {
-      screen.getByTestId('standalone-tab').click()
-    })
-    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:graph')
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByRole('button')).toHaveTextContent('swarm-a:graph')
     expect(explicitStore.getSnapshot().swarms['swarm-a']?.activeTab).toBe('members')
 
     rerender(
@@ -433,7 +424,7 @@ describe('versioned UI preferences store', () => {
         <StandaloneHarness swarmId="swarm-b" />
       </StrictMode>,
     )
-    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-b:default')
+    expect(screen.getByRole('button')).toHaveTextContent('swarm-b:default')
     unmount()
     explicitStore.dispose()
   })
@@ -504,14 +495,14 @@ describe('versioned UI preferences store', () => {
     function RuntimeHarness({ swarmId }: { readonly swarmId: string }) {
       const runtime = useStageSwarmRuntime(runtimeStore, swarmId)
       return (
-        <div data-testid="runtime-harness">
+        <output>
           {`${String(runtime.open)}:${String(runtime.minimized)}:${runtime.selectedArtifactId ?? 'none'}`}
-        </div>
+        </output>
       )
     }
 
     render(<RuntimeHarness swarmId="swarm-runtime" />)
-    expect(screen.getByTestId('runtime-harness')).toHaveTextContent('false:false:none')
+    expect(screen.getByRole('status')).toHaveTextContent('false:false:none')
     const stableBefore = runtimeStore.getStageRuntime('swarm-runtime')
     expect(runtimeStore.getStageRuntime('swarm-runtime')).toBe(stableBefore)
 
@@ -533,7 +524,7 @@ describe('versioned UI preferences store', () => {
         selectedArtifactId: 'art-1',
       }))
     })
-    expect(screen.getByTestId('runtime-harness')).toHaveTextContent('true:true:art-1')
+    expect(screen.getByRole('status')).toHaveTextContent('true:true:art-1')
     expect(isolatedStorage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
     expect(runtimeStore.getSnapshot().stage.host).toBe('pip')
     expect(runtimeStore.getSnapshot().swarms['swarm-runtime']?.stageHost).toBe('board-tab')
@@ -602,14 +593,14 @@ describe('versioned UI preferences store', () => {
     function ExternalRuntimeHarness({ swarmId }: { readonly swarmId: string }) {
       const runtime = useStageSwarmRuntime(store, swarmId)
       return (
-        <div data-testid="external-stage-runtime">
+        <output>
           {`${String(runtime.open)}:${String(runtime.minimized)}:${runtime.selectedArtifactId ?? 'none'}`}
-        </div>
+        </output>
       )
     }
 
     render(<ExternalRuntimeHarness swarmId="swarm-atomic" />)
-    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+    expect(screen.getByRole('status')).toHaveTextContent('false:false:none')
 
     setItemSpy.mockClear()
     act(() => {
@@ -634,7 +625,7 @@ describe('versioned UI preferences store', () => {
       stageOpen: true,
       selectedArtifactId: 'art-1',
     })
-    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:false:art-1')
+    expect(screen.getByRole('status')).toHaveTextContent('true:false:art-1')
 
     act(() => {
       baseStorage.simulateExternalSet(
@@ -658,13 +649,13 @@ describe('versioned UI preferences store', () => {
         }),
       )
     })
-    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:true:art-ext')
+    expect(screen.getByRole('status')).toHaveTextContent('true:true:art-ext')
     expect(store.getStageRuntime('swarm-atomic').priorBoardTab).toBe('board')
 
     act(() => {
       baseStorage.simulateExternalSet(UI_PREFS_STORAGE_KEY, null)
     })
-    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+    expect(screen.getByRole('status')).toHaveTextContent('false:false:none')
     store.dispose()
   })
 })

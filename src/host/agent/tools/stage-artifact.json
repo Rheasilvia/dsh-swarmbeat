@@ -1,0 +1,18 @@
+{
+  "name": "stage_artifact",
+  "description": "Call once on visual/HTML/media/3D or explicit .pdf/.md/.csv/.json/.mmd deliverables or http://localhost:<port> (disk edits hot-reload without waking @coordinator).",
+  "parameters": {
+    "path": {
+      "type": "string",
+      "description": "Workspace deliverable path."
+    },
+    "url": {
+      "type": "string",
+      "description": "Loopback preview URL."
+    },
+    "title": {
+      "type": "string",
+      "description": "Display title."
+    }
+  }
+}

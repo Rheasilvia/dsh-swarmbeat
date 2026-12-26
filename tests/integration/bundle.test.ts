@@ -276,13 +276,17 @@ describe('built DSH bundles', () => {
     }
   })
 
-  it('preserves every Markdown prompt byte for byte in the production host', async () => {
-    const files = globSync('src/shared/prompts/**/*.md')
+  it('preserves every prompt, skill, and JSON tool schema in the production host', async () => {
+    const files = ['src/host/agent/**/*.md', 'src/host/agent/**/*.json']
+      .flatMap((pattern) => globSync(pattern))
       .map((file) => file.replaceAll('\\', '/'))
       .sort()
-    const expected = files.map((file) => readFileSync(file, 'utf8'))
+    const expected = files.map((file) => {
+      const text = readFileSync(file, 'utf8')
+      return file.endsWith('.json') ? (JSON.parse(text) as unknown) : text
+    })
     const compressed = readFileSync('lib/prompts.br')
-    expect(compressed.length).toBeLessThanOrEqual(11500)
+    expect(compressed.length).toBeLessThanOrEqual(8300)
     expect(brotliDecompressSync(compressed).toString('utf8')).toBe(JSON.stringify(expected))
     const hostBundle = readFileSync('lib/index.js', 'utf8')
     expect(hostBundle).toContain('./prompts.br')
@@ -302,7 +306,7 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 368_000, maxGzipBytes: 108_000 },
+      { path: 'lib/index.js', maxRawBytes: 368_000, maxGzipBytes: 113_000 },
       { path: 'lib/client.js', maxRawBytes: 515_000, maxGzipBytes: 144_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },

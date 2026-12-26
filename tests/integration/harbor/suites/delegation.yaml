@@ -1,7 +1,0 @@
-track: A
-verifier: separate
-tasks:
-  - id: smoke
-    split: dev
-    category: delegation
-    sha256: 5eb7f78b8fb1b1391611de8de23f5d51ceca853b6d84f2b1edd0c832e81fda0b

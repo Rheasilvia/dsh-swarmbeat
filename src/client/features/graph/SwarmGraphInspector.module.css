@@ -3,7 +3,7 @@
   padding: 7px 10px;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   font-size: 11.5px;
 }
 
@@ -30,7 +30,7 @@
   border-radius: var(--swarm-radius-sm);
   border: 0.5px solid var(--swarm-border-1);
   background: var(--swarm-surface-platform);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -73,7 +73,7 @@
   width: 14px;
   height: 9px;
   border-radius: 999px;
-  border: 1.25px dashed var(--dsw-alias-label-secondary, rgba(148, 163, 184, 0.7));
+  border: 1.25px dashed var(--swarm-label-2);
 }
 
 .legendLineDone,
@@ -102,7 +102,7 @@
   box-sizing: border-box;
   padding: 2px 8px;
   border: 1px solid var(--swarm-border-1);
-  background: var(--dsw-alias-bg-layer-2, transparent);
+  background: var(--swarm-surface-layer-2);
   color: var(--swarm-label-2);
   font-size: 11px;
   font-weight: 600;
@@ -112,7 +112,7 @@
 .allBadge[aria-pressed='true'] {
   border-color: var(--swarm-accent);
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 @container (max-width: 380px) {

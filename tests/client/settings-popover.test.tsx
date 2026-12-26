@@ -215,9 +215,10 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
           />
         </div>,
       )
-      const cards = screen.getAllByTestId('swarm-command-card')
-      expect(cards).toHaveLength(1)
-      expect(cards[0]).toHaveAttribute('data-state', 'error')
+      const cardButtons = screen.getAllByRole('button', { name: /^Swarm Launch/ })
+      expect(cardButtons).toHaveLength(1)
+      expect(cardButtons[0]).toHaveTextContent('Swarm launch failed')
+      expect(cardButtons[0]!.parentElement).toHaveAttribute('data-state', 'error')
 
       const overlayRender = render(
         <div>
@@ -249,10 +250,11 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       })
 
       const dialog = within(overlay).getByRole('dialog')
-      expect(dialog.querySelector('[data-trigger-menu]')).toBeNull()
-      expect(dialog.querySelector('[role="option"][id^="dsh-slash-option-command-"]')).toBeNull()
+      expect(within(dialog).queryByRole('listbox')).toBeNull()
+      expect(within(dialog).queryByRole('option', { name: /swarmit|beat/i })).toBeNull()
+      const menu = within(overlay).getByRole('listbox', { name: 'Suggestions' })
       await waitFor(() => {
-        expect(overlay.querySelectorAll('[data-trigger-menu] svg')).toHaveLength(2)
+        expect(menu.querySelectorAll('svg')).toHaveLength(2)
       })
 
       overlayRender.unmount()
@@ -373,8 +375,8 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     })
     fake.mutate.mockImplementationOnce(
       () =>
-        new Promise<boolean>((resolve) => {
-          resolveMutate = resolve
+        new Promise<boolean>((finish) => {
+          resolveMutate = finish
         }),
     )
 
@@ -592,7 +594,10 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
 
   it('uses non-fixed absolute positioning and passes axe-core checks across open and read-only states', async () => {
     const cssSource = readFileSync(
-      resolve(process.cwd(), 'src/client/features/session/SwarmSettingsPopover.module.css'),
+      resolve(
+        process.cwd(),
+        'src/client/features/session/settings/SwarmSettingsPopover.module.css',
+      ),
       'utf8',
     )
     expect(cssSource).toMatch(/\.popover\s*\{[^}]*position:\s*absolute;/s)
@@ -734,7 +739,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       })
       composerInput.setAttribute('contenteditable', 'true')
 
-      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await user.keyboard('{Escape}')
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(document.activeElement).toBe(composerInput)
 
@@ -1146,8 +1151,8 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     const fake = createFakeConfigForms()
     fake.mutate.mockImplementationOnce(
       () =>
-        new Promise<boolean>((resolve) => {
-          resolveMutate = resolve
+        new Promise<boolean>((finish) => {
+          resolveMutate = finish
         }),
     )
     const harness = applyClientPlugin({ configForms: fake.service })
@@ -1183,8 +1188,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       expect(saveButton).toBeEnabled()
       expect(resetButton).toBeEnabled()
 
-      fireEvent.click(saveButton)
-      fireEvent.click(saveButton)
+      await user.dblClick(saveButton)
       expect(fake.mutate).toHaveBeenCalledTimes(1)
       expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled()
       expect(resetButton).toBeDisabled()
@@ -1669,7 +1673,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
           text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
         })
       })
-      const dialog = screen.getByTestId('swarm-settings-popover')
+      const dialog = screen.getByRole('dialog', { name: 'SwarmBeat Settings' })
       expect(dialog.style.maxHeight).toBe('349px')
 
       mockBottom = 350
@@ -1709,6 +1713,506 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       rectSpy.mockRestore()
       document.documentElement.style.removeProperty('--dsh-frame-top-clearance')
       document.documentElement.removeAttribute('data-fullscreen')
+      harness.disposeEffects()
+    }
+  })
+
+  it('fetches /api/agy-swarm/models and /api/agy-swarm/executor on open, preserves effort when metadata is unavailable, keeps whitespace/slash IDs verbatim, handles 409 reload and reopen reset, separates Save Executor from Profile Reset/Save, and passes axe in en/zh', async () => {
+    const user = userEvent.setup()
+    const base = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+    }
+    const fake = createFakeConfigForms({ ...base, maxLiveWorkers: 12 })
+    fake.setSnapshot({
+      status: 'ready',
+      value: { ...base, maxLiveWorkers: 12 },
+      base,
+      user: { maxLiveWorkers: 12 },
+      revision: 3,
+      writable: true,
+    })
+
+    let catalogFetches = 0
+    let executorState = {
+      provider: 'prov-a',
+      model: 'shared/alpha ',
+      effort: 'high',
+      createdAt: 1_700_000_000_000,
+      rev: 1,
+    }
+    let nextPostConflict = false
+    const postedBodies: Array<Record<string, unknown>> = []
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/agy-swarm/models') {
+        catalogFetches += 1
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                provider: 'prov-a',
+                id: 'shared/alpha ',
+                display_name: 'Alpha',
+                efforts: [
+                  { id: 'low', name: 'Low' },
+                  { id: 'high', name: 'High' },
+                ],
+                defaultEffort: 'low',
+                metadata_status: 'ready',
+              },
+              {
+                provider: 'prov-b',
+                id: 'shared/alpha ',
+                display_name: 'Alpha',
+                efforts: [{ id: 'low', name: 'Low' }],
+                metadata_status: 'ready',
+              },
+              {
+                provider: 'prov-b',
+                id: 'group/cli-pool',
+                display_name: 'CLI Pool',
+                efforts: [{ id: 'medium', name: 'Medium' }],
+                metadata_status: 'ready',
+              },
+              {
+                provider: 'prov-a',
+                id: 'no-effort',
+                display_name: 'Plain',
+                efforts: [],
+                metadata_status: 'ready',
+              },
+              {
+                provider: 'prov-b',
+                id: 'meta-broken',
+                display_name: 'Broken Meta',
+                efforts: [],
+                metadata_status: 'unavailable',
+              },
+            ],
+            unavailable_providers: ['offline-p'],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.startsWith('/api/agy-swarm/executor')) {
+        if ((init?.method ?? 'GET') === 'POST') {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            readonly provider?: string
+            readonly model?: string
+            readonly effort?: string
+          } & Record<string, unknown>
+          postedBodies.push(body)
+          if (nextPostConflict) {
+            nextPostConflict = false
+            executorState = { ...executorState, rev: executorState.rev + 1, effort: 'low' }
+            return new Response(JSON.stringify({ error: 'stale' }), {
+              status: 409,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          }
+          executorState = {
+            provider: body.provider ?? '',
+            model: body.model ?? '',
+            effort: body.effort ?? '',
+            createdAt: executorState.createdAt,
+            rev: executorState.rev + 1,
+          }
+          return new Response(JSON.stringify(executorState), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(executorState), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { container, rerender } = render(
+        createElement(slot.component, { sessionId: 'blank-1', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('blank-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      await waitFor(() => {
+        expect(screen.getByText(/Unavailable providers: offline-p/)).toBeInTheDocument()
+      })
+      expect(catalogFetches).toBe(1)
+
+      const modelSelect = screen.getByRole('combobox', { name: 'Executor model' })
+      const effortSelect = screen.getByRole('combobox', { name: 'Executor effort' })
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-a', 'shared/alpha ']))
+      expect(effortSelect).toHaveValue('high')
+      expect(screen.getByRole('option', { name: 'Follow Root' })).toBeInTheDocument()
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-b', 'meta-broken']))
+      expect(effortSelect).toHaveValue('high')
+      expect(screen.getByText(/Effort metadata unavailable/)).toBeInTheDocument()
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-b', 'shared/alpha ']))
+      expect(effortSelect).toHaveValue('')
+      expect(screen.getByText(/Cleared unsupported effort/)).toBeInTheDocument()
+
+      act(() => {
+        harness.emitConnectionReset()
+      })
+      await waitFor(() => {
+        expect(catalogFetches).toBe(2)
+      })
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-b', 'shared/alpha ']))
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-a', 'no-effort']))
+      expect(screen.getByText(/No selectable efforts/)).toBeInTheDocument()
+
+      nextPostConflict = true
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/Changed elsewhere/)
+      })
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-a', 'no-effort']))
+      expect(screen.getByRole('button', { name: 'Save Executor' })).toBeEnabled()
+
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => {
+        expect(screen.getByText('Saved.')).toBeInTheDocument()
+      })
+      expect(postedBodies.at(-1)).toEqual({
+        sessionId: 'blank-1',
+        provider: 'prov-a',
+        model: 'no-effort',
+        effort: '',
+        createdAt: 1_700_000_000_000,
+        rev: 2,
+      })
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-b', 'group/cli-pool']))
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      act(() => {
+        harness.emitCommandExecuted('blank-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await waitFor(() => {
+        expect(screen.getByRole('combobox', { name: 'Executor model' })).toHaveValue(
+          JSON.stringify(['prov-a', 'no-effort']),
+        )
+      })
+      expect(screen.queryByText('Saved.')).toBeNull()
+
+      await expectNoA11yViolations(container)
+      rerender(
+        createElement(slot.component, { sessionId: 'blank-1', t: createClientTranslator('zh') }),
+      )
+      expect(screen.getByRole('option', { name: '跟随所属 Root' })).toBeInTheDocument()
+      await expectNoA11yViolations(container)
+
+      await user.click(screen.getByRole('button', { name: '重置' }))
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(fake.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['maxLiveWorkers'] }], 3)
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
+  it('allows explicit Follow Root save during catalog outage and reconciles lost-reply network failures via GET', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    let executorState = {
+      provider: 'prov-missing',
+      model: 'gone/model',
+      effort: 'ultra',
+      createdAt: 1_700_000_000_500,
+      rev: 5,
+    }
+    let failPostAfterCommit = true
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/agy-swarm/models') {
+        return new Response('error', { status: 503 })
+      }
+      if (url.startsWith('/api/agy-swarm/executor')) {
+        if ((init?.method ?? 'GET') === 'POST') {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            readonly provider?: string
+            readonly model?: string
+            readonly effort?: string
+          }
+          executorState = {
+            provider: body.provider ?? '',
+            model: body.model ?? '',
+            effort: body.effort ?? '',
+            createdAt: executorState.createdAt,
+            rev: executorState.rev + 1,
+          }
+          if (failPostAfterCommit) {
+            failPostAfterCommit = false
+            throw new TypeError('connection reset after commit')
+          }
+          return new Response(JSON.stringify(executorState), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(executorState), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-err', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-err', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await waitFor(() => {
+        expect(screen.getByText(/Model catalog unavailable/)).toBeInTheDocument()
+      })
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+      const modelSelect = screen.getByRole('combobox', { name: 'Executor model' })
+      await waitFor(() => {
+        expect(modelSelect).toBeEnabled()
+      })
+      await user.selectOptions(modelSelect, '')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => {
+        expect(screen.getByText('Saved.')).toBeInTheDocument()
+      })
+      expect(fake.mutate).not.toHaveBeenCalled()
+      expect(executorState).toMatchObject({ provider: '', model: '', rev: 6 })
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
+  it('aborts in-flight catalog fetches on close and ignores stale responses', async () => {
+    const user = userEvent.setup()
+    let abortSignal: AbortSignal | undefined
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise<Response>(() => {
+          abortSignal = init?.signal ?? undefined
+        }),
+    )
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-abort', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-abort', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      expect(abortSignal?.aborted).toBe(false)
+      await user.keyboard('{Escape}')
+      expect(abortSignal?.aborted).toBe(true)
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
+  it('prevents stale in-flight GETs from rolling back saved Executor revisions and holds saving until 409 refresh settles', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    let getCount = 0
+    let postCount = 0
+    let resolveSlowGet: ((res: Response) => void) | undefined
+    let resolve409Get: ((res: Response) => void) | undefined
+    const postedRevs: number[] = []
+    let slowGetAborted = false
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/agy-swarm/models') {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                provider: 'prov-a',
+                id: 'model-a',
+                display_name: 'Model A',
+                efforts: [
+                  { id: 'low', name: 'Low' },
+                  { id: 'high', name: 'High' },
+                ],
+                metadata_status: 'ready',
+              },
+            ],
+            unavailable_providers: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.startsWith('/api/agy-swarm/executor')) {
+        if ((init?.method ?? 'GET') === 'POST') {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            readonly rev: number
+            readonly provider: string
+            readonly model: string
+            readonly effort: string
+          }
+          postedRevs.push(body.rev)
+          postCount += 1
+          if (postCount === 1) {
+            return new Response(
+              JSON.stringify({
+                provider: body.provider,
+                model: body.model,
+                effort: body.effort,
+                createdAt: 1000,
+                rev: 1,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            )
+          }
+          if (postCount === 2) {
+            return new Response(JSON.stringify({ error: 'Executor' }), {
+              status: 409,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              provider: body.provider,
+              model: body.model,
+              effort: body.effort,
+              createdAt: 1000,
+              rev: body.rev + 1,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+
+        getCount += 1
+        if (getCount === 1) {
+          return new Response(
+            JSON.stringify({ provider: '', model: '', effort: '', createdAt: 1000, rev: 0 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (getCount === 2) {
+          return await new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              slowGetAborted = true
+              reject(new Error('aborted'))
+            })
+            resolveSlowGet = resolve
+          })
+        }
+        return await new Promise<Response>((resolve) => {
+          resolve409Get = resolve
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-race', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-race', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const modelSelect = await screen.findByRole('combobox', { name: 'Executor model' })
+      await waitFor(() => expect(modelSelect).toBeEnabled())
+
+      act(() => {
+        harness.emitCommandExecuted('sess-race', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await waitFor(() => expect(getCount).toBe(2))
+
+      const optionValue = JSON.stringify(['prov-a', 'model-a'])
+      await user.selectOptions(modelSelect, optionValue)
+      const effortSelect = screen.getByRole('combobox', { name: 'Executor effort' })
+      await user.selectOptions(effortSelect, 'high')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(screen.getByText('Saved.')).toBeInTheDocument())
+
+      if (!slowGetAborted && resolveSlowGet) {
+        await act(async () => {
+          resolveSlowGet!(
+            new Response(
+              JSON.stringify({ provider: '', model: '', effort: '', createdAt: 1000, rev: 0 }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+          await new Promise((r) => setTimeout(r, 10))
+        })
+      }
+
+      expect(modelSelect).toHaveValue(optionValue)
+      expect(effortSelect).toHaveValue('high')
+
+      await user.selectOptions(effortSelect, 'low')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(resolve409Get).toBeDefined())
+      expect(postedRevs).toEqual([0, 1])
+
+      expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Save Executor' })).not.toBeInTheDocument()
+
+      await act(async () => {
+        resolve409Get!(
+          new Response(
+            JSON.stringify({
+              provider: 'prov-a',
+              model: 'model-a',
+              effort: 'high',
+              createdAt: 1000,
+              rev: 2,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      })
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Save Executor' })).toBeInTheDocument()
+      })
+      await user.selectOptions(effortSelect, 'low')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(postedRevs).toEqual([0, 1, 2]))
+    } finally {
+      fetchSpy.mockRestore()
       harness.disposeEffects()
     }
   })

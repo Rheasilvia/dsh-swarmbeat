@@ -2,18 +2,14 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo, useState } from 'react'
 import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar } from '@client/components/MemberAvatar'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
+import { formatClock, type AnnotatedBoardMessage } from '@client/domain/messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardDeliveryDrawer } from './BoardDeliveryDrawer.tsx'
 import css from './SwarmBoardPostRow.module.css'
-import type { AnnotatedBoardMessage } from './filter.ts'
 
-export function formatClock(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+export { formatClock }
 
 export interface BoardPostRowProps {
   readonly item: AnnotatedBoardMessage
@@ -57,7 +53,6 @@ export const BoardPostRow = memo(function BoardPostRow({
   return (
     <article
       data-seq={msg.seq}
-      data-testid="swarm-board-post"
       className={cx(primitives['col'], primitives['minW0'], css['postCard'])}
       data-highlighted={isHighlighted ? 'true' : undefined}
     >

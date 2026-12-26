@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmMonitorMode, SwarmStallAlert } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { cx } from '@client/components/class-names'
+import { cx } from '@client/components/cx'
 import p from '@client/components/primitives.module.css'
 import css from './SwarmBoardTab.module.css'
 
@@ -44,7 +44,6 @@ export function StallHeaderTrigger({
         p['focusRing'],
         isAlert ? cx(p['tabular'], css['stallCapsule']) : css['noteCapsule'],
       )}
-      data-testid={isAlert ? 'swarm-stall-banner' : 'swarm-monitor-note'}
       data-mode={mode ?? (isAlert ? 'passive' : 'active')}
       onClick={onToggle}
     >
@@ -72,7 +71,6 @@ export function StallDisclosurePanel({
   return (
     <output
       className={cx(p['row'], p['shrink0'], css[isAlert ? 'syncBanner' : 'noteBanner'])}
-      data-testid={isAlert ? 'swarm-stall-disclosure' : 'swarm-monitor-note-disclosure'}
       data-mode={mode ?? (isAlert ? 'passive' : 'active')}
     >
       <span>{isAlert ? alert.reason : statusNote}</span>

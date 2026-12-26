@@ -8,12 +8,12 @@ export const MarkdownText = memo(function MarkdownText({
   readonly streaming?: boolean
   readonly labels: MarkdownLabels
 }) {
-  return <div data-testid="dsh-markdown-text">{text}</div>
+  return <div>{text}</div>
 })
 
 export function JsonTree({ data, label }: JsonTreeProps) {
   return (
-    <div data-testid="dsh-json-tree" aria-label={label}>
+    <div role={label !== undefined ? 'region' : undefined} aria-label={label}>
       {JSON.stringify(data)}
     </div>
   )

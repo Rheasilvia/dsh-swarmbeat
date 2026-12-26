@@ -26,10 +26,33 @@ import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
   const prefs = usePlaygroundPreferences(store)
   return (
-    <div data-testid="pg-prefs-harness">
-      {`${prefs.locale}:${prefs.scenario}:${prefs.syncMode}:${String(prefs.theme)}`}
-    </div>
+    <output>{`${prefs.locale}:${prefs.scenario}:${prefs.syncMode}:${String(prefs.theme)}`}</output>
   )
+}
+
+function getWaitingTailStatus(): HTMLElement {
+  const match = screen
+    .getAllByRole('status')
+    .find((node) => node.textContent?.startsWith('Workers running:'))
+  if (match === undefined) {
+    throw new Error('Expected waiting tail status element')
+  }
+  return match
+}
+
+function getOverviewSummaryCard(tabName: 'Overview' | '概览' = 'Overview'): HTMLElement {
+  const panel = screen.getByRole('tabpanel', { name: tabName })
+  const card = within(panel).getAllByRole('article')[0]
+  if (card === undefined) {
+    throw new Error(`Expected overview summary card inside ${tabName} tabpanel`)
+  }
+  return card
+}
+
+function getArtifactButtons(container: HTMLElement): HTMLElement[] {
+  return within(container)
+    .getAllByRole('button')
+    .filter((button) => button.hasAttribute('data-artifact-id'))
 }
 
 describe('SwarmPlaygroundWorkbench and playground preferences', () => {
@@ -42,17 +65,16 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     const user = userEvent.setup()
     render(<SwarmPlaygroundWorkbench initialLocale="en" />)
     expect(screen.getByRole('button', { name: '/swarmit' })).toBeInTheDocument()
-    const waitingTail = screen.getByTestId('swarm-turn-tail-waiting')
+    const waitingTail = getWaitingTailStatus()
     expect(waitingTail).toBeVisible()
-    const waitingElapsed = within(waitingTail).getByTestId('swarm-turn-tail-elapsed')
+    const waitingElapsed = within(waitingTail).getByText(/^\d+s$/)
     expect(waitingElapsed).toBeVisible()
     expect(waitingElapsed).toHaveAttribute('aria-hidden', 'true')
-    expect(waitingElapsed).toHaveTextContent(/^\d+s$/)
     const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
     await user.selectOptions(syncSelect, 'error')
-    expect(screen.getByTestId('swarm-board-error')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to sync swarm board')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(screen.queryByTestId('swarm-board-error')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('switches across all 4 Playground scenarios and locales', async () => {
@@ -73,12 +95,10 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(
       screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title, level: 2 }),
     ).toBeInTheDocument()
-    const stallWaitingTail = screen.getByTestId('swarm-turn-tail-waiting')
+    const stallWaitingTail = getWaitingTailStatus()
     expect(stallWaitingTail).toBeVisible()
     expect(stallWaitingTail).toHaveTextContent('Workers running: @stuck…')
-    expect(within(stallWaitingTail).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
-      /^\d+s$/,
-    )
+    expect(within(stallWaitingTail).getByText(/^\d+s$/)).toHaveAttribute('aria-hidden', 'true')
 
     await user.click(screen.getByRole('button', { name: /Plan C/i }))
     expect(
@@ -87,8 +107,10 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
         level: 2,
       }),
     ).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stall-banner')).toBeVisible()
-    expect(await screen.findByTestId('host-task-overview')).toHaveTextContent('37.5%')
+    expect(screen.getByRole('button', { name: /^Stall alert/ })).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Host-tracked tasks' })).toHaveTextContent(
+      '37.5%',
+    )
 
     cleanup()
     const storage = createMemoryStorageAdapter()
@@ -100,8 +122,9 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(document.documentElement.lang).toBe('zh')
     await expectNoA11yViolations(renderedWorkbench.container)
 
-    const workbench = screen.getByTestId('swarm-playground-workbench')
-    const shellChildren = workbench.querySelectorAll(
+    const workbench = renderedWorkbench.container.firstElementChild
+    expect(workbench).not.toBeNull()
+    const shellChildren = workbench!.querySelectorAll(
       ':scope > header, :scope > div, :scope > div > div',
     )
     expect(shellChildren.length).toBeGreaterThan(0)
@@ -152,7 +175,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     const storage = createMemoryStorageAdapter()
     const pgStore = createPlaygroundPreferencesStore({ storage })
     render(<PlaygroundPrefsHarness store={pgStore} />)
-    expect(screen.getByTestId('pg-prefs-harness')).toHaveTextContent('zh:default:ready:null')
+    expect(screen.getByRole('status')).toHaveTextContent('zh:default:ready:null')
 
     act(() => {
       pgStore.update((prev) => ({
@@ -164,7 +187,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       }))
     })
 
-    expect(screen.getByTestId('pg-prefs-harness')).toHaveTextContent('en:fork:ready:dark')
+    expect(screen.getByRole('status')).toHaveTextContent('en:fork:ready:dark')
     const rawSaved = storage.getItem(PLAYGROUND_PREFS_STORAGE_KEY)
     expect(rawSaved).toContain('"boardTab":"graph"')
     expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeNull()
@@ -184,7 +207,8 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     const toggleButton = screen.getByRole('button', { name: 'Open Settings Popover' })
     const presetSelect = screen.getByRole('combobox', { name: 'Settings State' })
-    const snapshotReadout = screen.getByTestId('playground-settings-snapshot')
+    const settingsRegion = screen.getByRole('region', { name: 'Settings Popover' })
+    const snapshotReadout = within(settingsRegion).getByRole('status')
     expect(snapshotReadout).toHaveTextContent('rev 1')
     expect(screen.queryByRole('dialog')).toBeNull()
 
@@ -268,6 +292,32 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       '无法保存设置（可能被命令行 --patch 覆盖或已被并发修改）。',
     )
     await expectNoA11yViolations(rendered.container)
+
+    await user.selectOptions(presetSelect, 'catalog-partial')
+    expect(screen.getByText('部分提供方不可用：offline-provider')).toBeInTheDocument()
+    expect(screen.getByText('已保存模型不可用：offline-provider/retired-model')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'EN' }))
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    expect(screen.getByText('Unavailable providers: offline-provider')).toBeInTheDocument()
+    expect(
+      screen.getByText('Saved model unavailable: offline-provider/retired-model'),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.queryByText('Unavailable providers: offline-provider')).toBeNull()
+    expect(
+      screen.getByText('Saved model unavailable: offline-provider/retired-model'),
+    ).toBeInTheDocument()
+    expect(snapshotReadout).toHaveTextContent('rev 2')
+
+    await user.selectOptions(presetSelect, 'writable')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Executor model' }), [
+      JSON.stringify(['prov-a', 'shared/alpha']),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+    expect(screen.getByRole('dialog', { name: 'SwarmBeat Settings' })).toBeInTheDocument()
+    expect(snapshotReadout).toHaveTextContent('rev 1')
+    expect(snapshotReadout).toHaveTextContent('executor=prov-a/shared/alpha')
+    expect(snapshotReadout).toHaveTextContent('executorRev=2')
   })
 
   it('rejects non-integer, out-of-range, and invalid enum ops in Playground mock settings mutations while accepting inclusive bounds', () => {
@@ -309,14 +359,19 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     const rendered = render(<SwarmPlaygroundWorkbench initialLocale="en" />)
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
-    const overallDefault = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overallDefault).toHaveTextContent('197K tokens · 91% cache')
-    const defaultWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
-    expect(defaultWsRows).toHaveLength(2)
-    expect(defaultWsRows[0]).toHaveTextContent('33.2K tokens · 83% cache')
-    expect(defaultWsRows[1]).toHaveTextContent('112K tokens · 99.96% cache')
+    const overallDefaultCard = getOverviewSummaryCard()
+    const overallDefaultTrigger = within(overallDefaultCard).getByRole('button', {
+      name: '197K tokens · 91% cache',
+    })
+    expect(overallDefaultTrigger).toBeInTheDocument()
+    const defaultWsCards = within(screen.getByRole('region', { name: 'Workstreams' })).getAllByRole(
+      'article',
+    )
+    expect(defaultWsCards).toHaveLength(2)
+    expect(defaultWsCards[0]).toHaveTextContent('33.2K tokens · 83% cache')
+    expect(defaultWsCards[1]).toHaveTextContent('112K tokens · 99.96% cache')
 
-    await user.hover(within(overallDefault).getByRole('button'))
+    await user.hover(overallDefaultTrigger)
     const overallTooltip = screen.getByRole('tooltip', { name: 'Token usage breakdown' })
     expect(overallTooltip).toHaveTextContent('Coordinator')
     expect(overallTooltip).toHaveTextContent('25,800')
@@ -328,49 +383,52 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     await user.click(screen.getByRole('button', { name: /Fork/i }))
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
-    const forkWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
-    expect(forkWsRows).toHaveLength(2)
-    expect(forkWsRows[0]).toHaveTextContent('16.2K tokens · 94% cache')
-    expect(forkWsRows[1]).toHaveTextContent('0 tokens · —')
+    const forkWsCards = within(screen.getByRole('region', { name: 'Workstreams' })).getAllByRole(
+      'article',
+    )
+    expect(forkWsCards).toHaveLength(2)
+    expect(forkWsCards[0]).toHaveTextContent('16.2K tokens · 94% cache')
+    expect(forkWsCards[1]).toHaveTextContent('0 tokens · —')
 
     await user.click(screen.getByRole('button', { name: /Quota/i }))
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
-    const overallQuota = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overallQuota).toHaveTextContent('8.8K tokens · 83% cache')
-    expect(overallQuota).toHaveTextContent('Partial')
-    const quotaWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
-    expect(quotaWsRows).toHaveLength(1)
-    expect(within(quotaWsRows[0]!).getByRole('button')).toHaveTextContent('—')
-    expect(within(quotaWsRows[0]!).getByRole('button')).toHaveAttribute(
-      'aria-label',
-      'Token usage unavailable: Token usage requires session migration.',
+    const overallQuotaCard = getOverviewSummaryCard()
+    expect(overallQuotaCard).toHaveTextContent('8.8K tokens · 83% cache')
+    expect(overallQuotaCard).toHaveTextContent('Partial')
+    const quotaWsCards = within(screen.getByRole('region', { name: 'Workstreams' })).getAllByRole(
+      'article',
     )
+    expect(quotaWsCards).toHaveLength(1)
+    const quotaUnavailableBtn = within(quotaWsCards[0]!).getByRole('button', {
+      name: 'Token usage unavailable: Token usage requires session migration.',
+    })
+    expect(quotaUnavailableBtn).toHaveTextContent('—')
 
     await user.click(screen.getByRole('button', { name: /Stall/i }))
     const overviewSelect = screen.getByRole('combobox', { name: 'Overview State' })
     await user.selectOptions(overviewSelect, 'empty')
-    expect(screen.getByTestId('swarm-overview-derived')).toBeInTheDocument()
-    const overallStall = screen.getByTestId('swarm-overview-overall-usage')
-    expect(overallStall).toHaveTextContent('33.8K tokens · 81% cache')
-    expect(screen.getAllByTestId('swarm-overview-workstream-usage')).toHaveLength(1)
+    expect(screen.getByText(/Auto-derived from board & snapshot/)).toBeInTheDocument()
+    const overallStallCard = getOverviewSummaryCard()
+    expect(overallStallCard).toHaveTextContent('33.8K tokens · 81% cache')
     const workstreamsRegion = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(workstreamsRegion).getAllByRole('article')).toHaveLength(1)
     expect(within(workstreamsRegion).getByText('@stuck')).toBeInTheDocument()
     expect(within(workstreamsRegion).queryByText('@monitor')).toBeNull()
 
     const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
     await user.selectOptions(syncSelect, 'degraded')
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '14.2K tokens · 84% cache',
-    )
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('Partial')
-    const degradedWs = screen.getByTestId('swarm-overview-workstream-usage')
-    expect(within(degradedWs).getByRole('button')).toHaveTextContent('—')
+    const degradedOverallCard = getOverviewSummaryCard()
+    expect(degradedOverallCard).toHaveTextContent('14.2K tokens · 84% cache')
+    expect(degradedOverallCard).toHaveTextContent('Partial')
+    const degradedWsBtn = within(workstreamsRegion).getByRole('button', {
+      name: /^Token usage unavailable:/,
+    })
+    expect(degradedWsBtn).toHaveTextContent('—')
 
     await user.click(screen.getByRole('button', { name: '中文' }))
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
-      '14.2K tokens · 84% 缓存',
-    )
-    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('部分统计')
+    const zhOverallCard = getOverviewSummaryCard('概览')
+    expect(zhOverallCard).toHaveTextContent('14.2K tokens · 84% 缓存')
+    expect(zhOverallCard).toHaveTextContent('部分统计')
     await expectNoA11yViolations(rendered.container)
 
     const quotaLoading = buildPreviewSessionUsage(SWARM_SCENARIO_FIXTURES.quota, 'loading')
@@ -409,35 +467,38 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       />,
     )
 
-    const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
-    expect(pipWindow).toBeInTheDocument()
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    const pipWindow = await screen.findByRole('region', { name: 'PiP' })
+    expect(pipWindow).toHaveAttribute('data-stage-host', 'pip')
+    expect(rendered.container.querySelectorAll('[data-stage-host="pane"]')).toHaveLength(1)
 
-    const statusStage = screen.getByTestId('swarm-status-stage-indicator')
-    expect(statusStage).toHaveTextContent('Live Canvas · r2')
-    expect(screen.getByTestId('swarm-status-stage-pip')).toHaveAttribute('aria-pressed', 'true')
+    const statusBar = screen.getByRole('region', { name: 'Stall Recovery Drill (Running)' })
+    expect(statusBar).toHaveTextContent('Live Canvas · r2')
+    const statusPipButton = within(statusBar).getByRole('button', { name: 'PiP' })
+    const statusBoardButton = within(statusBar).getByRole('button', { name: 'Board Stage' })
+    expect(statusPipButton).toHaveAttribute('aria-pressed', 'true')
 
-    await user.click(screen.getByTestId('swarm-status-stage-board'))
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    await user.click(statusBoardButton)
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-status-stage-board')).toHaveAttribute('aria-pressed', 'true')
+    expect(rendered.container.querySelectorAll('[data-stage-host="pane"]')).toHaveLength(1)
+    expect(statusBoardButton).toHaveAttribute('aria-pressed', 'true')
 
-    await user.click(screen.getByTestId('swarm-status-stage-pip'))
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    await user.click(statusPipButton)
+    const reopenedPip = screen.getByRole('region', { name: 'PiP' })
+    expect(reopenedPip).toHaveAttribute('data-stage-host', 'pip')
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(rendered.container.querySelectorAll('[data-stage-host="pane"]')).toHaveLength(1)
 
     await expectNoA11yViolations(rendered.container)
 
-    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
-    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    await user.click(within(reopenedPip).getByRole('button', { name: 'Board Tab' }))
+    expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(rendered.container.querySelectorAll('[data-stage-host="pane"]')).toHaveLength(1)
 
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
+    expect(rendered.container.querySelectorAll('[data-stage-host="pane"]')).toHaveLength(1)
 
     pgStore.dispose()
     uiStore.dispose()
@@ -474,27 +535,30 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
         level: 2,
       }),
     ).toBeInTheDocument()
-    const tailTile = screen.getByTestId('swarm-reel-tail-tile')
+    const tailTile = within(screen.getByRole('region', { name: 'Reel' })).getByRole('button', {
+      name: /Open Stage/,
+    })
     expect(tailTile).toBeInTheDocument()
     await expectNoA11yViolations(rendered.container)
 
     await user.click(tailTile)
-    const rail = screen.getByTestId('swarm-stage-browser-rail')
+    const rail = screen.getByRole('complementary', { name: 'Stage Browser' })
     expect(rail).toBeInTheDocument()
     await user.click(within(rail).getByRole('button', { name: /Delivered \(5\)/ }))
-    expect(within(rail).getAllByTestId('swarm-stage-browser-item')).toHaveLength(5)
+    expect(getArtifactButtons(rail)).toHaveLength(5)
     await user.click(within(rail).getByRole('button', { name: /Interactive Compare Stage/ }))
     await expectNoA11yViolations(rendered.container)
 
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
-    const pip = screen.getByTestId('swarm-stage-pip-window')
-    await user.click(within(pip).getByTestId('swarm-stage-switcher-trigger'))
-    const menu = within(pip).getByTestId('swarm-stage-switcher-menu')
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
+    const pip = screen.getByRole('region', { name: 'PiP' })
+    expect(pip).toHaveAttribute('data-stage-host', 'pip')
+    await user.click(within(pip).getByRole('button', { name: 'Quick switch staged artifact' }))
+    const menu = within(pip).getByRole('dialog', { name: 'Quick switch staged artifact' })
     await user.type(within(menu).getByRole('searchbox'), 'Interactive Compare')
-    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(1)
+    expect(getArtifactButtons(menu)).toHaveLength(1)
     await user.keyboard('{Escape}')
-    expect(within(pip).queryByTestId('swarm-stage-switcher-menu')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    expect(within(pip).queryByRole('dialog', { name: 'Quick switch staged artifact' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
 
     await user.click(screen.getByRole('button', { name: '中文' }))
     rendered.rerender(
@@ -507,7 +571,11 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       />,
     )
     await user.click(screen.getByRole('tab', { name: '概览' }))
-    expect(screen.getByTestId('swarm-reel-tail-tile')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('region', { name: '交付预览卷' })).getByRole('button', {
+        name: /打开舞台/,
+      }),
+    ).toBeInTheDocument()
     await expectNoA11yViolations(rendered.container)
     expect(consoleErrors).toEqual([])
 
