@@ -277,6 +277,15 @@ export async function executeTaskAction(
     }
     case 'create': {
       requireCoordinator(actor, op)
+      const rawTh = payload['thread_id']
+      if (rawTh === undefined || (typeof rawTh === 'string' && rawTh.trim() === '')) {
+        const ths = board.tasksSnapshot().threads
+        if (ths.length === 1) payload['thread_id'] = ths[0]!.id
+        else if (ths.length === 0)
+          throw new Error('thread_id required: call swarm_thread{action:"create", title} first')
+        else
+          throw new Error(`thread_id required (open threads: ${ths.map((t) => t.id).join(', ')})`)
+      }
       const parsed = CREATE_TASK_SCHEMA.parse(payload)
       let ownerName: string | null = null
       if (parsed.owner != null) {

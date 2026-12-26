@@ -286,7 +286,7 @@ describe('built DSH bundles', () => {
       return file.endsWith('.json') ? (JSON.parse(text) as unknown) : text
     })
     const compressed = readFileSync('lib/prompts.br')
-    expect(compressed.length).toBeLessThanOrEqual(8400)
+    expect(compressed.length).toBeLessThanOrEqual(8600)
     expect(brotliDecompressSync(compressed).toString('utf8')).toBe(JSON.stringify(expected))
     const hostBundle = readFileSync('lib/index.js', 'utf8')
     expect(hostBundle).toContain('./prompts.br')

@@ -390,14 +390,14 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         role: 'coordinator',
         name: 'coordinator',
         maxSysChars: 5_200,
-        maxFullEagerChars: 12_200,
+        maxFullEagerChars: 12_500,
       },
       {
         publicRole: 'worker',
         role: 'worker',
         name: 'api-owner',
         maxSysChars: 2_600,
-        maxFullEagerChars: 7_700,
+        maxFullEagerChars: 8_100,
       },
       {
         publicRole: 'verifier',
@@ -613,6 +613,114 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       expect(goalWithTitleAndGoal.goal.line).toBe('Ship parser with verified tests')
     } finally {
       orch.close()
+    }
+  })
+
+  it('auto-binds sole thread when swarm_task create omits thread_id and returns actionable errors for 0 or 2+ threads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-task-thread-fallback-'))
+    tempDirs.push(dir)
+    const ws = join(dir, 'ws')
+    const boardDir = join(dir, 'board')
+    mkdirSync(ws, { recursive: true })
+
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: boardDir,
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const orch = new SwarmOrchestrator({
+      dir: boardDir,
+      swarmId: 'task-thread-fallback',
+      workspaceRoot: ws,
+      adapter,
+      channels: true,
+    })
+    adapter.attachOrchestrator(orch)
+    orch.ensureCoordinator({ model: 'mock-fast' })
+
+    try {
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', {
+          action: 'create',
+          title: 'Orphan task',
+        }),
+      ).rejects.toThrow(/swarm_thread/i)
+
+      await orch.executeTool('coordinator', 'swarm_thread', {
+        action: 'create',
+        id: 'th-only',
+        title: 'Primary thread',
+      })
+      const created = (await orch.executeTool('coordinator', 'swarm_task', {
+        action: 'create',
+        title: 'Auto-bound task',
+        acceptance: 'Passes tests',
+      })) as unknown as { ok: boolean; task: { thread_id: string; title: string } }
+      expect(created.ok).toBe(true)
+      expect(created.task.thread_id).toBe('th-only')
+      expect(created.task.title).toBe('Auto-bound task')
+
+      await orch.executeTool('coordinator', 'swarm_thread', {
+        action: 'create',
+        id: 'th-second',
+        title: 'Second thread',
+      })
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', {
+          action: 'create',
+          title: 'Ambiguous task',
+        }),
+      ).rejects.toThrow(/th-only.*th-second/)
+    } finally {
+      orch.close()
+    }
+  })
+
+  it('retains live-verified guardrails in always-on prompts and tool schemas (killed fork, delegation, self-contained briefs, seq evidence)', () => {
+    const noopExec = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+    const coordTools = buildSwarmToolsForMember(noopExec, 'coordinator', {
+      role: 'coordinator',
+      channels: true,
+    })
+    const briefProp = propsOf(coordTools.swarm)['brief'] as { description?: string } | undefined
+    expect(briefProp?.description).toMatch(/cannot see user messages/i)
+    expect(briefProp?.description).toMatch(/verbatim/i)
+
+    const forkProp = propsOf(coordTools.swarm)['fork'] as { description?: string } | undefined
+    expect(forkProp?.description).toMatch(/killed/i)
+    expect(forkProp?.description).toMatch(/new name/i)
+    expect(forkProp?.description).toMatch(/open turn/i)
+
+    const threadIdProp = propsOf(coordTools.swarm_task!)['thread_id'] as
+      { description?: string } | undefined
+    expect(threadIdProp?.description).toMatch(/1 thread|sole/i)
+
+    const workerTools = buildSwarmToolsForMember(noopExec, 'editor', {
+      role: 'worker',
+      channels: true,
+    })
+    const evidenceProp = propsOf(workerTools.swarm_task!)['evidence'] as
+      { description?: string } | undefined
+    expect(evidenceProp?.description).toMatch(/seq/i)
+    expect(evidenceProp?.description).toMatch(/stage_artifact/i)
+
+    for (const variant of ['base', 'coordination', 'sizing'] as const) {
+      const coordPrompt = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      }).fullText
+      if (variant !== 'sizing') {
+        expect(coordPrompt).toMatch(/even for a simple request/i)
+        expect(coordPrompt).toMatch(/todo_write/i)
+      }
+
+      const workerPrompt = assembleSystemPrompt({
+        role: 'worker',
+        name: 'editor',
+        variant,
+      }).fullText
+      expect(workerPrompt).toMatch(/evidence:\[\{seq\}\]/)
     }
   })
 })

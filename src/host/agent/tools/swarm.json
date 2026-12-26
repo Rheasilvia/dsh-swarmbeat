@@ -8,7 +8,7 @@
     "action": {
       "type": "string",
       "required": true,
-      "description": "Shape goal/threads with swarm_thread, create tasks with swarm_task, then add members. On reopen check status and reuse @name. Never poll status."
+      "description": "Required in /swarmit before editing/running: shape goal/threads with swarm_thread, create tasks with swarm_task, then add workers/verifiers. On reopen check status and reuse @name. Never poll status."
     },
     "name": {
       "type": "string",
@@ -25,7 +25,7 @@
     },
     "brief": {
       "type": "string",
-      "description": "Public assignment (leading @mentions route)."
+      "description": "Self-contained public brief: workers cannot see user messages—include full requirements, deliverables, off-limits paths, interfaces, and acceptance checks verbatim (leading @mentions route)."
     },
     "n": {
       "type": "integer",
@@ -38,7 +38,7 @@
     },
     "fork": {
       "type": "string",
-      "description": "Source member (ended turn only)."
+      "description": "Omit for independent work. Pass a live or killed member name only to clone essential ended-turn history (excludes open turn; give a new name)."
     },
     "workspace": {
       "type": "string",

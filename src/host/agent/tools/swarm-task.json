@@ -13,7 +13,7 @@
     },
     "thread_id": {
       "type": "string",
-      "description": "Thread ID or filter."
+      "description": "Thread ID (auto-uses sole thread on create) or filter."
     },
     "owner": {
       "type": "string",
@@ -39,7 +39,7 @@
     },
     "reviewer_id": {
       "oneOf": [{ "type": "string" }, { "type": "null" }],
-      "description": "Verifier reviewer (null clears)."
+      "description": "Separate Verifier reviewer (null clears; required before submit for independent review)."
     },
     "brief": {
       "type": "string",
@@ -67,7 +67,7 @@
     },
     "evidence": {
       "type": "array",
-      "description": "Stage artifact or seq refs.",
+      "description": "Submit proof refs: post results first and pass [{seq}], or staged [{artifact_id, revision}] from stage_artifact.",
       "items": {
         "type": "object",
         "additionalProperties": true,
