@@ -38,7 +38,7 @@ export type ParkResult =
   | {
       readonly parked: false
       readonly blocked: true
-      readonly reason: 'unread_before_since' | 'unaddressed_post'
+      readonly reason: 'unread_before_since' | 'unaddressed_post' | 'no_active_workers'
       readonly messages: readonly DecoratedBoardMessage[]
       readonly note: string
     }

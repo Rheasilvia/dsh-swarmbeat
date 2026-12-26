@@ -2,11 +2,12 @@
   "name": "swarm_task",
   "description": "Track, assign, submit, and review swarm tasks.",
   "variants": {
-    "coordinatorActionDescription": "Track before add: create (review_policy:independent for formal review), assign Worker owner (omit brief after add; assign actual author to unowned QA), assign_reviewer Verifier (adding a verifier alone grants no review authority), get/list (refreshes stale refs), update/move/reopen.",
-    "workerActionDescription": "Call get first: update ordinary work to done, or for independent review post results then submit (with expected_revision + evidence) and @mention reviewer with submission_id (republishes need fresh review; report missing assignments to @coordinator).",
-    "verifierActionDescription": "Read-only review: call get first, inspect final files, then verdict only as assigned reviewer while confinement is verified (never submit yourself; ask owner to submit if missing; notify @coordinator on returned).",
-    "observerActionDescription": "Read-only task inspection (get/list).",
-    "verifierEvidenceDescription": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}])."
+    "coordinator": "Track before add: create (review_policy:independent for formal review), assign Worker owner (omit brief after add; assign actual author to unowned QA), assign_reviewer Verifier (adding a verifier alone grants no review authority), get/list (refreshes stale refs), update/move/reopen.",
+    "worker": "Call get first: update ordinary work to done, or for independent review post results then submit (req: task_id, expected_revision, evidence:[{seq}] or staged {artifact_id, revision}) and @mention reviewer with submission_id (republishes need fresh review; report missing assignments to @coordinator).",
+    "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; notify @coordinator on returned).",
+    "monitor": "Read-only task inspection (get/list).",
+    "narrator": "Read-only task inspection (get/list).",
+    "verifierEvidence": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}])."
   },
   "parameters": {
     "action": {
@@ -46,7 +47,7 @@
     },
     "reviewer_id": {
       "oneOf": [{ "type": "string" }, { "type": "null" }],
-      "description": "Separate Verifier reviewer (null clears; required before submit for independent review)."
+      "description": "Separate Verifier member name (not UUID; null clears; required before submit for independent review)."
     },
     "brief": {
       "type": "string",

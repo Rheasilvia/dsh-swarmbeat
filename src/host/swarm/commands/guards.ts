@@ -12,7 +12,7 @@ import {
 
 const USER_FEEDBACK_PREFIX = /^\s*@[a-z0-9_-]+\s+user feedback(?:\s*\(default\))?:/iu
 
-export function buildCoordinatorIdleParkNote(board: Board): string | undefined {
+export function buildCoordinatorIdleParkNote(board: Board, blocking = false): string | undefined {
   const members = board.allMembers()
   const liveWorkers = members.filter(
     (member) => !member.killed && !isCoordinatorMember(member) && !isAuxiliaryMember(member),
@@ -20,8 +20,15 @@ export function buildCoordinatorIdleParkNote(board: Board): string | undefined {
   if (liveWorkers.some((member) => deriveMemberState(member) === 'working')) {
     return undefined
   }
-  if (liveWorkers.length && liveWorkers.every((m) => m.manual_pause))
-    return 'All task workers are manually held. Wait for explicit instructions. A mention will not resume a held member.'
+  if (liveWorkers.length && liveWorkers.every((m) => m.manual_pause)) {
+    return blocking
+      ? undefined
+      : 'All task workers are manually held. Wait for explicit instructions. A mention will not resume a held member.'
+  }
+  if (blocking) {
+    const idle = liveWorkers.map((m) => `@${m.name}`).join(', ')
+    return `0 running task workers${idle ? ` (idle: ${idle})` : ''}; dispatch via @name or add, or post unaddressed [done].`
+  }
   const narrators = members.filter((member) => !member.killed && isNarratorMember(member))
   const detail =
     narrators.length > 0

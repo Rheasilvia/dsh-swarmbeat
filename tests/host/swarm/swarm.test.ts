@@ -5514,6 +5514,9 @@ describe('swarm package', () => {
     orchestrator.onTurnEnd('alpha')
 
     orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha continue final step',
+    })
     const deferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
       since: orchestrator.board.head,
       mentions_only: true,
@@ -6199,5 +6202,139 @@ describe('swarm package', () => {
     await next.orch.executeTool('coordinator', 'post_message', { text: '@artist duplicate ping' })
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(next.deliveries).toEqual(['artist'])
+  })
+
+  it('blocks user-turn coordinator swarm_wait when zero workers are active instead of advising silent turn end', async () => {
+    const dir = createTempDir()
+    dirs.push(dir)
+    const ws = join(dir, 'ws')
+    mkdirSync(ws, { recursive: true })
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: join(dir, 'board'),
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const orch = new SwarmOrchestrator({
+      dir: join(dir, 'board'),
+      swarmId: 'idle-coord-wait',
+      workspaceRoot: ws,
+      adapter,
+      channels: true,
+    })
+    adapter.attachOrchestrator(orch)
+    swarms.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator', { userInitiated: true })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'editor',
+      brief: 'Review reader',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnEnd('coordinator')
+
+    await orch.executeTool('editor', 'swarm_wait', { since: orch.board.head, mentions_only: true })
+    expect(orch.board.member('editor')?.status).toBe('waiting')
+
+    orch.onTurnStart('coordinator', { userInitiated: true })
+    const blocked = await orch.executeTool('coordinator', 'swarm_wait', {
+      since: orch.board.head,
+      mentions_only: true,
+    })
+    expect(blocked).toMatchObject({
+      ok: true,
+      parked: false,
+      blocked: true,
+      reason: 'no_active_workers',
+    })
+    expect('note' in blocked ? blocked.note : '').toMatch(/@editor/i)
+
+    await orch.executeTool('coordinator', 'post_message', { text: '@editor Implement export' })
+    const deferredAfterDispatch = await orch.executeTool('coordinator', 'swarm_wait', {
+      since: orch.board.head,
+      mentions_only: true,
+    })
+    expect(deferredAfterDispatch).toMatchObject({
+      ok: true,
+      parked: false,
+      deferred: true,
+    })
+  })
+
+  it('returns an actionable missing-evidence error instead of localhost-preview wording when accepted verdict has empty evidence', async () => {
+    const dir = createTempDir()
+    dirs.push(dir)
+    const ws = join(dir, 'ws')
+    mkdirSync(ws, { recursive: true })
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: join(dir, 'board'),
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const orch = new SwarmOrchestrator({
+      dir: join(dir, 'board'),
+      swarmId: 'empty-verdict-evidence',
+      workspaceRoot: ws,
+      adapter,
+      channels: true,
+    })
+    adapter.attachOrchestrator(orch)
+    swarms.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    await orch.executeTool('coordinator', 'swarm_thread', {
+      action: 'create',
+      id: 'th-1',
+      title: 'Core',
+    })
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'create',
+      task_id: 't-1',
+      thread_id: 'th-1',
+      title: 'Feature',
+      review_policy: 'independent',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'impl',
+      brief: 'Build feature',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'check',
+      role: 'verifier',
+      brief: 'Verify feature',
+    })
+    orch.board.updateMemberMetadata('check', { confinement: 'verified' })
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'assign',
+      task_id: 't-1',
+      owner: 'impl',
+    })
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'assign_reviewer',
+      task_id: 't-1',
+      reviewer_id: 'check',
+    })
+    const taskBeforeSubmit = orch.board.tasks.getTask('t-1')!
+    const submitted = (await orch.executeTool('impl', 'swarm_task', {
+      action: 'submit',
+      task_id: 't-1',
+      expected_revision: taskBeforeSubmit.revision,
+      summary: 'Done without evidence',
+    })) as unknown as { submission: { id: string }; task: { revision: number } }
+    const taskAfterSubmit = orch.board.tasks.getTask('t-1')!
+    await expect(
+      orch.executeTool('check', 'swarm_task', {
+        action: 'verdict',
+        task_id: 't-1',
+        submission_id: submitted.submission.id,
+        decision: 'accepted',
+        expected_revision: taskAfterSubmit.revision,
+        assignment_version: taskAfterSubmit.assignment_version,
+        reason: 'Looks good',
+      }),
+    ).rejects.toThrow(/pass evidence:\[\{seq\}\]/i)
   })
 })

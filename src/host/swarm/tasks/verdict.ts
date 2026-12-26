@@ -146,7 +146,8 @@ export function executeVerdictTask(
     finalEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
     if (submission.seq !== undefined) assertEvidencePostExists(board, submission.seq)
     let hasDurable = submission.seq !== undefined
-    for (const ref of [...submission.evidence, ...finalEvidence]) {
+    const allEvidence = [...submission.evidence, ...finalEvidence]
+    for (const ref of allEvidence) {
       if (ref.seq !== undefined) {
         assertEvidencePostExists(board, ref.seq)
         hasDurable = true
@@ -156,7 +157,11 @@ export function executeVerdictTask(
     }
     if (!hasDurable) {
       throw new Error(
-        'accepted verdict requires durable file or board post evidence, not only a localhost preview',
+        `accepted verdict requires ${
+          allEvidence.length === 0
+            ? 'evidence: pass evidence:[{seq}] or resubmit'
+            : 'durable file or board post evidence, not only a localhost preview'
+        }`,
       )
     }
   }

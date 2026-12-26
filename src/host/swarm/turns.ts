@@ -108,23 +108,24 @@ export function executeSwarmWait(
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   const mentionsOnly =
     input.mentions_only === undefined ? !isNarratorMember(actor) : input.mentions_only !== false
+  const block = (reason: 'unaddressed_post' | 'no_active_workers', note: string) => ({
+    ok: true as const,
+    parked: false as const,
+    blocked: true as const,
+    reason,
+    messages: [] as const,
+    note,
+  })
   if (turnState.shouldDeferCoordinatorWait(actor)) {
+    const idleNote = !wake.hasPendingWakes() ? buildCoordinatorIdleParkNote(board, true) : undefined
+    if (idleNote !== undefined) return block('no_active_workers', idleNote)
     turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt, board.head)
     return buildDeferredWaitResult()
   }
   if (suggestedPrompt !== undefined) turnState.clearDeferredPark(actor.name, true)
   if (!turnState.hasSelfModelSwitch(actor.name) && wake.unreadMentions(actor).length === 0) {
     const note = turnState.consumeUnaddressedPostWarning(actor)
-    if (note !== null) {
-      return {
-        ok: true as const,
-        parked: false as const,
-        blocked: true as const,
-        reason: 'unaddressed_post' as const,
-        messages: [] as const,
-        note,
-      }
-    }
+    if (note !== null) return block('unaddressed_post', note)
   }
   const result = wake.park(actor.name, {
     since: input.since,

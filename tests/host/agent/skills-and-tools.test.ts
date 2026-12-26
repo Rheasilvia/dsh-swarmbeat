@@ -390,14 +390,14 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         role: 'coordinator',
         name: 'coordinator',
         maxSysChars: 3_150,
-        maxFullEagerChars: 11_850,
+        maxFullEagerChars: 11_900,
       },
       {
         publicRole: 'worker',
         role: 'worker',
         name: 'api-owner',
         maxSysChars: 1_400,
-        maxFullEagerChars: 7_850,
+        maxFullEagerChars: 7_950,
       },
       {
         publicRole: 'verifier',
@@ -405,14 +405,14 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         duty: 'verifier',
         name: 'qa-rev',
         maxSysChars: 1_120,
-        maxFullEagerChars: 5_400,
+        maxFullEagerChars: 5_550,
       },
       {
         publicRole: 'monitor',
         role: 'monitor',
         name: 'monitor',
         maxSysChars: 1_950,
-        maxFullEagerChars: 5_050,
+        maxFullEagerChars: 5_060,
       },
       {
         publicRole: 'narrator',
@@ -682,9 +682,20 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       role: 'coordinator',
       channels: true,
     })
+    const nameProp = propsOf(coordTools.swarm)['name'] as { description?: string } | undefined
+    expect(nameProp?.description).toMatch(/required for add/i)
+
+    const nProp = propsOf(coordTools.swarm)['n'] as { description?: string } | undefined
+    expect(nProp?.description).toMatch(/>1|single/i)
+
     const briefProp = propsOf(coordTools.swarm)['brief'] as { description?: string } | undefined
+    expect(briefProp?.description).toMatch(/required for add/i)
     expect(briefProp?.description).toMatch(/cannot see user messages/i)
     expect(briefProp?.description).toMatch(/verbatim/i)
+
+    const reviewerIdProp = propsOf(coordTools.swarm_task!)['reviewer_id'] as
+      { description?: string } | undefined
+    expect(reviewerIdProp?.description).toMatch(/not UUID/i)
 
     const forkProp = propsOf(coordTools.swarm)['fork'] as { description?: string } | undefined
     expect(forkProp?.description).toMatch(/killed/i)
@@ -720,6 +731,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(workerTaskAction?.description).toMatch(/submit/i)
     expect(workerTaskAction?.description).not.toMatch(/\bverdict\b|assign_reviewer/i)
     expect(verifierTaskAction?.description).toMatch(/verdict/i)
+    expect(verifierTaskAction?.description).toMatch(/assignment_version/i)
     expect(verifierTaskAction?.description).toMatch(/confinement/i)
     expect(verifierTaskAction?.description).not.toMatch(/assign_reviewer/i)
 

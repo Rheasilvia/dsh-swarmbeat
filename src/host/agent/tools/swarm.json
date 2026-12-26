@@ -12,7 +12,7 @@
     },
     "name": {
       "type": "string",
-      "description": "Member or group name."
+      "description": "Member name (required for add/kill/interrupt/resume/retire)."
     },
     "instruction": {
       "type": "string",
@@ -25,11 +25,11 @@
     },
     "brief": {
       "type": "string",
-      "description": "Self-contained public brief: workers cannot see user messages—include full requirements, deliverables, off-limits paths, interfaces, and acceptance checks verbatim (leading @mentions route)."
+      "description": "Required for add: self-contained public brief (workers cannot see user messages—include full requirements, deliverables, off-limits paths, interfaces, and acceptance checks verbatim; leading @mentions route)."
     },
     "n": {
       "type": "integer",
-      "description": "Worker copy count."
+      "description": "Optional copy count (>1 only; omit for single worker)."
     },
     "tasks": {
       "type": "array",
