@@ -30,19 +30,18 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
 
 export const VERIFIER_WRITE_DENIED_TOOLS = [...WRITE_TOOLS, ...WORKTREE_TOOLS] as const
 
+const SHELL_TOOLS = ['cua_run_code', 'bash', 'pwsh'] as const
+
 export const VERIFIER_SHELL_DENIED_TOOLS = [
-  'cua_run_code',
+  ...SHELL_TOOLS,
   'run_code',
-  'bash',
-  'pwsh',
   ...TERMINAL_CONTROL_TOOLS,
   'terminal_read',
   'terminal_list',
 ] as const
 
 export const NARRATOR_EXTRA_DENIED_TOOLS = [
-  'bash',
-  'pwsh',
+  ...SHELL_TOOLS,
   'schedule_create',
   'schedule_edit',
   ...WORKTREE_TOOLS,

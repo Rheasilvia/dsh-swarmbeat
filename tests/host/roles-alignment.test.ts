@@ -671,6 +671,55 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     expect(unverifiedDenied).toContain('bash')
     expect(unverifiedDenied).toContain('terminal_open')
     expect(unverifiedComposer.lastConfinementOf?.('api-reviewer')).toBe('unverified')
+
+    for (const spec of [
+      { memberName: 'scribe', role: 'narrator' as const, deniesWrite: false },
+      { memberName: 'watchdog', role: 'monitor' as const, deniesWrite: true },
+    ]) {
+      const obsFake = makeFakeComposerAgent({
+        id: `obs-${spec.memberName}`,
+        cwd: root,
+        hasSandboxPolicy: true,
+      })
+      const obsRegistry = new DshSessionRegistry()
+      const obsComposer = new DshAgentComposer({
+        ctx: obsFake.ctx,
+        registry: obsRegistry,
+        requireRuntime: () => ({
+          channelsEnabled: true,
+          resolveMember: () => null,
+          assembleMemberPrompt: () => ({ fullText: 'test', sections: [] }),
+          recordLastTurnEnd: () => undefined,
+          onTurnStart: () => undefined,
+          onTurnEnd: () => undefined,
+          onAssistantText: () => undefined,
+          onUserInput: () => undefined,
+          onMentionsAdmitted: () => undefined,
+          onPreStep: () => null,
+          onTurnStopping: () => Promise.resolve(),
+          onTurnError: () => Promise.resolve(),
+          onTurnAborted: () => undefined,
+          executeTool: () => Promise.resolve({ ok: true } as never),
+        }),
+      })
+      await obsComposer.composeMember(obsFake.agent, {
+        memberName: spec.memberName,
+        role: spec.role,
+        baseSystemPrompt: `${spec.role} prompt`,
+        workspace: { kind: 'inherit', path: root, owned: false },
+      })
+      const denied = obsFake.deniedSets.flat()
+      expect(denied, spec.memberName).toContain('cua_run_code')
+      expect(denied, spec.memberName).toContain('bash')
+      expect(denied, spec.memberName).not.toContain('run_code')
+      expect(obsFake.guards[0]?.({ tool: 'cua_run_code' }), spec.memberName).toMatch(/denied/i)
+      expect(obsFake.guards[0]?.({ tool: 'run_code' }), spec.memberName).toBeUndefined()
+      if (spec.deniesWrite) {
+        expect(denied, spec.memberName).toContain('write')
+      } else {
+        expect(denied, spec.memberName).not.toContain('write')
+      }
+    }
   })
 
   it('does not count a solo Verifier as a delegated task worker for [done]', async () => {

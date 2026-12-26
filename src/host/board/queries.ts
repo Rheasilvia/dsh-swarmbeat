@@ -157,19 +157,17 @@ function canAdvanceReadCursor(
   member: SwarmMemberRecord,
   allPosts: readonly BoardPostRecord[],
   returnedSeqs: ReadonlySet<number>,
+  oldCursor: number,
   tailFromSeq: number,
 ): boolean {
-  const oldCursor = Number(member.last_read_seq) || 0
-  if (tailFromSeq <= oldCursor) {
-    return false
-  }
+  const floor = Math.max(oldCursor, state.roundStartSeq ?? 0)
   return !allPosts.some(
     (msg) =>
-      msg.seq > Math.max(oldCursor, state.roundStartSeq ?? 0) &&
+      msg.seq > floor &&
       msg.seq <= tailFromSeq &&
       !returnedSeqs.has(msg.seq) &&
       msg.agent !== member.name &&
-      messageConcernsMember(state, member, msg, { mentionsOnly: true }),
+      messageConcernsMember(state, member, msg),
   )
 }
 
@@ -188,7 +186,7 @@ function findFirstMissedMention(
     ) {
       continue
     }
-    if (messageConcernsMember(state, member, msg, { mentionsOnly: true })) {
+    if (messageConcernsMember(state, member, msg)) {
       return msg.seq
     }
   }
@@ -298,7 +296,7 @@ export function readMemberBoard(
     advance &&
     returned.length > 0 &&
     safeCursorSeq > priorReadSeq &&
-    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, safeCursorSeq)
+    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, priorReadSeq, safeCursorSeq)
   ) {
     markCursor(member.name, safeCursorSeq)
     resultingReadSeq = Math.max(priorReadSeq, safeCursorSeq)
@@ -306,13 +304,17 @@ export function readMemberBoard(
 
   if (advance || (options.acknowledgeMentions && options.advance !== false)) {
     for (const post of returned) {
-      if (!messageConcernsMember(state, member, post)) continue
-      receiptStore?.acknowledgeRead(
-        post.seq,
-        member.name,
-        resultingReadSeq,
-        options.acknowledgeMentions,
-      )
+      if (
+        messageConcernsMember(state, member, post) ||
+        receiptStore?.isOmitted(post.seq, member.name)
+      ) {
+        receiptStore?.acknowledgeRead(
+          post.seq,
+          member.name,
+          resultingReadSeq,
+          options.acknowledgeMentions,
+        )
+      }
     }
   }
   const cutNote = fit.trimmed

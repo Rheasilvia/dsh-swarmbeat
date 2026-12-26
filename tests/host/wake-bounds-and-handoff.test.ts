@@ -320,6 +320,71 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
     }
   })
 
+  it('clears omitted wake notice for anything-mode narrator when read_board returns a non-mention post so swarm_wait parks', async () => {
+    const root = makeTempDir()
+    const board = new Board({ dir: join(root, 'board'), swarmId: 't02-narrator-omitted' })
+    const wakes: Array<{ seqs: readonly number[]; omittedSeqs?: readonly number[] }> = []
+    const engine = new WakeEngine({
+      board,
+      onWake: (member, delivery) => {
+        if (member.name === 'scribe') wakes.push(delivery)
+      },
+    })
+    try {
+      board.addMember({ name: 'coordinator', role: 'coordinator', model: 'm' })
+      board.addMember({ name: 'worker-a', role: 'worker', model: 'm' })
+      board.addMember({ name: 'scribe', role: 'narrator', model: 'm' })
+      engine.park('scribe', { since: 0, mentionsOnly: false })
+
+      const longPost = await board.append({
+        agent: 'worker-a',
+        text: `@coordinator ${'详情内容'.repeat(400)}`,
+      })
+      await vi.waitFor(() => expect(wakes).toHaveLength(1))
+      expect(wakes[0]?.omittedSeqs).toContain(longPost.seq)
+      expect(board.isOmittedNotice(longPost.seq, 'scribe')).toBe(true)
+
+      const page = board.read('scribe', {
+        since: 0,
+        limit: 200,
+        acknowledgeMentions: 'tool',
+      })
+      expect(page.messages.map((m) => m.seq)).toEqual([longPost.seq])
+      expect(board.isOmittedNotice(longPost.seq, 'scribe')).toBe(false)
+
+      const parkAfterPage = engine.park('scribe', { since: longPost.seq, mentionsOnly: false })
+      expect(parkAfterPage).toMatchObject({
+        parked: true,
+        since: longPost.seq,
+        mentionsOnly: false,
+      })
+
+      const secondLong = await board.append({
+        agent: 'coordinator',
+        text: `@worker-a ${'更新内容'.repeat(400)}`,
+      })
+      await vi.waitFor(() => expect(wakes).toHaveLength(2))
+      expect(board.isOmittedNotice(secondLong.seq, 'scribe')).toBe(true)
+
+      const targeted = board.read('scribe', {
+        seqs: [secondLong.seq],
+        acknowledgeMentions: 'tool',
+      })
+      expect(targeted.messages.map((m) => m.seq)).toEqual([secondLong.seq])
+      expect(board.isOmittedNotice(secondLong.seq, 'scribe')).toBe(false)
+
+      const parkAfterSeqs = engine.park('scribe', { since: secondLong.seq, mentionsOnly: false })
+      expect(parkAfterSeqs).toMatchObject({
+        parked: true,
+        since: secondLong.seq,
+        mentionsOnly: false,
+      })
+    } finally {
+      engine.close()
+      board.close()
+    }
+  })
+
   it('returns read_seq and non-empty delivery buckets on post_message and updates on request_id replay', async () => {
     const root = makeTempDir()
     const dir = join(root, 'board')

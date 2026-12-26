@@ -57,11 +57,11 @@ const TASK_FLAT_FIELDS = {
   seq: min1.optional(),
   evidence: z.array(TaskEvidenceRefSchema).optional(),
   ...revField,
-  payload: sOpt,
 }
 
 export const SwarmTaskArgsSchema = z.object({
   task_op: s,
+  payload: sOpt,
   ...TASK_FLAT_FIELDS,
 })
 
@@ -105,9 +105,7 @@ const UPDATE_TASK_SCHEMA = z.object({
 
 export type SwarmTaskArgs = z.infer<typeof SwarmTaskArgsSchema>
 
-const TASK_FLAT_KEYS = (
-  Object.keys(TASK_FLAT_FIELDS) as Array<keyof typeof TASK_FLAT_FIELDS>
-).filter((key): key is Exclude<keyof typeof TASK_FLAT_FIELDS, 'payload'> => key !== 'payload')
+const TASK_FLAT_KEYS = Object.keys(TASK_FLAT_FIELDS) as Array<keyof typeof TASK_FLAT_FIELDS>
 
 function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record<string, unknown> {
   let base: Record<string, unknown> = {}
@@ -149,12 +147,6 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     base['id'] = base['task_id']
   }
   return base
-}
-
-function requireCoordinator(actor: SwarmMemberRecord, op: string): void {
-  if (resolvePublicRole(actor) !== 'coordinator') {
-    throw new Error(`coordinator required for task op "${op}"`)
-  }
 }
 
 function requireTaskMember(board: Board, rawName: string): SwarmMemberRecord {
@@ -207,6 +199,8 @@ export async function executeTaskAction(
     deps.emitStateChanged()
     return { ok: true, ...res }
   }
+  const commitVer = <T extends Record<string, unknown>>(res: T) =>
+    commit({ ...res, version: board.tasks.version })
   const updateSerialized = (
     taskId: string,
     patch: Parameters<Board['tasks']['updateTask']>[1],
@@ -245,46 +239,48 @@ export async function executeTaskAction(
     const task = requireTask(board, taskId)
     const snap = board.tasksSnapshot()
     const latestVerdict = snap.verdicts.findLast((v) => v.task_id === task.id)
-    const keepIds = new Set<string>()
-    if (task.active_submission_id !== null) keepIds.add(task.active_submission_id)
-    if (latestVerdict !== undefined) keepIds.add(latestVerdict.submission_id)
     return {
       ok: true,
       task,
-      submissions: snap.submissions.filter((sub) => keepIds.has(sub.id)),
+      submissions: snap.submissions.filter(
+        (sub) => sub.id === task.active_submission_id || sub.id === latestVerdict?.submission_id,
+      ),
       verdicts: latestVerdict !== undefined ? [latestVerdict] : [],
     }
   }
   if (actorRole === 'monitor' || actorRole === 'narrator') {
     throw new Error(`${actorRole} members cannot mutate tasks`)
   }
+  const needCoord = () => {
+    if (actorRole !== 'coordinator') throw new Error(`coordinator required for task op "${op}"`)
+  }
 
   switch (op) {
-    case 'set_goal': {
-      requireCoordinator(actor, op)
-      const goal = board.tasks.setGoal(actor.name, SET_GOAL_SCHEMA.parse(payload))
-      return commit({ goal, version: board.tasks.version })
-    }
-    case 'create_thread': {
-      requireCoordinator(actor, op)
-      const thread = board.tasks.createThread(actor.name, CREATE_THREAD_SCHEMA.parse(payload))
-      return commit({ thread, version: board.tasks.version })
-    }
-    case 'update_thread': {
-      requireCoordinator(actor, op)
-      const thread = board.tasks.updateThread(actor.name, UPDATE_THREAD_SCHEMA.parse(payload))
-      return commit({ thread, version: board.tasks.version })
-    }
+    case 'set_goal':
+      needCoord()
+      return commitVer({ goal: board.tasks.setGoal(actor.name, SET_GOAL_SCHEMA.parse(payload)) })
+    case 'create_thread':
+      needCoord()
+      return commitVer({
+        thread: board.tasks.createThread(actor.name, CREATE_THREAD_SCHEMA.parse(payload)),
+      })
+    case 'update_thread':
+      needCoord()
+      return commitVer({
+        thread: board.tasks.updateThread(actor.name, UPDATE_THREAD_SCHEMA.parse(payload)),
+      })
     case 'create': {
-      requireCoordinator(actor, op)
+      needCoord()
       const rawTh = payload['thread_id']
-      if (rawTh === undefined || (typeof rawTh === 'string' && rawTh.trim() === '')) {
+      if (typeof rawTh !== 'string' || !rawTh.trim()) {
         const ths = board.tasksSnapshot().threads
         if (ths.length === 1) payload['thread_id'] = ths[0]!.id
-        else if (ths.length === 0)
-          throw new Error('thread_id required: call swarm_thread{action:"create", title} first')
         else
-          throw new Error(`thread_id required (open threads: ${ths.map((t) => t.id).join(', ')})`)
+          throw new Error(
+            ths.length === 0
+              ? 'thread_id required: call swarm_thread{action:"create", title} first'
+              : `thread_id required (open threads: ${ths.map((t) => t.id).join(', ')})`,
+          )
       }
       const parsed = CREATE_TASK_SCHEMA.parse(payload)
       let ownerName: string | null = null
@@ -298,19 +294,19 @@ export async function executeTaskAction(
         ownerName = owner.name
       }
       const reviewerName = resolveReviewerName(board, parsed.reviewer_id, ownerName)
-      const task = board.tasks.createTask(actor.name, {
-        ...parsed,
-        owner: ownerName,
-        reviewer_id: reviewerName,
+      return commitVer({
+        task: board.tasks.createTask(actor.name, {
+          ...parsed,
+          owner: ownerName,
+          reviewer_id: reviewerName,
+        }),
       })
-      return commit({ task, version: board.tasks.version })
     }
-    case 'assign': {
-      requireCoordinator(actor, op)
+    case 'assign':
+      needCoord()
       return executeAssignTask(deps, actor, payload, requireTaskMember, requireLiveTaskActor)
-    }
     case 'assign_reviewer': {
-      requireCoordinator(actor, op)
+      needCoord()
       const parsed = ASSIGN_REVIEWER_SCHEMA.parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
         const liveActor = requireLiveTaskActor(board, actor.name)
@@ -339,19 +335,23 @@ export async function executeTaskAction(
       })
     }
     case 'move': {
-      requireCoordinator(actor, op)
+      needCoord()
       const p = MOVE_TASK_SCHEMA.parse(payload)
       return updateSerialized(p.task_id, p, 'task_moved')
     }
     case 'reopen': {
-      requireCoordinator(actor, op)
+      needCoord()
       const p = REOPEN_TASK_SCHEMA.parse(payload)
       return updateSerialized(p.task_id, { ...p, state: 'in_progress' }, 'task_reopened')
     }
     case 'update': {
       if ('owner' in payload || 'reviewer_id' in payload) {
         throw new Error(
-          'Use assign to change owner and assign_reviewer to change reviewer_id. No update applied.',
+          `${
+            actorRole === 'coordinator'
+              ? 'Use assign to change owner and assign_reviewer to change reviewer_id.'
+              : 'Only coordinator can assign owner or reviewer_id.'
+          } No update applied.`,
         )
       }
       const parsed = UPDATE_TASK_SCHEMA.parse(payload)
@@ -365,19 +365,13 @@ export async function executeTaskAction(
             `only owner @${current.owner ?? 'none'} or coordinator can update ${current.id}`,
           )
         }
-        if (
-          liveRole !== 'coordinator' &&
-          (parsed.review_policy !== undefined || parsed.acceptance !== undefined)
-        ) {
-          throw new Error('only coordinator can change acceptance or review_policy')
-        }
-        if (
-          liveRole !== 'coordinator' &&
-          current.state === 'done' &&
-          parsed.state !== undefined &&
-          parsed.state !== 'done'
-        ) {
-          throw new Error('only coordinator can reopen a done task')
+        if (liveRole !== 'coordinator') {
+          if (parsed.review_policy !== undefined || parsed.acceptance !== undefined) {
+            throw new Error('only coordinator can change acceptance or review_policy')
+          }
+          if (current.state === 'done' && parsed.state !== undefined && parsed.state !== 'done') {
+            throw new Error('only coordinator can reopen a done task')
+          }
         }
         if (parsed.ref_seq !== undefined && !board.hasPostSeq(parsed.ref_seq))
           throw new Error('unknown task reference')
