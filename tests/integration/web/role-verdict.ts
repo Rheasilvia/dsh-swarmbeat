@@ -99,18 +99,17 @@ export async function verifyRolesAndVerdicts(
     payload: Record<string, unknown>,
     extra: Record<string, string> = {},
   ) => {
-    prev.call('swarm', {
-      action: 'task',
-      task_op: op,
-      ...extra,
-      payload: JSON.stringify(payload),
-    })
+    if (op === 'create_thread') {
+      prev.call('swarm_thread', { action: 'create', ...payload })
+    } else {
+      prev.call('swarm_task', { action: op, ...payload, ...extra })
+    }
     return provider.next(actor)
   }
 
   lead = await runTask('coordinator', lead, 'create_thread', { id: 'th-rv', title: 'Checks' })
   lead = await runTask('coordinator', lead, 'create', {
-    id: 'task-rv',
+    task_id: 'task-rv',
     thread_id: 'th-rv',
     title: 'Review marker',
     owner: 'defaults',
@@ -147,18 +146,14 @@ export async function verifyRolesAndVerdicts(
   assert(!(await card.getByText(/Accepted:/i).isVisible()))
   evidence['pendingUI'] = { found: true, acceptedID: false }
 
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
+    task_id: 'task-rv',
     submission_id: subId,
     decision: 'accepted',
-    payload: JSON.stringify({
-      task_id: 'task-rv',
-      expected_revision: 2,
-      assignment_version: 1,
-      reason: 'checked fixture',
-      request_id: 'rv-first',
-    }),
+    expected_revision: 2,
+    assignment_version: 1,
+    reason: 'checked fixture',
   })
   reviewer = await provider.next('api-reviewer')
   evidence['advertisedTopLevelAccepted'] = !reviewer.isError
@@ -171,18 +166,14 @@ export async function verifyRolesAndVerdicts(
   })
   evidence['approvedUI'] = { found: true, doneCount: true }
 
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
+    task_id: 'task-rv',
     submission_id: subId,
     decision: 'returned',
-    payload: JSON.stringify({
-      task_id: 'task-rv',
-      expected_revision: 3,
-      assignment_version: 1,
-      reason: 'conflicting decision',
-      request_id: 'rv-conflict',
-    }),
+    expected_revision: 3,
+    assignment_version: 1,
+    reason: 'conflicting decision',
   })
   reviewer = await provider.next('api-reviewer', true)
   evidence['conflictingDecisionRejected'] = reviewer.isError
@@ -242,7 +233,6 @@ export async function verifyRolesAndVerdicts(
       expected_revision: r2Rev,
       assignment_version: 2,
       reason: 'r2 verified',
-      request_id: 'rv-b03-reapprove',
     },
     { submission_id: subId2, decision: 'accepted' },
   )
@@ -287,10 +277,9 @@ export async function verifyRolesAndVerdicts(
   evidence['replacementGuidance'] = true
   assert.equal(replacement.artifactId, artId)
   assert(replacement.revision > rev)
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'get',
-    payload: JSON.stringify({ task_id: 'task-rv' }),
+  reviewer.call('swarm_task', {
+    action: 'get',
+    task_id: 'task-rv',
   })
   reviewer = await provider.next('api-reviewer')
   evidence['invalidatedOnReplace'] =
@@ -313,24 +302,20 @@ export async function verifyRolesAndVerdicts(
 
   const invalidatedRev = Number(/"revision":(\d+)/u.exec(reviewer.result)?.[1] ?? '0')
   assert(invalidatedRev >= b03Reapproved.task.revision + 1)
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
+    task_id: 'task-rv',
     submission_id: subId2,
     decision: 'accepted',
-    payload: JSON.stringify({
-      task_id: 'task-rv',
-      expected_revision: invalidatedRev,
-      assignment_version: 2,
-      reason: 'stale approval',
-      request_id: 'rv-stale',
-    }),
+    expected_revision: invalidatedRev,
+    assignment_version: 2,
+    reason: 'stale approval',
   })
   reviewer = await provider.next('api-reviewer', true)
   evidence['staleArtifactRejected'] = reviewer.isError
 
   lead = await runTask('coordinator', lead, 'create', {
-    id: 'task-phantom',
+    task_id: 'task-phantom',
     thread_id: 'th-rv',
     title: 'B07 Missing post',
     owner: 'defaults',
@@ -338,15 +323,11 @@ export async function verifyRolesAndVerdicts(
     acceptance: 'provide a valid board post',
     review_policy: 'independent',
   })
-  author.call('swarm', {
-    action: 'task',
-    task_op: 'submit',
-    payload: JSON.stringify({
-      task_id: 'task-phantom',
-      expected_revision: 1,
-      seq: 12345,
-      evidence: [{ seq: 12345 }],
-    }),
+  author.call('swarm_task', {
+    action: 'submit',
+    task_id: 'task-phantom',
+    expected_revision: 1,
+    evidence: [{ seq: 12345 }],
   })
   author = await provider.next('defaults', true)
   const missingPostError = author.result.slice(0, 200)
@@ -361,7 +342,6 @@ export async function verifyRolesAndVerdicts(
   author = await runTask('defaults', author, 'submit', {
     task_id: 'task-phantom',
     expected_revision: 1,
-    seq: 1,
     evidence: [{ seq: 1 }],
   })
   const validPostSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission.id
@@ -374,7 +354,6 @@ export async function verifyRolesAndVerdicts(
       expected_revision: 2,
       assignment_version: 1,
       reason: 'verified real post #1',
-      request_id: 'rv-b07-valid',
     },
     { submission_id: validPostSubId, decision: 'accepted' },
   )
@@ -393,7 +372,7 @@ export async function verifyRolesAndVerdicts(
   report['round3'] = round3
 
   lead = await runTask('coordinator', lead, 'create', {
-    id: 'task-r3-ev',
+    task_id: 'task-r3-ev',
     thread_id: 'th-rv',
     title: 'R3 Evidence enforcement',
     owner: 'defaults',
@@ -401,27 +380,21 @@ export async function verifyRolesAndVerdicts(
     acceptance: 'must cite verifiable evidence',
     review_policy: 'independent',
   })
-  author.call('swarm', {
-    action: 'task',
-    task_op: 'submit',
-    payload: JSON.stringify({
-      task_id: 'task-r3-ev',
-      expected_revision: 1,
-      evidence: [{}],
-    }),
+  author.call('swarm_task', {
+    action: 'submit',
+    task_id: 'task-r3-ev',
+    expected_revision: 1,
+    evidence: [{}],
   })
   author = await provider.next('defaults', true)
   const c02EmptySubmitError = author.result.slice(0, 200)
   assert.match(author.result, /evidence|empty|verifiable|artifact|seq/i)
 
-  author.call('swarm', {
-    action: 'task',
-    task_op: 'submit',
-    payload: JSON.stringify({
-      task_id: 'task-r3-ev',
-      expected_revision: 1,
-      evidence: [{ label: 'label only' }],
-    }),
+  author.call('swarm_task', {
+    action: 'submit',
+    task_id: 'task-r3-ev',
+    expected_revision: 1,
+    evidence: [{ label: 'label only' }],
   })
   author = await provider.next('defaults', true)
   const c02LabelSubmitError = author.result.slice(0, 200)
@@ -434,36 +407,28 @@ export async function verifyRolesAndVerdicts(
   })
   const r3NoEvSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission.id
 
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
+    task_id: 'task-r3-ev',
     submission_id: r3NoEvSubId,
     decision: 'accepted',
-    payload: JSON.stringify({
-      task_id: 'task-r3-ev',
-      expected_revision: 2,
-      assignment_version: 1,
-      reason: 'approve without evidence',
-      request_id: 'rv-r3-c01',
-    }),
+    expected_revision: 2,
+    assignment_version: 1,
+    reason: 'approve without evidence',
   })
   reviewer = await provider.next('api-reviewer', true)
   const c01Error = reviewer.result.slice(0, 200)
   assert.match(reviewer.result, /evidence/i)
 
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
+    task_id: 'task-r3-ev',
     submission_id: r3NoEvSubId,
     decision: 'accepted',
-    payload: JSON.stringify({
-      task_id: 'task-r3-ev',
-      expected_revision: 2,
-      assignment_version: 1,
-      reason: 'approve with empty object',
-      evidence: [{}],
-      request_id: 'rv-r3-c02',
-    }),
+    expected_revision: 2,
+    assignment_version: 1,
+    reason: 'approve with empty object',
+    evidence: [{}],
   })
   reviewer = await provider.next('api-reviewer', true)
   const c02VerdictError = reviewer.result.slice(0, 200)
@@ -496,15 +461,11 @@ export async function verifyRolesAndVerdicts(
     verdictsWritten: r3EvVerdicts.length,
   }
 
-  author.call('swarm', {
-    action: 'task',
-    task_op: 'submit',
-    payload: JSON.stringify({
-      task_id: 'task-phantom',
-      expected_revision: 3,
-      seq: 1,
-      evidence: [{ seq: 1 }],
-    }),
+  author.call('swarm_task', {
+    action: 'submit',
+    task_id: 'task-phantom',
+    expected_revision: 3,
+    evidence: [{ seq: 1 }],
   })
   author = await provider.next('defaults', true)
   const c05Error = author.result.slice(0, 200)
@@ -539,7 +500,6 @@ export async function verifyRolesAndVerdicts(
   author = await runTask('defaults', author, 'submit', {
     task_id: 'task-phantom',
     expected_revision: phantomReopened.task.revision,
-    seq: 1,
     evidence: [{ seq: 1 }],
   })
   const c05ReopenedSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission
@@ -553,7 +513,6 @@ export async function verifyRolesAndVerdicts(
       expected_revision: phantomReopened.task.revision + 1,
       assignment_version: phantomReopened.task.assignment_version,
       reason: 'verified after coordinator reopen',
-      request_id: 'rv-r3-c05',
     },
     { submission_id: c05ReopenedSubId, decision: 'accepted' },
   )
@@ -574,19 +533,18 @@ export async function verifyRolesAndVerdicts(
   }
 
   lead = await runTask('coordinator', lead, 'create', {
-    id: 'task-orphan',
+    task_id: 'task-orphan',
     thread_id: 'th-rv',
     title: 'Check final version',
     review_policy: 'independent',
     reviewer_id: 'api-reviewer',
   })
   assert.match(lead.result, /assign.*worker.*submit/i)
-  reviewer.call('swarm', {
-    action: 'task',
-    task_op: 'verdict',
+  reviewer.call('swarm_task', {
+    action: 'verdict',
     task_id: 'task-orphan',
     decision: 'accepted',
-    payload: JSON.stringify({ reason: 'Premature approval' }),
+    reason: 'Premature approval',
   })
   reviewer = await provider.next('api-reviewer', true)
   assert.match(reviewer.result, /submission_id.*assign.*worker/i)
@@ -604,12 +562,12 @@ export async function verifyRolesAndVerdicts(
   assert.match(lead.result, /"owner":"defaults"/)
   lead = await runTask('coordinator', lead, 'assign_reviewer', {
     task_id: 'task-orphan',
-    reviewer: 'api-reviewer',
+    reviewer_id: 'api-reviewer',
   })
   assert.match(lead.result, /"duplicate":true/)
   lead = await runTask('coordinator', lead, 'assign', {
     task_id: 'task-orphan',
-    worker: 'defaults',
+    owner: 'defaults',
   })
   assert.match(lead.result, /"duplicate":true/)
   evidence['ownerRetry'] = true

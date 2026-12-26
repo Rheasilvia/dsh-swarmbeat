@@ -27,7 +27,7 @@ const requestSchema = z.object({
 })
 
 type Actor = 'coordinator' | keyof typeof prompts | (string & {})
-type Input = Record<string, string | boolean | number>
+type Input = Record<string, unknown>
 
 function respond(response: ServerResponse, name: string, input?: Input) {
   const id = randomUUID()
