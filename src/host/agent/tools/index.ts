@@ -1,4 +1,4 @@
-import type { SwarmPublicRole, SwarmToolName } from '../types.ts'
+import type { SwarmPublicRole, SwarmToolName } from '@shared'
 import postMessageJson from './post-message.json'
 import readBoardJson from './read-board.json'
 import stageArtifactJson from './stage-artifact.json'

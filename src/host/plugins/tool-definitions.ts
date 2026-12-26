@@ -28,7 +28,7 @@ import {
   projectSwarmToolSchema,
   projectSwarmWaitToolSchema,
   type ProjectedToolSchema,
-} from '@shared/tool-schemas'
+} from '@host/agent'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,

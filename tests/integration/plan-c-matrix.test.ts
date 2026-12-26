@@ -16,7 +16,7 @@ import {
   type BoardEventRecord,
   type TaskBoardSnapshot,
 } from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt } from '@host/agent'
 import { ScriptedSwarmAdapter } from '../host/swarm/scripted/adapter.ts'
 
 const tempDirs: string[] = []

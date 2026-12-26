@@ -6,7 +6,7 @@ import { getRoleCapabilities, isCoordinatorMember, type SwarmMemberRecord } from
 import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import type { DshAgentComposer } from './agent-composer.ts'
 import { composeResumedAgentPreset } from './agent-presets.ts'
-import { restoreTurnBoundary } from './member-interrupt.ts'
+import { restoreTurnBoundary } from './member-control.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 

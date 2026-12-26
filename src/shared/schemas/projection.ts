@@ -1,26 +1,22 @@
 import { z } from 'zod'
 import {
   MEMBER_MANUAL_PAUSE_STATES,
+  normalizePromptSuggestionText,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_STATES,
   SWARM_MONITOR_MODES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
   SWARM_PUBLIC_ROLES,
-} from './constants.ts'
-import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
-import {
-  omitUndefined,
-  SwarmChannelInfoSchema,
-  WorkspaceDescriptorSchema,
-} from './stream-schemas.ts'
+} from '../constants.ts'
+import { omitUndefined, SwarmChannelInfoSchema, WorkspaceDescriptorSchema } from './stream.ts'
 import type {
   SwarmLatestPostSummary,
   SwarmMemberView,
   SwarmProjectionSnapshot,
   SwarmPromptSuggestionView,
   SwarmStallAlert,
-} from './types.ts'
+} from '../types.ts'
 
 const str = z.string()
 const num = z.number()

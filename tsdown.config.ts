@@ -161,11 +161,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
 }
 
 function createHostPromptsPlugin(): TsdownPlugin {
-  const paths = [
-    'src/shared/prompts/**/*.md',
-    'src/shared/skills/**/*.md',
-    'src/shared/tool-schemas/**/*.json',
-  ]
+  const paths = ['src/host/agent/**/*.md', 'src/host/agent/**/*.json']
     .flatMap((pattern) => globSync(pattern, { cwd: packageDir }))
     .map((file) => file.replaceAll('\\', '/'))
     .sort()

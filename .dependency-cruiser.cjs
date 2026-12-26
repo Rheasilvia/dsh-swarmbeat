@@ -1,5 +1,5 @@
 const HOST_OUTER =
-  '^src/host/(adapter|plugins)/|^src/host/(index|tools|commands|service|io-service|executor-preferences|http-api|projection|config|dsh-compat|swarm-mount)\\.ts$'
+  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|dsh-compat)\\.ts$'
 
 module.exports = {
   forbidden: [
@@ -13,12 +13,12 @@ module.exports = {
     {
       name: 'shared-entrypoint-boundary',
       comment:
-        'Files outside src/shared/ may import explicit src/shared/ entrypoints, never internal modules.',
+        'Files outside src/shared/ may import only src/shared/index.ts, never internal modules.',
       severity: 'error',
       from: { pathNot: '^src/shared/' },
       to: {
         path: '^src/shared/',
-        pathNot: '^src/shared/(index|prompts)\\.ts$|^src/shared/(skills|tool-schemas)/index\\.ts$',
+        pathNot: '^src/shared/index\\.ts$',
       },
     },
     {
@@ -49,6 +49,37 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/' },
       to: { path: '^tests/' },
+    },
+    {
+      name: 'host-agent-entrypoint-boundary',
+      comment:
+        'Only src/host/agent/index.ts is public; internal prompts, skills, and tools modules are private to src/host/agent/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/agent/' },
+      to: {
+        path: '^src/host/agent/',
+        pathNot: '^src/host/agent/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-http-entrypoint-boundary',
+      comment: 'Only src/host/http/index.ts is public; internal HTTP/SSE modules are private.',
+      severity: 'error',
+      from: { pathNot: '^src/host/http/' },
+      to: {
+        path: '^src/host/http/',
+        pathNot: '^src/host/http/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-service-entrypoint-boundary',
+      comment: 'Only src/host/service/index.ts is public; internal service modules are private.',
+      severity: 'error',
+      from: { pathNot: '^src/host/service/' },
+      to: {
+        path: '^src/host/service/',
+        pathNot: '^src/host/service/index\\.ts$',
+      },
     },
     {
       name: 'host-platform-entrypoint-boundary',
@@ -125,7 +156,17 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(platform|board|wake|workspace|swarm|adapter)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|board|wake|workspace|swarm|adapter|http|service)/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-engines-dag-agent',
+      comment:
+        'Host agent domain (prompts, skills, tools) is a pure leaf and may depend only on shared, never Node built-ins or other host engines.',
+      severity: 'error',
+      from: { path: '^src/host/agent/' },
+      to: {
+        pathNot: '^src/host/agent/|^src/shared/',
       },
     },
     {
@@ -366,7 +407,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^playground/' },
       to: {
-        path: '^src/(?!shared/(index|prompts)\\.ts$|client/(sync|prefs|ui)\\.ts$)|^tests/(?!fixtures/)',
+        path: '^src/(?!shared/index\\.ts$|client/(sync|prefs|ui)\\.ts$)|^tests/(?!fixtures/)',
       },
     },
   ],

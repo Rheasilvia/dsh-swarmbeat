@@ -1,4 +1,4 @@
-import type { SwarmMonitorMode, SwarmPromptVariant, SwarmPublicRole } from '../types.ts'
+import type { SwarmMonitorMode, SwarmPromptVariant, SwarmPublicRole } from '@shared'
 import swarmNarratorSchemaMd from './swarm-narrator-schema/SKILL.md'
 import swarmOpsMd from './swarm-ops/SKILL.md'
 import swarmWorkerOpsMd from './swarm-worker-ops/SKILL.md'

@@ -20,8 +20,8 @@ import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
   type SwarmPluginConfigSource,
-} from './config.ts'
-import { lookupOptionalService, readAgentWorkingDirectory } from './dsh-compat.ts'
+} from '../config.ts'
+import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
 
 export { isSafeSwarmId }
 

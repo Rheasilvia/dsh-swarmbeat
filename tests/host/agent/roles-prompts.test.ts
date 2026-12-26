@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SWARM_PROMPT_VARIANTS } from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt } from '@host/agent'
 
 const PUBLIC_IDENTITIES = [
   { publicRole: 'coordinator', role: 'coordinator', name: 'coordinator' },

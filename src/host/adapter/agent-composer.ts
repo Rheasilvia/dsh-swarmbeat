@@ -15,8 +15,7 @@ import {
   type SwarmPublicRole,
   type WorkspaceDescriptor,
 } from '@shared'
-import type { AssembledPromptSection } from '@shared/prompts'
-import { skillsForPublicRole } from '@shared/skills'
+import { skillsForPublicRole, type AssembledPromptSection } from '@host/agent'
 import { SwarmAddCodedError } from '@host/swarm'
 import { isSamePath } from '@host/platform'
 import {

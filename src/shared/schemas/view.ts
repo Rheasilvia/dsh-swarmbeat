@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
-import { omitUndefined } from './stream-schemas.ts'
+import { normalizePromptSuggestionText } from '../constants.ts'
+import { omitUndefined } from './stream.ts'
 
 const ID_PATTERN = /^[a-z0-9-]{1,40}$/
 

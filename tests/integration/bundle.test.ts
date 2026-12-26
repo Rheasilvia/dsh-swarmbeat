@@ -277,11 +277,7 @@ describe('built DSH bundles', () => {
   })
 
   it('preserves every prompt, skill, and JSON tool schema in the production host', async () => {
-    const files = [
-      'src/shared/prompts/**/*.md',
-      'src/shared/skills/**/*.md',
-      'src/shared/tool-schemas/**/*.json',
-    ]
+    const files = ['src/host/agent/**/*.md', 'src/host/agent/**/*.json']
       .flatMap((pattern) => globSync(pattern))
       .map((file) => file.replaceAll('\\', '/'))
       .sort()

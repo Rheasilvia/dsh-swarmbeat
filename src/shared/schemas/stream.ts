@@ -4,13 +4,13 @@ import {
   STAGE_ARTIFACT_KINDS,
   STAGE_ARTIFACT_SOURCES,
   SWARM_WORKSPACE_MODES,
-} from './constants.ts'
+} from '../constants.ts'
 import type {
   MemberManualPause,
   StageArtifactView,
   SwarmChannelInfo,
   WorkspaceDescriptor,
-} from './types.ts'
+} from '../types.ts'
 
 export function omitUndefined<T>(value: Record<string, unknown>): T {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
@@ -19,6 +19,7 @@ export function omitUndefined<T>(value: Record<string, unknown>): T {
 const str = z.string()
 const nonEmpty = str.min(1)
 const bool = z.boolean()
+const nonNegInt = z.number().int().min(0)
 
 export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
   .object({
@@ -69,3 +70,66 @@ export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   workspaceReleased: bool,
   generationId: nonEmpty.optional(),
 })
+
+export interface SwarmExecutorModelConfig {
+  readonly provider: string
+  readonly model: string
+  readonly effort: string
+}
+
+export interface SwarmModelEffortOption {
+  readonly id: string
+  readonly name: string
+}
+
+export type SwarmModelMetadataStatus = 'ready' | 'unavailable'
+
+export interface SwarmCatalogModel {
+  readonly provider: string
+  readonly id: string
+  readonly display_name: string
+  readonly efforts: readonly SwarmModelEffortOption[]
+  readonly defaultEffort?: string
+  readonly metadata_status: SwarmModelMetadataStatus
+}
+
+export interface SwarmSessionExecutorSnapshot extends SwarmExecutorModelConfig {
+  readonly createdAt: number
+  readonly rev: number
+}
+
+export interface SwarmModelsApiResponse {
+  readonly models: readonly SwarmCatalogModel[]
+  readonly unavailable_providers?: readonly string[]
+}
+
+export const SwarmSessionExecutorSchema: z.ZodType<SwarmSessionExecutorSnapshot> = z.object({
+  provider: str,
+  model: str,
+  effort: str,
+  createdAt: nonNegInt,
+  rev: nonNegInt,
+})
+
+export const SwarmModelEffortOptionSchema: z.ZodType<SwarmModelEffortOption> = z.object({
+  id: nonEmpty,
+  name: str,
+})
+
+export const SwarmCatalogModelSchema: z.ZodType<SwarmCatalogModel> = z
+  .object({
+    provider: nonEmpty,
+    id: nonEmpty,
+    display_name: str,
+    efforts: z.array(SwarmModelEffortOptionSchema),
+    defaultEffort: nonEmpty.optional(),
+    metadata_status: z.enum(['ready', 'unavailable']),
+  })
+  .transform((value) => omitUndefined<SwarmCatalogModel>(value))
+
+export const SwarmModelsApiResponseSchema: z.ZodType<SwarmModelsApiResponse> = z
+  .object({
+    models: z.array(SwarmCatalogModelSchema),
+    unavailable_providers: z.array(str).optional(),
+  })
+  .transform((value) => omitUndefined<SwarmModelsApiResponse>(value))

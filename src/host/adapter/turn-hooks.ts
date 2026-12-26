@@ -5,7 +5,7 @@ import { getRoleCapabilities } from '@shared'
 import { isQuotaError, type PreStepContext } from '@host/swarm'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
-import { recordTurnBoundary, restoreTurnBoundary } from './member-interrupt.ts'
+import { recordTurnBoundary, restoreTurnBoundary } from './member-control.ts'
 import { makeBoardWakeMessage, makeHeadHookMessage } from './wake-notice.ts'
 
 export interface DshAgentLifecycleOptions {

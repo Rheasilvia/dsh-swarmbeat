@@ -6,7 +6,7 @@ import {
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
-import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
+import { assembleSystemPrompt, type PromptCapabilities } from '@host/agent'
 import type { WakeLogger } from '@host/wake'
 import type { SwarmAgentAdapter, SwarmMemberPrompt, SwarmPromptTarget } from '../adapter.ts'
 

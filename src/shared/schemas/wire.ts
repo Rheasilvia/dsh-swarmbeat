@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES, SWARM_POST_KINDS } from './constants.ts'
+import {
+  normalizePromptSuggestionText,
+  SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_STATES,
+  SWARM_POST_KINDS,
+} from '../constants.ts'
 import {
   NullableSwarmProjectionSnapshotSchema,
   SwarmLatestPostSummarySchema,
@@ -7,7 +12,7 @@ import {
   SwarmProjectionSnapshotSchema,
   SwarmPromptSuggestionViewSchema,
   SwarmStallAlertSchema,
-} from './projection-schemas.ts'
+} from './projection.ts'
 import {
   MemberManualPauseSchema,
   omitUndefined,
@@ -15,7 +20,7 @@ import {
   StageArtifactViewSchema,
   SwarmChannelInfoSchema,
   WorkspaceDescriptorSchema,
-} from './stream-schemas.ts'
+} from './stream.ts'
 import type {
   DecoratedBoardMessage,
   StageSnapshot,
@@ -23,9 +28,8 @@ import type {
   SwarmGraphNode,
   SwarmGraphSnapshot,
   SwarmProjectionSnapshot,
-} from './types.ts'
-import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view-schema.ts'
-import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
+} from '../types.ts'
+import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view.ts'
 
 export {
   MemberManualPauseSchema,

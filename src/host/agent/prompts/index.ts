@@ -1,19 +1,20 @@
-import { PROMPT_FRAGMENTS } from './prompts/registry.ts'
-import { resolveEffectiveRole, resolvePublicRole } from './role-policy.ts'
+import {
+  resolveEffectiveRole,
+  resolvePublicRole,
+  type MemberConfinementState,
+  type SwarmMemberDuty,
+  type SwarmMemberRole,
+  type SwarmMonitorMode,
+  type SwarmPromptVariant,
+  type SwarmPublicRole,
+  type SwarmWorkspaceMode,
+} from '@shared'
 import {
   BUILTIN_SWARM_SKILL_NAMES,
   skillsForPublicRole,
   type SwarmScopedSkillDefinition,
-} from './skills/index.ts'
-import type {
-  MemberConfinementState,
-  SwarmMemberDuty,
-  SwarmMemberRole,
-  SwarmMonitorMode,
-  SwarmPromptVariant,
-  SwarmPublicRole,
-  SwarmWorkspaceMode,
-} from './types.ts'
+} from '../skills/index.ts'
+import { PROMPT_FRAGMENTS } from './registry.ts'
 
 export { BUILTIN_SWARM_SKILL_NAMES, skillsForPublicRole, type SwarmScopedSkillDefinition }
 

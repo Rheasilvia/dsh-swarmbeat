@@ -12,7 +12,7 @@ import type {
   SwarmPublicRole,
   WorkspaceDescriptor,
 } from '@shared'
-import type { AssembledPromptSection } from '@shared/prompts'
+import type { AssembledPromptSection } from '@host/agent'
 
 export interface SwarmPromptTarget {
   readonly name: string

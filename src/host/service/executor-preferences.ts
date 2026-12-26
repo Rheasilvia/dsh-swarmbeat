@@ -4,9 +4,9 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { SwarmExecutorModelConfig } from '@shared'
 import { validateDshExecutorChoice } from '@host/adapter'
-import { lookupOptionalService } from './dsh-compat.ts'
-import { runSqliteTx, type HostIo } from './io-service.ts'
-import { jsonResponse } from './stage-content.ts'
+import { lookupOptionalService } from '../dsh-compat.ts'
+import { jsonResponse } from '../http/index.ts'
+import { runSqliteTx, type HostIo } from './io.ts'
 
 export interface SessionExecutorPreference extends SwarmExecutorModelConfig {
   readonly rev: number

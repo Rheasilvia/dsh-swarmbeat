@@ -107,7 +107,7 @@ import {
   type SwarmRegisteredCommand,
   type SwarmWorkspaceMode,
 } from '@shared'
-import { assembleSystemPrompt, buildMonitorTickPrompt, buildSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt, buildMonitorTickPrompt, buildSystemPrompt } from '@host/agent'
 
 describe('protocol package', () => {
   it('exposes canonical protocol constants, strict native member keys, and prunes dead exports', () => {

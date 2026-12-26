@@ -18,13 +18,11 @@ import {
   type SwarmMemberRole,
   type SwarmPublicRole,
 } from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
-import { skillsForPublicRole } from '@shared/skills'
-import { TOOL_JSON_SCHEMAS } from '@shared/tool-schemas'
+import { assembleSystemPrompt, skillsForPublicRole, TOOL_JSON_SCHEMAS } from '@host/agent'
 import { buildSwarmToolsForMember } from '@host'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
 import { SwarmOrchestrator } from '@host/swarm'
-import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
+import { ScriptedSwarmAdapter } from '../swarm/scripted/adapter.ts'
 
 interface SkillDefLike {
   readonly name: string
@@ -282,14 +280,13 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(parsed.workstreams[0]?.owners).toEqual(['parser'])
 
     for (const skill of [...coordSkills, ...workerSkills, ...narratorSkills]) {
-      const skillFile = resolve(process.cwd(), 'src/shared/skills', skill.name, 'SKILL.md')
+      const skillFile = resolve(process.cwd(), 'src/host/agent/skills', skill.name, 'SKILL.md')
       expect(existsSync(skillFile), skillFile).toBe(true)
       expect(readFileSync(skillFile, 'utf8')).toContain(`name: ${skill.name}`)
     }
-    expect(existsSync(resolve(process.cwd(), 'src/shared/tool-schemas/descriptions.md'))).toBe(
-      false,
-    )
-    expect(existsSync(resolve(process.cwd(), 'src/shared/tool-schemas/parameters.ts'))).toBe(false)
+    expect(existsSync(resolve(process.cwd(), 'src/shared/tool-schemas'))).toBe(false)
+    expect(existsSync(resolve(process.cwd(), 'src/shared/skills'))).toBe(false)
+    expect(existsSync(resolve(process.cwd(), 'src/shared/prompts'))).toBe(false)
     for (const fileName of [
       'swarm.json',
       'swarm-thread.json',
@@ -299,7 +296,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       'swarm-wait.json',
       'stage-artifact.json',
     ]) {
-      const schemaFile = resolve(process.cwd(), 'src/shared/tool-schemas', fileName)
+      const schemaFile = resolve(process.cwd(), 'src/host/agent/tools', fileName)
       expect(existsSync(schemaFile), schemaFile).toBe(true)
     }
     expect(Object.keys(TOOL_JSON_SCHEMAS).sort()).toEqual([...SWARM_TOOL_NAMES].sort())

@@ -13,7 +13,7 @@ import {
   DEFAULT_PROMPT_CAPABILITIES,
   normalizePromptVariant,
   type PromptCapabilities,
-} from '@shared/prompts'
+} from '@host/agent'
 import {
   resolveWakeReason,
   WakeEngine,

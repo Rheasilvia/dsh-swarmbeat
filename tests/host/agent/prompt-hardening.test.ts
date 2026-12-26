@@ -4,7 +4,7 @@ import {
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
   SWARM_PROMPT_VARIANTS,
 } from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt } from '@host/agent'
 
 describe('prompt hardening and role-scoped stage isolation', () => {
   it('slices prompt suggestions by Unicode code points without splitting surrogate pairs', () => {

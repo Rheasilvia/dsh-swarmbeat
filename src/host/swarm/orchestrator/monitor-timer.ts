@@ -1,7 +1,7 @@
 import type { Board } from '@host/board'
 import { errorMessage } from '@host/platform'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
-import { buildMonitorTickPrompt } from '@shared/prompts'
+import { buildMonitorTickPrompt } from '@host/agent'
 import type { WakeLogger } from '@host/wake'
 import type { SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
 import { isSwarmStalledForMonitor } from './helpers.ts'

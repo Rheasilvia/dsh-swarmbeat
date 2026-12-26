@@ -3,6 +3,7 @@ export {
   isSwarmSettingsInvocation,
   MEMBER_MANUAL_PAUSE_STATES,
   NATIVE_MEMBER_KEYS,
+  normalizePromptSuggestionText,
   STAGE_ARTIFACT_KINDS,
   STAGE_ARTIFACT_SOURCES,
   SWARM_ACTION_NAMES,
@@ -118,15 +119,16 @@ export {
   formatStageRevision,
   hasControlChar,
   inferStageArtifactKind,
+  isAllowedStageLoopbackUrl,
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   isStageArtifactKind,
+  normalizeStageLoopbackUrl,
   normalizeStageRelativePath,
   parseRelativePathSegments,
   SUPPORTED_STAGE_EXTENSIONS,
 } from './stage.ts'
-export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
 export type {
   BoardControlOperation,
   BoardControlRecord,
@@ -191,15 +193,24 @@ export {
   type ReelFrameView,
   type SwarmOverviewView,
   type WorkstreamView,
-} from './view-schema.ts'
-export { normalizePromptSuggestionText } from './prompt-suggestion.ts'
+} from './schemas/view.ts'
 export {
   MemberManualPauseSchema,
   StageArtifactKindSchema,
   StageArtifactViewSchema,
+  SwarmCatalogModelSchema,
   SwarmChannelInfoSchema,
+  SwarmModelEffortOptionSchema,
+  SwarmModelsApiResponseSchema,
+  SwarmSessionExecutorSchema,
   WorkspaceDescriptorSchema,
-} from './stream-schemas.ts'
+  type SwarmCatalogModel,
+  type SwarmExecutorModelConfig,
+  type SwarmModelEffortOption,
+  type SwarmModelMetadataStatus,
+  type SwarmModelsApiResponse,
+  type SwarmSessionExecutorSnapshot,
+} from './schemas/stream.ts'
 export {
   NullableSwarmProjectionSnapshotSchema,
   SwarmLatestPostSummarySchema,
@@ -207,19 +218,7 @@ export {
   SwarmProjectionSnapshotSchema,
   SwarmPromptSuggestionViewSchema,
   SwarmStallAlertSchema,
-} from './projection-schemas.ts'
-export {
-  SwarmCatalogModelSchema,
-  SwarmModelEffortOptionSchema,
-  SwarmModelsApiResponseSchema,
-  SwarmSessionExecutorSchema,
-  type SwarmCatalogModel,
-  type SwarmExecutorModelConfig,
-  type SwarmModelEffortOption,
-  type SwarmModelMetadataStatus,
-  type SwarmModelsApiResponse,
-  type SwarmSessionExecutorSnapshot,
-} from './models-schema.ts'
+} from './schemas/projection.ts'
 export {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
@@ -236,11 +235,12 @@ export {
   type SwarmMultiplexedSseFrame,
   type SwarmSseFrame,
   type SwarmStateEventRecord,
-} from './wire-schemas.ts'
+} from './schemas/wire.ts'
 export {
   ALLOWED_TASK_TRANSITIONS,
   AssignRequestRecordSchema,
   BOARD_EVENT_CUT_PHASES,
+  computeTaskProgressSummary,
   INPUT_PROVIDER_TYPES,
   isVerifiableEvidenceRef,
   REVIEW_POLICIES,
@@ -264,19 +264,16 @@ export {
   type TaskEvidenceRef,
   type TaskGoal,
   type TaskOp,
+  type TaskProgressSummary,
   type TaskRecord,
   type TaskState,
   type TaskSubmission,
   type TaskThread,
   type TaskVerdict,
   type TaskWaiting,
+  type ThreadTaskSummary,
   type VerdictDecision,
 } from './tasks.ts'
-export {
-  computeTaskProgressSummary,
-  type TaskProgressSummary,
-  type ThreadTaskSummary,
-} from './task-stats.ts'
 export {
   reconstructBoardCut,
   type ReconstructBoardCutOptions,

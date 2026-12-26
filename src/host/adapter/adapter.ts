@@ -29,8 +29,12 @@ import {
   snapshotDshLiveMemberStates,
   type MemberAttachBaseDeps,
 } from './member-resume.ts'
-import { currentMemberTurn, confirmMemberStopped, interruptMemberTurn } from './member-interrupt.ts'
-import { stopDshMemberSession } from './member-stop.ts'
+import {
+  confirmMemberStopped,
+  currentMemberTurn,
+  interruptMemberTurn,
+  stopDshMemberSession,
+} from './member-control.ts'
 import {
   applyDshModelSelection,
   listDshModels,

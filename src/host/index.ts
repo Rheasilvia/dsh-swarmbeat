@@ -14,14 +14,13 @@ import {
   registerSwarmHttpRoutes,
   type SwarmHttpRouteOptions,
   type SwarmLookupProvider,
-} from './http-api.ts'
+} from './http/index.ts'
 import {
   buildSwarmToolsForMember,
   type BuildSwarmToolsOptions,
   type MemberToolSet,
 } from './plugins/tool-definitions.ts'
-import { HostIoService } from './io-service.ts'
-import { AgySwarmService } from './service.ts'
+import { AgySwarmService, HostIoService } from './service/index.ts'
 
 export {
   AgySwarmService,

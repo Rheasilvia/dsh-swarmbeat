@@ -8,7 +8,7 @@ import {
   type SwarmMemberRole,
   type SwarmPromptVariant,
 } from '@shared'
-import * as promptsModule from '@shared/prompts'
+import * as promptsModule from '@host/agent'
 import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
@@ -16,7 +16,7 @@ import {
   DEFAULT_PROMPT_CAPABILITIES,
   DEFAULT_PROMPT_VARIANT,
   skillsForPublicRole,
-} from '@shared/prompts'
+} from '@host/agent'
 
 const FORBIDDEN_DRIFT_PATTERNS = [
   'board{action:',
