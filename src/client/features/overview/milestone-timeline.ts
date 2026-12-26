@@ -1,6 +1,8 @@
 import type { MilestoneView, SwarmMemberView } from '@shared'
-import type { AnnotatedBoardMessage } from '@client/domain/board-message-format'
-import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import {
+  extractLeadingBoardStatusTag,
+  type AnnotatedBoardMessage,
+} from '@client/domain/board-messages'
 import { resolveBoardAuthorAppearance, type MemberDisplayRole } from '@client/domain/member-display'
 
 export interface NormalizedMilestoneItem {

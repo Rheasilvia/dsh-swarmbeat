@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MilestoneView, SwarmMemberView } from '@shared'
-import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-message-format'
+import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar } from '@client/components/MemberAvatar'

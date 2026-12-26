@@ -12,8 +12,7 @@ import {
   aggregateWorkstreamTokenUsage,
   findSharedWorkstreamOwners,
 } from './usage-metrics.ts'
-import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
-import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
+import { matchWorkstreamOwners, reconcileOverviewWithSnapshot } from '@client/domain/workstream'
 import { renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'

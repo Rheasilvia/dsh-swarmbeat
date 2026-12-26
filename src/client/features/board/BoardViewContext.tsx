@@ -6,7 +6,7 @@ import type {
   SwarmMemberView,
   SwarmProjectionSnapshot,
 } from '@shared'
-import type { AnnotatedBoardMessage } from '@client/domain/board-message-format'
+import type { AnnotatedBoardMessage } from '@client/domain/board-messages'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardOverviewState } from '@client/state/board-sync'
 import type { SwarmStagePaneModel } from '@client/features/stage/SwarmStagePane'

@@ -11,7 +11,7 @@ import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberAvatar } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
-import { StageThumbImage } from '@client/features/stage/StageThumbImage'
+import { StageThumbImage } from '@client/features/stage/viewers/StageThumbImage'
 import css from './SwarmReelGallery.module.css'
 import {
   curateOverviewReelEntries,

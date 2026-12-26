@@ -4,7 +4,7 @@ import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMar
 import { MemberAvatar } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
-import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-message-format'
+import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardDeliveryDrawer } from './BoardDeliveryDrawer.tsx'
 import css from './SwarmBoardPostRow.module.css'

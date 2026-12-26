@@ -5,17 +5,20 @@ import type {
   SwarmOverviewView,
   SwarmProjectionSnapshot,
 } from '@shared'
-import type { AnnotatedBoardMessage } from '@client/domain/board-message-format'
-import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import {
+  extractLeadingBoardStatusTag,
+  type AnnotatedBoardMessage,
+} from '@client/domain/board-messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
-import { isEligibleWorkstreamOwner, workstreamIdForMember } from '@client/domain/workstream-owners'
 import {
   hasCurrentRoundDonePost,
+  isEligibleWorkstreamOwner,
   resolveBoardRoundStartSeq,
   resolveWorkstreamStateForMember,
-} from '@client/domain/workstream-state'
+  workstreamIdForMember,
+} from '@client/domain/workstream'
 import type { BoardOverviewState } from '@client/state/board-sync'
 
 export interface OverviewPaneState {

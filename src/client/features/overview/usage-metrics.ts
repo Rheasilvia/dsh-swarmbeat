@@ -10,7 +10,7 @@ import {
   type SessionTokenUsageSnapshot,
   type TokenUsageBuckets,
 } from '@client/domain/token-usage'
-import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
+import { matchWorkstreamOwners } from '@client/domain/workstream'
 
 export interface RoleTokenUsageBreakdown {
   readonly coordinator: TokenUsageBuckets

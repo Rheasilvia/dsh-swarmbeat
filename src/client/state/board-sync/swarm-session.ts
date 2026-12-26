@@ -16,7 +16,7 @@ import {
   parseOverviewResult,
   parseStageResult,
   parseWithSchema,
-} from './wire-payload-parser.ts'
+} from '@client/state/board-sync/transport/wire-payload-parser'
 import type { BoardSyncState, BoardTransport } from './sync-types.ts'
 
 export class SwarmSyncSession {

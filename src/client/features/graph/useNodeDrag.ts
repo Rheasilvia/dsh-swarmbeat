@@ -5,8 +5,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
-import type { Point2D, ViewBoxRect } from './topology-layout.ts'
-import { capturePointer, clientDeltaToSvgDelta } from './svg-coords.ts'
+import type { Point2D, ViewBoxRect } from '@client/features/graph/layout/topology'
+import { capturePointer, clientDeltaToSvgDelta } from '@client/domain/canvas-viewport'
 
 const DRAG_THRESHOLD_PX = 4
 
@@ -160,5 +160,15 @@ export function useNodeDrag({
     handleSvgPointerUp,
     handleSvgPointerCancel,
     handleNodeClick,
+  }
+}
+
+export function chainPointerHandler<E extends ReactPointerEvent<SVGSVGElement>>(
+  first: (event: E) => void,
+  second: (event: E) => void,
+): (event: E) => void {
+  return (event: E) => {
+    first(event)
+    second(event)
   }
 }

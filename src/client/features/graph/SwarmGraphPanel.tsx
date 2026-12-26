@@ -10,7 +10,7 @@ import {
   type TaskBoardSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
+import { reconcileOverviewWithSnapshot } from '@client/domain/workstream'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
@@ -21,9 +21,9 @@ import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
-import { deriveHiveSummary, type HiveGroup } from './hive-layout.ts'
-import { useGraphReplay } from './useGraphReplay.ts'
-import { useHistoricalReplay } from './useHistoricalReplay.ts'
+import { deriveHiveSummary, type HiveGroup } from '@client/features/graph/layout/hive'
+import { useGraphReplay } from '@client/features/graph/replay/useGraphReplay'
+import { useHistoricalReplay } from '@client/features/graph/replay/useHistoricalReplay'
 
 export interface SwarmGraphPanelProps {
   readonly snapshot: SwarmProjectionSnapshot | null

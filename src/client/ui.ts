@@ -13,7 +13,7 @@ export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,
-} from '@client/features/stage/SwarmStagePipWindow'
+} from '@client/features/stage/pip/SwarmStagePipWindow'
 export {
   clampPipGeometry,
   computePipAnchorInset,
@@ -21,7 +21,7 @@ export {
   NARROW_PANE_BREAKPOINT,
   type PipAnchorInset,
   type PipHostLayout,
-} from '@client/features/stage/pip-geometry'
+} from '@client/features/stage/pip/geometry'
 export {
   resolveMemberSessionId,
   type SessionTokenUsageEntry,
@@ -29,7 +29,7 @@ export {
   type TokenUsageBuckets,
 } from './domain/token-usage.ts'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
-export { deriveHiveSummary } from '@client/features/graph/hive-layout'
+export { deriveHiveSummary } from '@client/features/graph/layout/hive'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'
 export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx'
@@ -57,21 +57,21 @@ export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,
   type SwarmSettingsPopoverProps,
-} from './features/session/SwarmSettingsPopover.tsx'
+} from '@client/features/session/settings/SwarmSettingsPopover'
 export {
   IDLE_SWARM_SESSION_EXECUTOR,
   IDLE_SWARM_SETTINGS_CATALOG,
   type SwarmExecutorSaveResult,
   type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
-} from './features/session/executor-catalog.ts'
+} from '@client/features/session/settings/executor-catalog'
 export {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
   type SwarmSettingsValues,
-} from './features/session/settings-draft.ts'
+} from '@client/features/session/settings/draft'
 export { SwarmStatusBar } from './features/session/SwarmStatusBar.tsx'
 export {
   CanvasZoomControls,

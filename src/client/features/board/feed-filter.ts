@@ -5,8 +5,10 @@ import {
   type SwarmMemberView,
   type SwarmProjectionSnapshot,
 } from '@shared'
-import type { AnnotatedBoardMessage } from '@client/domain/board-message-format'
-import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import {
+  extractLeadingBoardStatusTag,
+  type AnnotatedBoardMessage,
+} from '@client/domain/board-messages'
 import { colorForBoardAgent, resolveBoardAuthorAppearance } from '@client/domain/member-display'
 
 export type { AnnotatedBoardMessage }

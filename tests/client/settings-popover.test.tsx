@@ -594,7 +594,10 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
 
   it('uses non-fixed absolute positioning and passes axe-core checks across open and read-only states', async () => {
     const cssSource = readFileSync(
-      resolve(process.cwd(), 'src/client/features/session/SwarmSettingsPopover.module.css'),
+      resolve(
+        process.cwd(),
+        'src/client/features/session/settings/SwarmSettingsPopover.module.css',
+      ),
       'utf8',
     )
     expect(cssSource).toMatch(/\.popover\s*\{[^}]*position:\s*absolute;/s)

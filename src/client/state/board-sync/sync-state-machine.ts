@@ -14,8 +14,11 @@ import {
   type SyncSessionState,
   type SyncTransitionResult,
 } from './snapshot-projection.ts'
-import { computeReconnectDelayMs } from './reconnect-backoff.ts'
-import { mergeStageSnapshots, reduceStreamEvent } from './sse-stream.ts'
+import { computeReconnectDelayMs } from '@client/state/board-sync/transport/reconnect-backoff'
+import {
+  mergeStageSnapshots,
+  reduceStreamEvent,
+} from '@client/state/board-sync/transport/sse-stream'
 import {
   buildErrorState,
   buildReadyState,

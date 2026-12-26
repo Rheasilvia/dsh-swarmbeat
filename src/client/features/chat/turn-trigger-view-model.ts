@@ -1,7 +1,4 @@
-import {
-  parseBoardWakePayload,
-  type ParsedBoardWakePayload,
-} from '@client/domain/board-wake-parser'
+import { parseBoardWakePayload, type ParsedBoardWakePayload } from '@client/domain/board-messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 
 export interface TurnTriggerNodeData {
