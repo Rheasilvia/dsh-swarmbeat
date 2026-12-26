@@ -39,6 +39,7 @@ export interface SwarmLookupProvider {
 
 export interface SessionExecutorRepositoryPort {
   readonly readHomeDefaultSync: () => string
+  readonly readHomeDefault: (signal?: AbortSignal) => Promise<string>
   readonly readRootSync: (key: string) => SwarmExecutorModelConfig & { readonly rev: number }
   readonly readRoot: (
     key: string,
@@ -63,4 +64,5 @@ export interface SessionExecutorRuntimePorts {
   readonly repository: SessionExecutorRepositoryPort
   readonly confirmSessionDurable: (agent: Agent, signal?: AbortSignal) => Promise<void>
   readonly validateConfig?: SessionExecutorValidator
+  readonly isAvailable?: () => boolean
 }

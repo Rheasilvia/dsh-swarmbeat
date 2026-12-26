@@ -25,7 +25,7 @@
     },
     "brief": {
       "type": "string",
-      "description": "Public assignment (leading @mentions route recipients)."
+      "description": "Public assignment (leading @mentions route)."
     },
     "n": {
       "type": "integer",
@@ -38,7 +38,7 @@
     },
     "fork": {
       "type": "string",
-      "description": "Source member to fork (ended turn only)."
+      "description": "Source member (ended turn only)."
     },
     "workspace": {
       "type": "string",
@@ -52,19 +52,19 @@
     },
     "task_id": {
       "type": "string",
-      "description": "Optional add task ID ref."
+      "description": "Add task ID ref."
     },
     "thread_id": {
       "type": "string",
-      "description": "Optional add thread ID ref."
+      "description": "Add thread ID ref."
     },
     "model": {
       "type": "string",
-      "description": "Full model id (action \"model\" only)."
+      "description": "Full model id (model only)."
     },
     "provider": {
       "type": "string",
-      "description": "Provider id (action \"model\" only; requires model)."
+      "description": "Provider id (model only; needs model)."
     },
     "title": {
       "type": "string",

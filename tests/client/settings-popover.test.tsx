@@ -2040,4 +2040,180 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       harness.disposeEffects()
     }
   })
+
+  it('prevents stale in-flight GETs from rolling back saved Executor revisions and holds saving until 409 refresh settles', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    let getCount = 0
+    let postCount = 0
+    let resolveSlowGet: ((res: Response) => void) | undefined
+    let resolve409Get: ((res: Response) => void) | undefined
+    const postedRevs: number[] = []
+    let slowGetAborted = false
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/agy-swarm/models') {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                provider: 'prov-a',
+                id: 'model-a',
+                display_name: 'Model A',
+                efforts: [
+                  { id: 'low', name: 'Low' },
+                  { id: 'high', name: 'High' },
+                ],
+                metadata_status: 'ready',
+              },
+            ],
+            unavailable_providers: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.startsWith('/api/agy-swarm/executor')) {
+        if ((init?.method ?? 'GET') === 'POST') {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            readonly rev: number
+            readonly provider: string
+            readonly model: string
+            readonly effort: string
+          }
+          postedRevs.push(body.rev)
+          postCount += 1
+          if (postCount === 1) {
+            return new Response(
+              JSON.stringify({
+                provider: body.provider,
+                model: body.model,
+                effort: body.effort,
+                createdAt: 1000,
+                rev: 1,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            )
+          }
+          if (postCount === 2) {
+            return new Response(JSON.stringify({ error: 'Executor' }), {
+              status: 409,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              provider: body.provider,
+              model: body.model,
+              effort: body.effort,
+              createdAt: 1000,
+              rev: body.rev + 1,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+
+        getCount += 1
+        if (getCount === 1) {
+          return new Response(
+            JSON.stringify({ provider: '', model: '', effort: '', createdAt: 1000, rev: 0 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (getCount === 2) {
+          return await new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              slowGetAborted = true
+              reject(new Error('aborted'))
+            })
+            resolveSlowGet = resolve
+          })
+        }
+        return await new Promise<Response>((resolve) => {
+          resolve409Get = resolve
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-race', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-race', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const modelSelect = await screen.findByRole('combobox', { name: 'Executor model' })
+      await waitFor(() => expect(modelSelect).toBeEnabled())
+
+      act(() => {
+        harness.emitCommandExecuted('sess-race', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await waitFor(() => expect(getCount).toBe(2))
+
+      const optionValue = JSON.stringify(['prov-a', 'model-a'])
+      await user.selectOptions(modelSelect, optionValue)
+      const effortSelect = screen.getByRole('combobox', { name: 'Executor effort' })
+      await user.selectOptions(effortSelect, 'high')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(screen.getByText('Saved.')).toBeInTheDocument())
+
+      if (!slowGetAborted && resolveSlowGet) {
+        await act(async () => {
+          resolveSlowGet!(
+            new Response(
+              JSON.stringify({ provider: '', model: '', effort: '', createdAt: 1000, rev: 0 }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+          await new Promise((r) => setTimeout(r, 10))
+        })
+      }
+
+      expect(modelSelect).toHaveValue(optionValue)
+      expect(effortSelect).toHaveValue('high')
+
+      await user.selectOptions(effortSelect, 'low')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(resolve409Get).toBeDefined())
+      expect(postedRevs).toEqual([0, 1])
+
+      expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Save Executor' })).not.toBeInTheDocument()
+
+      await act(async () => {
+        resolve409Get!(
+          new Response(
+            JSON.stringify({
+              provider: 'prov-a',
+              model: 'model-a',
+              effort: 'high',
+              createdAt: 1000,
+              rev: 2,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      })
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Save Executor' })).toBeInTheDocument()
+      })
+      await user.selectOptions(effortSelect, 'low')
+      await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+      await waitFor(() => expect(postedRevs).toEqual([0, 1, 2]))
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
 })

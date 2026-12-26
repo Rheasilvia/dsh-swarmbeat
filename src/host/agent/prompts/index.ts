@@ -112,30 +112,39 @@ function joinMarkdownFragments(fragments: readonly string[]): string {
     .join('\n\n')
 }
 
+function adaptCoreForSkillsMode(text: string, skillsEnabled: boolean): string {
+  if (skillsEnabled) return text
+  return text
+    .replace('call `skill{name:"swarm-narrator-schema"}`', 'follow the inlined reference below')
+    .replace(/load skill `[^`]+`\./g, 'follow the inlined reference below.')
+}
+
 function selectProtocolFragments(
   publicRole: SwarmPublicRole,
   variant: PromptVariant,
   capabilities: PromptCapabilities,
 ): readonly string[] {
   const { shared, roles, capabilities: capFragments } = PROMPT_FRAGMENTS
-  const inlineSkillBodies =
-    capabilities.skills === false
-      ? skillsForPublicRole(publicRole, {
-          variant,
-          channels: capabilities.channels,
-          monitor: capabilities.monitor,
-          monitorMode: capabilities.monitorMode,
-          narrator: capabilities.narrator,
-        }).map((skill) => skill.content)
-      : []
+  const skillsEnabled = capabilities.skills !== false
+  const inlineSkillBodies = skillsEnabled
+    ? []
+    : skillsForPublicRole(publicRole, {
+        variant,
+        channels: capabilities.channels,
+        monitor: capabilities.monitor,
+        monitorMode: capabilities.monitorMode,
+        narrator: capabilities.narrator,
+      }).map((skill) => skill.content)
 
   if (publicRole === 'coordinator') {
-    const core =
+    const core = adaptCoreForSkillsMode(
       variant === 'coordination'
         ? roles.coordinatorCoreCoordination
         : variant === 'sizing'
           ? roles.coordinatorCoreSizing
-          : roles.coordinatorCore
+          : roles.coordinatorCore,
+      skillsEnabled,
+    )
     const lifecycle =
       variant === 'sizing' ? roles.coordinatorLifecycleSizing : roles.coordinatorLifecycle
     return [
@@ -150,12 +159,14 @@ function selectProtocolFragments(
     ]
   }
   if (publicRole === 'worker') {
-    const workerCore =
+    const workerCore = adaptCoreForSkillsMode(
       variant === 'coordination'
         ? roles.workerCoreCoordination
         : variant === 'sizing'
           ? roles.workerCoreSizing
-          : roles.workerCore
+          : roles.workerCore,
+      skillsEnabled,
+    )
     return [
       workerCore,
       shared.boardTools,
@@ -165,7 +176,12 @@ function selectProtocolFragments(
     ]
   }
   if (publicRole === 'narrator') {
-    return [roles.narratorCore, ...inlineSkillBodies, shared.boardTools, shared.addressing]
+    return [
+      adaptCoreForSkillsMode(roles.narratorCore, skillsEnabled),
+      ...inlineSkillBodies,
+      shared.boardTools,
+      shared.addressing,
+    ]
   }
   const core = publicRole === 'verifier' ? roles.verifierCore : roles.monitorCore
   return [

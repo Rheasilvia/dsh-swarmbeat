@@ -16,6 +16,7 @@ export interface SaveSessionExecutorCasInput {
 
 export interface SessionExecutorRepository {
   readonly readHomeDefaultSync: () => string
+  readonly readHomeDefault: (signal?: AbortSignal) => Promise<string>
   readonly readRootSync: (key: string) => PersistedSessionExecutorRecord
   readonly readRoot: (key: string, signal?: AbortSignal) => Promise<PersistedSessionExecutorRecord>
   readonly initRoot: (key: string, rawValue: string, signal?: AbortSignal) => Promise<void>
@@ -119,12 +120,18 @@ export function createSessionExecutorRepository(io: HostIo): SessionExecutorRepo
     }
   }
 
+  const readDefault = (db: DatabaseSync): string => {
+    const r = stmts(db).recent.get() as { readonly value?: unknown } | undefined
+    return typeof r?.value === 'string' ? r.value : ''
+  }
+
   return {
-    readHomeDefaultSync: () =>
-      io.readSqliteSync((db) => {
-        const r = stmts(db).recent.get() as { readonly value?: unknown } | undefined
-        return typeof r?.value === 'string' ? r.value : ''
-      }, ensureSchema),
+    readHomeDefaultSync: () => io.readSqliteSync(readDefault, ensureSchema),
+    readHomeDefault: (signal) =>
+      io.readSqlite(readDefault, {
+        initSchema: ensureSchema,
+        ...(signal !== undefined ? { signal } : {}),
+      }),
     readRootSync: (key) => io.readSqliteSync((db) => readRow(db, key), ensureSchema),
     readRoot: (key, signal) =>
       io.readSqlite((db) => readRow(db, key), {

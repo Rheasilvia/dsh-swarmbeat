@@ -294,6 +294,8 @@ export async function mountSwarmEntry(deps: {
     onChildRegistered: deps.onChildRegistered,
     onChildUnregistered: deps.onChildUnregistered,
   })
+  const skillsSvc =
+    lookupOptionalService(deps.rootAgent.ctx, 'skills') ?? lookupOptionalService(deps.ctx, 'skills')
   const orchestrator = new SwarmOrchestrator({
     dir: rootDir,
     swarmId,
@@ -305,6 +307,7 @@ export async function mountSwarmEntry(deps: {
     getExecutorModelConfig: deps.getExecutorModelConfig,
     channels: currentConfig.channels,
     variant: currentConfig.variant,
+    promptCapabilities: { skills: typeof skillsSvc?.register === 'function' },
     coordinatorCoalesceMs: 1_200,
     openBoardCommand: '',
     adapter,

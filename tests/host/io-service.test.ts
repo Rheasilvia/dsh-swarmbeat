@@ -550,4 +550,440 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
       ).json(),
     ).toMatchObject({ provider: '', model: '', effort: '', rev: 0 })
   })
+
+  it('shares HostIoService locks with AgySwarmService and awaits in-flight I/O on plugin disposal', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-shared-io-'))
+    const profileDir = join(root, 'profiles', 'default')
+    mkdirSync(profileDir, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const routes = new Map<string, ConnectionFetchRoute>()
+    let releaseFlush!: () => void
+    const flushGate = new Promise<void>((resolve) => {
+      releaseFlush = resolve
+    })
+    let flushEnteredResolve!: () => void
+    const flushEntered = new Promise<void>((resolve) => {
+      flushEnteredResolve = resolve
+    })
+    let shouldHoldFlush = false
+    let disposed = false
+    let continuedAfterDispose = false
+
+    const header = buildSessionHeader('root-shared' as SessionId)
+    const fakeAgent = {
+      id: 'root-shared' as SessionId,
+      session: { header },
+      model: { current: () => ({ provider: 'prov-a', model: 'model-a' }) },
+    } as unknown as Agent
+
+    ctx.provide('profileContext', { home: root, dir: profileDir })
+    ctx.provide('agents', { get: (id: string) => (id === 'root-shared' ? fakeAgent : undefined) })
+    ctx.provide('sessions', {
+      flush: async () => {
+        if (shouldHoldFlush) {
+          flushEnteredResolve()
+          await flushGate
+          if (disposed) continuedAfterDispose = true
+        }
+        return true
+      },
+    })
+    ctx.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: { id, createdAt: header.createdAt },
+        close: async () => undefined,
+      }),
+    })
+    ctx.provide('connection', {
+      fetch: {
+        register: (route: ConnectionFetchRoute) => {
+          routes.set(route.path, route)
+          return async () => {
+            routes.delete(route.path)
+          }
+        },
+      },
+    })
+
+    const fork = await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+    const route = routes.get('/api/agy-swarm/executor')!
+
+    const events: string[] = []
+    let releaseLock!: () => void
+    const lockGate = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const lockEntered = new Promise<void>((resolve) => {
+      void ctx.agySwarmIo!.io.withLock('session:root-shared', async () => {
+        events.push('hostIo:held')
+        resolve()
+        await lockGate
+        events.push('hostIo:released')
+      })
+    })
+    await lockEntered
+
+    const postWhileLocked = route
+      .fetch(
+        new Request('http://localhost/api/agy-swarm/executor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: 'root-shared',
+            provider: '',
+            model: '',
+            effort: '',
+            createdAt: header.createdAt,
+            rev: 0,
+          }),
+        }),
+      )
+      .then((res) => {
+        events.push(`post:${res.status}`)
+        return res
+      })
+
+    await new Promise((r) => setTimeout(r, 20))
+    expect(events).toEqual(['hostIo:held'])
+    releaseLock()
+    expect((await postWhileLocked).status).toBe(200)
+    expect(events).toEqual(['hostIo:held', 'hostIo:released', 'post:200'])
+
+    shouldHoldFlush = true
+    const inFlightSave = route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'root-shared',
+          provider: '',
+          model: '',
+          effort: '',
+          createdAt: header.createdAt,
+          rev: 1,
+        }),
+      }),
+    )
+    await flushEntered
+
+    let disposeSettled = false
+    const disposePromise = fork.dispose().then(() => {
+      disposeSettled = true
+      disposed = true
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(disposeSettled).toBe(false)
+
+    releaseFlush()
+    await disposePromise
+    await inFlightSave
+    expect(continuedAfterDispose).toBe(false)
+  })
+
+  it('activates /api/agy-swarm/executor dynamically when profileContext mounts after plugin init', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-late-profile-'))
+    const profileDir = join(root, 'profiles', 'default')
+    mkdirSync(profileDir, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const routes = new Map<string, ConnectionFetchRoute>()
+    const header = buildSessionHeader('root-late' as SessionId)
+    const fakeAgent = {
+      id: 'root-late' as SessionId,
+      session: { header },
+      model: { current: () => ({ provider: 'prov-a', model: 'model-a' }) },
+    } as unknown as Agent
+    ctx.provide('agents', { get: (id: string) => (id === 'root-late' ? fakeAgent : undefined) })
+    ctx.provide('sessions', { flush: async () => true })
+    ctx.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: { id, createdAt: header.createdAt },
+        close: async () => undefined,
+      }),
+    })
+    ctx.provide('connection', {
+      fetch: {
+        register: (route: ConnectionFetchRoute) => {
+          routes.set(route.path, route)
+          return async () => {
+            routes.delete(route.path)
+          }
+        },
+      },
+    })
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+
+    const route = routes.get('/api/agy-swarm/executor')!
+    const before = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor?sessionId=root-late'),
+    )
+    expect(before.status).toBe(503)
+
+    ctx.provide('profileContext', { home: root, dir: profileDir })
+    const after = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor?sessionId=root-late'),
+    )
+    expect(after.status).toBe(200)
+    expect(await after.json()).toEqual({
+      provider: '',
+      model: '',
+      effort: '',
+      createdAt: header.createdAt,
+      rev: 0,
+    })
+  })
+
+  it('recovers from transient SQLITE_BUSY during session/created and awaits in-flight startup flush', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-busy-recover-'))
+    const profileDir = join(root, 'profiles', 'default')
+    const swarmbeatDir = join(root, 'swarmbeat')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(swarmbeatDir, { recursive: true })
+    dirs.push(root)
+
+    const blocker = new DatabaseSync(join(swarmbeatDir, 'swarmbeat.sqlite'))
+    blocker.exec(
+      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS external_tmp(id INTEGER PRIMARY KEY); BEGIN IMMEDIATE',
+    )
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const routes = new Map<string, ConnectionFetchRoute>()
+    const agents = new Map<string, Agent>()
+    let holdFlush = false
+    let releaseFlush!: () => void
+    let flushEntered!: () => void
+    const flushGate = new Promise<void>((r) => {
+      releaseFlush = r
+    })
+    const flushStarted = new Promise<void>((r) => {
+      flushEntered = r
+    })
+
+    ctx.provide('profileContext', { home: root, dir: profileDir })
+    ctx.provide('agents', {
+      get: (id: string) => agents.get(id),
+      list: () => [...agents.values()],
+    })
+    ctx.provide('sessions', {
+      flush: async () => {
+        if (holdFlush) {
+          flushEntered()
+          await flushGate
+        }
+        return true
+      },
+    })
+    ctx.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: { id, createdAt: agents.get(id)!.session.header.createdAt },
+        close: async () => undefined,
+      }),
+    })
+    ctx.provide('connection', {
+      fetch: {
+        register: (route: ConnectionFetchRoute) => {
+          routes.set(route.path, route)
+          return async () => {
+            routes.delete(route.path)
+          }
+        },
+      },
+    })
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+
+    const route = routes.get('/api/agy-swarm/executor')!
+    const busyHeader = buildSessionHeader('root-busy' as SessionId)
+    const busySession = {
+      header: busyHeader,
+      append: () => undefined,
+      snapshotEvents: () => [],
+    } as unknown as Agent['session']
+    const busyAgent = {
+      id: 'root-busy' as SessionId,
+      session: busySession,
+      model: { current: () => ({ provider: 'p', model: 'm' }) },
+    } as unknown as Agent
+    agents.set(busyAgent.id, busyAgent)
+
+    ctx.emit('session/created', busySession)
+    await ctx.serial('agent/created', { agent: busyAgent, source: 'startup' })
+    blocker.exec('COMMIT')
+    blocker.close()
+
+    const recoveredGet = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor?sessionId=root-busy'),
+    )
+    expect(recoveredGet.status).toBe(200)
+    const recoveredPost = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'root-busy',
+          provider: '',
+          model: '',
+          effort: '',
+          createdAt: busyHeader.createdAt,
+          rev: 0,
+        }),
+      }),
+    )
+    expect(recoveredPost.status).toBe(200)
+
+    holdFlush = true
+    const inflightHeader = buildSessionHeader('root-inflight' as SessionId)
+    const inflightSession = { header: inflightHeader } as unknown as Agent['session']
+    const inflightAgent = {
+      id: 'root-inflight' as SessionId,
+      session: inflightSession,
+      model: { current: () => ({ provider: 'p', model: 'm' }) },
+    } as unknown as Agent
+    agents.set(inflightAgent.id, inflightAgent)
+
+    ctx.emit('session/created', inflightSession)
+    const startupDone = ctx.serial('agent/created', { agent: inflightAgent, source: 'startup' })
+    await flushStarted
+
+    const duringFlush = route.fetch(
+      new Request('http://localhost/api/agy-swarm/executor?sessionId=root-inflight'),
+    )
+    releaseFlush()
+    await startupDone
+    expect((await duringFlush).status).toBe(200)
+  })
+
+  it('sets promptCapabilities.skills from optional ctx.skills and inlines narrator schema when skills service is absent', async () => {
+    const runMount = async (withSkills: boolean) => {
+      const root = mkdtempSync(join(tmpdir(), `swarmbeat-skills-${withSkills ? 'on' : 'off'}-`))
+      const profileDir = join(root, 'profiles', 'default')
+      mkdirSync(profileDir, { recursive: true })
+      dirs.push(root)
+
+      const ctx = new Context()
+      contexts.push(ctx)
+      await ctx.plugin(LlmRuntime)
+      class StubLlm extends LlmAdapter {
+        override async listModels(provider: string) {
+          return [{ provider, id: 'model-a', name: 'Model A' }]
+        }
+        override async resolveModel(provider: string, id: string) {
+          return { provider, id, name: id }
+        }
+        override stream(): never {
+          throw new Error('unused')
+        }
+      }
+      ctx.llm.registerAdapter(['prov-a'], new StubLlm())
+      if (withSkills) {
+        ctx.provide('skills', { register: () => () => undefined })
+      }
+
+      const agents = new Map<
+        string,
+        { readonly agent: Agent; readonly sections: Array<{ readonly text: string }> }
+      >()
+      const mkAgent = (id: string, parentSession?: string): Agent => {
+        const sections: Array<{ readonly text: string }> = []
+        const header = {
+          ...buildSessionHeader(id as SessionId),
+          cwd: root,
+          ...(parentSession !== undefined ? { parentSession: parentSession as SessionId } : {}),
+        }
+        const agentCtx = Object.create(ctx) as Context
+        Object.defineProperties(agentCtx, {
+          tools: {
+            value: {
+              register: () => () => undefined,
+              restrict: () => () => undefined,
+              guard: () => () => undefined,
+            },
+          },
+          systemPrompt: {
+            value: {
+              section: (spec: { readonly text: string }) => {
+                sections.push(spec)
+                return () => undefined
+              },
+            },
+          },
+          on: { value: () => () => undefined },
+        })
+        const agent = {
+          id: id as SessionId,
+          ctx: agentCtx,
+          session: { header, append: () => undefined, snapshotEvents: () => [] },
+          status: 'idle',
+          model: {
+            current: () => ({ provider: 'prov-a', model: 'model-a' }),
+            select: () => undefined,
+          },
+          followup: () => undefined,
+          inject: () => undefined,
+          steer: () => undefined,
+          cancel: () => undefined,
+        } as unknown as Agent
+        agents.set(id, { agent, sections })
+        return agent
+      }
+
+      ctx.provide('profileContext', { home: root, dir: profileDir })
+      ctx.provide('agents', {
+        get: (id: string) => agents.get(id)?.agent,
+        list: () => [...agents.values()].map((e) => e.agent),
+      })
+      ctx.provide('sessions', { flush: async () => true })
+      ctx.provide('sessionPersistence', {
+        open: async (id: string) => ({
+          header: { id, createdAt: agents.get(id)?.agent.session.header.createdAt ?? 0 },
+          close: async () => undefined,
+        }),
+      })
+      ctx.provide('subagents', {
+        rootOf: (a: Agent) => a,
+        startActivation: async (spec: { readonly parent: Agent; readonly childId?: string }) => {
+          const cid = spec.childId ?? 'narr-1'
+          const child = mkAgent(cid, spec.parent.id)
+          await ctx.serial('agent/created', { agent: child, source: 'startup' })
+          return {
+            childId: cid,
+            result: Promise.resolve({ status: 'completed', output: [] }),
+            dispose: async () => undefined,
+          }
+        },
+      })
+
+      await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+      const rootAgent = mkAgent(`root-skills-${withSkills ? 'on' : 'off'}`)
+      const { orchestrator } = await ctx.agySwarm.activateForAgent(rootAgent, 'track overview')
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'narrator',
+        role: 'narrator',
+        brief: 'Maintain view.json',
+      })
+      const sid = orchestrator.board.member('narrator')!.dsh_session_id!
+      const prompt = agents
+        .get(sid)!
+        .sections.map((s) => s.text)
+        .join('\n\n')
+      return { skillsCap: orchestrator.promptCapabilities.skills, prompt }
+    }
+
+    const withoutSkills = await runMount(false)
+    expect(withoutSkills.skillsCap).toBe(false)
+    expect(withoutSkills.prompt).toContain('as_of_seq')
+    expect(withoutSkills.prompt).toContain('workstreams')
+    expect(withoutSkills.prompt).not.toContain('call `skill{name:"swarm-narrator-schema"}`')
+
+    const withSkills = await runMount(true)
+    expect(withSkills.skillsCap).toBe(true)
+    expect(withSkills.prompt).toContain('call `skill{name:"swarm-narrator-schema"}`')
+    expect(withSkills.prompt).not.toContain('feedback_ack')
+  })
 })

@@ -1,18 +1,18 @@
 {
   "name": "stage_artifact",
-  "description": "Stage workspace deliverable or loopback URL live on Swarm Stage.",
+  "description": "Stage deliverable or loopback URL on Swarm Stage.",
   "parameters": {
     "path": {
       "type": "string",
-      "description": "Workspace-contained deliverable path."
+      "description": "Workspace deliverable path."
     },
     "url": {
       "type": "string",
-      "description": "Local loopback preview URL."
+      "description": "Loopback preview URL."
     },
     "title": {
       "type": "string",
-      "description": "Optional display title."
+      "description": "Display title."
     }
   }
 }

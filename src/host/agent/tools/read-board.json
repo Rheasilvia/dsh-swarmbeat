@@ -13,11 +13,11 @@
     "seqs": {
       "type": "array",
       "items": { "type": "integer" },
-      "description": "Read exact seqs without advancing cursor."
+      "description": "Exact seqs (keeps cursor)."
     },
     "member": {
       "type": "string",
-      "description": "Filter by member."
+      "description": "Member filter."
     },
     "direction": {
       "type": "string",
@@ -27,15 +27,15 @@
     "kind": {
       "type": "string",
       "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"],
-      "description": "Filter by post kind."
+      "description": "Kind filter."
     },
     "task_id": {
       "type": "string",
-      "description": "Filter by task ID."
+      "description": "Task ID filter."
     },
     "thread_id": {
       "type": "string",
-      "description": "Filter by thread ID."
+      "description": "Thread ID filter."
     },
     "query": {
       "type": "string",
@@ -43,11 +43,11 @@
     },
     "include_delivery": {
       "type": "boolean",
-      "description": "Include delivery receipts."
+      "description": "Include receipts."
     },
     "channel": {
       "type": "string",
-      "description": "Filter by channel."
+      "description": "Channel filter."
     },
     "status": {
       "type": "boolean",

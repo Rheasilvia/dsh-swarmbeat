@@ -45,10 +45,10 @@ export type {
 export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
-export function apply(ctx: Context, config: SwarmPluginConfigSource): void {
-  ctx.plugin(HostIoService)
-  ctx.plugin(AgySwarmService, config)
-  ctx.inject(['agySwarm'], (scope) => {
+export async function apply(ctx: Context, config: SwarmPluginConfigSource): Promise<void> {
+  await ctx.plugin(HostIoService)
+  await ctx.plugin(AgySwarmService, config)
+  await ctx.inject(['agySwarm'], (scope) => {
     const disposeRoutes = registerSwarmHttpRoutes(scope, scope.agySwarm)
     scope.effect(() => disposeRoutes)
   })

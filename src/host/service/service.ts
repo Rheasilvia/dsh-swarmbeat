@@ -75,13 +75,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     this.ownsIo = resolvedIo.owned
     const executor = createSessionExecutorService(
       this.ctx,
-      resolvedIo.io.hasProfile()
-        ? {
-            repository: createSessionExecutorRepository(resolvedIo.io),
-            confirmSessionDurable: (agent, signal) =>
-              resolvedIo.io.confirmSessionDurable(agent, signal),
-          }
-        : null,
+      {
+        repository: createSessionExecutorRepository(resolvedIo.io),
+        confirmSessionDurable: (agent, signal) =>
+          resolvedIo.io.confirmSessionDurable(agent, signal),
+        isAvailable: () => resolvedIo.io.hasProfile(),
+      },
       (agent) => this.isRoot(agent),
     )
     this.sessionExecutor = executor
@@ -115,9 +114,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       }),
     )
     this.rehydrateLiveRoots()
-    this.ctx.effect(() => () => {
-      this.cleanupAll()
-    })
+    this.ctx.effect(() => () => this.cleanupAll())
   }
 
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null {
@@ -315,6 +312,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       }
     }
 
+    if (this.sessionExecutor !== null) await this.sessionExecutor.prepareRoot(rootAgent)
     const entry = await mountSwarmEntry({
       ctx: this.ctx,
       pluginConfig: this.cfg,
@@ -371,7 +369,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     return isRootAgentSession(this.children, agent)
   }
 
-  private cleanupAll(): void {
+  private cleanupAll(): Promise<void> | void {
     this.disposed = true
     for (const dispose of this.teardowns.splice(0)) {
       try {
@@ -382,9 +380,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     }
     for (const entry of this.swarms.values()) this.closeEntry(entry)
     this.sessionExecutor = null
-    if (this.ownsIo && this.ioRuntime !== null) {
-      void this.ioRuntime.dispose()
-    }
+    const ownedIo = this.ownsIo ? this.ioRuntime : null
     this.ioRuntime = null
     this.ownsIo = false
     this.waiters.clear()
@@ -392,5 +388,6 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     this.swarms.clear()
     this.bySession.clear()
     this.children.clear()
+    if (ownedIo !== null) return ownedIo.dispose()
   }
 }

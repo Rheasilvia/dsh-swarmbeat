@@ -459,4 +459,143 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     }
     expect(violations).toEqual([])
   })
+
+  it('allows clearing reviewer_id with null and persists waiting, progress, and ref_seq via flat swarm_task tool calls', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-task-flat-'))
+    tempDirs.push(dir)
+    const ws = join(dir, 'ws')
+    const boardDir = join(dir, 'board')
+    mkdirSync(ws, { recursive: true })
+
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: boardDir,
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const orch = new SwarmOrchestrator({
+      dir: boardDir,
+      swarmId: 'task-flat-fields',
+      workspaceRoot: ws,
+      adapter,
+      channels: true,
+    })
+    adapter.attachOrchestrator(orch)
+    orch.ensureCoordinator({ model: 'mock-fast' })
+
+    try {
+      const execCtx = {
+        signal: new AbortController().signal,
+        concludeTurn: () => undefined,
+      } as never
+      const coordTaskTool = buildSwarmToolsForMember(
+        (m, t, a) => orch.executeTool(m, t, a),
+        'coordinator',
+        { role: 'coordinator', channels: true },
+      ).swarm_task!
+      const workerTaskTool = buildSwarmToolsForMember(
+        (m, t, a) => orch.executeTool(m, t, a),
+        'api-owner',
+        { role: 'worker', channels: true },
+      ).swarm_task!
+      const verifierTaskTool = buildSwarmToolsForMember(
+        (m, t, a) => orch.executeTool(m, t, a),
+        'qa-rev',
+        { role: 'worker', duty: 'verifier', channels: true },
+      ).swarm_task!
+
+      expect(propsOf(workerTaskTool)['waiting']).toBeDefined()
+      expect(propsOf(workerTaskTool)['progress']).toBeDefined()
+      expect(propsOf(workerTaskTool)['ref_seq']).toBeDefined()
+      expect(propsOf(coordTaskTool)['waiting']).toBeDefined()
+      expect(propsOf(coordTaskTool)['progress']).toBeDefined()
+      expect(propsOf(coordTaskTool)['ref_seq']).toBeDefined()
+      expect(propsOf(verifierTaskTool)['waiting']).toBeUndefined()
+      expect(propsOf(verifierTaskTool)['progress']).toBeUndefined()
+      expect(propsOf(verifierTaskTool)['ref_seq']).toBeUndefined()
+
+      await orch.executeTool('coordinator', 'swarm_thread', {
+        action: 'create',
+        id: 'th-1',
+        title: 'Core',
+      })
+      await coordTaskTool.execute(
+        {
+          action: 'create',
+          task_id: 't-1',
+          thread_id: 'th-1',
+          title: 'Parser',
+          review_policy: 'independent',
+        },
+        execCtx,
+      )
+      await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'api-owner',
+        brief: 'Build parser',
+      })
+      await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'qa-rev',
+        role: 'verifier',
+        brief: 'Review parser',
+      })
+      await coordTaskTool.execute({ action: 'assign', task_id: 't-1', owner: 'api-owner' }, execCtx)
+      await coordTaskTool.execute(
+        { action: 'assign_reviewer', task_id: 't-1', reviewer_id: 'qa-rev' },
+        execCtx,
+      )
+      expect(orch.board.tasks.getTask('t-1')?.reviewer_id).toBe('qa-rev')
+
+      await coordTaskTool.execute(
+        { action: 'assign_reviewer', task_id: 't-1', reviewer_id: null },
+        execCtx,
+      )
+      expect(orch.board.tasks.getTask('t-1')?.reviewer_id).toBeNull()
+
+      const post = await orch.executeTool('api-owner', 'post_message', {
+        text: '@coordinator Need sample fixture',
+      })
+      await workerTaskTool.execute(
+        {
+          action: 'update',
+          task_id: 't-1',
+          state: 'waiting',
+          waiting: {
+            reason: 'Need sample fixture',
+            provider_type: 'user',
+            missing_input: 'fixture.json',
+          },
+          progress: { done: 2, total: 3 },
+          ref_seq: post.seq,
+        },
+        execCtx,
+      )
+      const waitingTask = orch.board.tasks.getTask('t-1')
+      expect(waitingTask?.state).toBe('waiting')
+      expect(waitingTask?.waiting).toEqual({
+        reason: 'Need sample fixture',
+        provider_type: 'user',
+        missing_input: 'fixture.json',
+      })
+      expect(waitingTask?.progress).toEqual({ done: 2, total: 3 })
+      expect(waitingTask?.refs).toContain(post.seq)
+
+      await workerTaskTool.execute(
+        {
+          action: 'update',
+          task_id: 't-1',
+          state: 'in_progress',
+          waiting: null,
+          progress: null,
+        },
+        execCtx,
+      )
+      const resumedTask = orch.board.tasks.getTask('t-1')
+      expect(resumedTask?.state).toBe('in_progress')
+      expect(resumedTask?.waiting).toBeNull()
+      expect(resumedTask?.progress).toBeNull()
+    } finally {
+      orch.close()
+    }
+  })
 })

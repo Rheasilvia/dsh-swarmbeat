@@ -5,7 +5,7 @@
     "action": {
       "type": "string",
       "required": true,
-      "description": "Task op (get returns task, submission, verdict; list filters history)."
+      "description": "Task op (get returns task/submission/verdict; list filters)."
     },
     "task_id": {
       "type": "string",
@@ -38,24 +38,36 @@
       "description": "Set independent for Verifier review."
     },
     "reviewer_id": {
-      "type": "string",
-      "description": "Separate Verifier reviewer."
+      "oneOf": [{ "type": "string" }, { "type": "null" }],
+      "description": "Verifier reviewer (null clears)."
     },
     "brief": {
       "type": "string",
       "description": "Optional assign brief (omit after add)."
     },
+    "waiting": {
+      "type": "json",
+      "description": "Blocker {reason,provider_type?,provider_id?,missing_input?,source_seq?}|null."
+    },
+    "progress": {
+      "type": "json",
+      "description": "{done,total}|null."
+    },
+    "ref_seq": {
+      "type": "integer",
+      "description": "Board seq."
+    },
     "expected_revision": {
       "type": "integer",
-      "description": "Expected revision."
+      "description": "Expected rev."
     },
     "summary": {
       "type": "string",
-      "description": "Submission summary."
+      "description": "Summary."
     },
     "evidence": {
       "type": "array",
-      "description": "Submitted/verified Stage artifacts or board seq refs.",
+      "description": "Stage artifact or seq refs.",
       "items": {
         "type": "object",
         "additionalProperties": true,

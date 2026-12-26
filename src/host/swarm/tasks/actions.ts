@@ -21,18 +21,21 @@ import { executeSubmitTask, executeVerdictTask } from './verdict.ts'
 
 const s = z.string()
 const sOpt = s.optional()
+const sNullOpt = s.nullable().optional()
 const idStr = s.min(1)
 const titleStr = s.trim().min(1)
 const min0 = z.number().int().min(0)
 const min1 = z.number().int().min(1)
 const stateOpt = z.enum(TASK_STATES).optional()
 const policyOpt = z.enum(REVIEW_POLICIES).optional()
+const waitingOpt = TaskWaitingSchema.nullable().optional()
+const progressOpt = z.object({ done: min0, total: min0 }).nullable().optional()
 const revField = { expected_revision: min1.optional() }
 
 const TASK_FLAT_FIELDS = {
   id: sOpt,
-  owner: sOpt,
-  reviewer_id: sOpt,
+  owner: sNullOpt,
+  reviewer_id: sNullOpt,
   task_id: sOpt,
   thread_id: sOpt,
   submission_id: sOpt,
@@ -43,6 +46,9 @@ const TASK_FLAT_FIELDS = {
   acceptance: sOpt,
   review_policy: policyOpt,
   state: stateOpt,
+  waiting: waitingOpt,
+  progress: progressOpt,
+  ref_seq: min1.optional(),
   brief: sOpt,
   request_id: sOpt,
   summary: sOpt,
@@ -92,12 +98,16 @@ const UPDATE_TASK_SCHEMA = z.object({
   acceptance: sOpt,
   state: stateOpt,
   review_policy: policyOpt,
-  waiting: TaskWaitingSchema.nullable().optional(),
-  progress: z.object({ done: min0, total: min0 }).nullable().optional(),
+  waiting: waitingOpt,
+  progress: progressOpt,
   ref_seq: min1.optional(),
 })
 
 export type SwarmTaskArgs = z.infer<typeof SwarmTaskArgsSchema>
+
+const TASK_FLAT_KEYS = (
+  Object.keys(TASK_FLAT_FIELDS) as Array<keyof typeof TASK_FLAT_FIELDS>
+).filter((key): key is Exclude<keyof typeof TASK_FLAT_FIELDS, 'payload'> => key !== 'payload')
 
 function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record<string, unknown> {
   let base: Record<string, unknown> = {}
@@ -119,29 +129,7 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     base[key] = name
     delete base[alias]
   }
-  for (const key of [
-    'id',
-    'task_id',
-    'thread_id',
-    'submission_id',
-    'decision',
-    'owner',
-    'reviewer_id',
-    'title',
-    'goal',
-    'line',
-    'acceptance',
-    'review_policy',
-    'state',
-    'brief',
-    'request_id',
-    'summary',
-    'assignment_version',
-    'reason',
-    'seq',
-    'evidence',
-    'expected_revision',
-  ] as const) {
+  for (const key of TASK_FLAT_KEYS) {
     const top = input[key]
     if (top === undefined) continue
     const inPayload = base[key]

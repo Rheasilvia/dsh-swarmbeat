@@ -25,6 +25,7 @@ function createFakeRepository(initialDefault = ''): {
     rows,
     repository: {
       readHomeDefaultSync: () => homeDefault,
+      readHomeDefault: async () => homeDefault,
       readRootSync: (key) => {
         const r = rows.get(key)
         return { rev: r?.rev ?? 0, ...parseRawConfig(r?.raw ?? '') }
@@ -246,6 +247,121 @@ describe('createSessionExecutorService (in-memory Hexagonal port tests)', () => 
         },
       })
       expect(confirmSessionDurable).toHaveBeenCalledTimes(2)
+    } finally {
+      service.dispose()
+    }
+  })
+
+  it('recovers from transient readHomeDefaultSync failure during session/created once storage is readable', async () => {
+    const rootD = createStubAgent('root-d', 4000)
+    const agents = new Map<string, Agent>([[rootD.id, rootD]])
+    const ctx = createStubContext(agents)
+    const seededRaw = JSON.stringify({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      effort: 'high',
+    })
+    const fake = createFakeRepository(seededRaw)
+    let busy = true
+    const repository: SessionExecutorRepositoryPort = {
+      ...fake.repository,
+      readHomeDefaultSync: () => {
+        if (busy) throw Object.assign(new Error('database is locked'), { errcode: 5 })
+        return fake.repository.readHomeDefaultSync()
+      },
+      readHomeDefault: async () => {
+        if (busy) throw Object.assign(new Error('database is locked'), { errcode: 5 })
+        return fake.repository.readHomeDefault()
+      },
+    }
+    const service = createSessionExecutorService(
+      ctx,
+      {
+        repository,
+        confirmSessionDurable: async () => undefined,
+        validateConfig: async () => null,
+      },
+      () => true,
+    )
+    try {
+      ctx.emit('session/created', rootD.session)
+      await ctx.serial('agent/created', { agent: rootD, source: 'startup' })
+      busy = false
+
+      const got = await service.getForSession('root-d')
+      expect(got).toEqual({
+        ok: true,
+        snapshot: {
+          rev: 0,
+          createdAt: 4000,
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          effort: 'high',
+        },
+      })
+      expect(service.lookup(rootD)).toEqual({
+        rev: 0,
+        createdAt: 4000,
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+        effort: 'high',
+      })
+    } finally {
+      service.dispose()
+    }
+  })
+
+  it('awaits in-flight startup durability completion on concurrent getForSession and honors caller abort', async () => {
+    const rootE = createStubAgent('root-e', 5000)
+    const agents = new Map<string, Agent>([[rootE.id, rootE]])
+    const ctx = createStubContext(agents)
+    const fake = createFakeRepository(
+      JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', effort: '' }),
+    )
+    let releaseFlush!: () => void
+    let flushEntered!: () => void
+    const flushGate = new Promise<void>((r) => {
+      releaseFlush = r
+    })
+    const flushStarted = new Promise<void>((r) => {
+      flushEntered = r
+    })
+    const service = createSessionExecutorService(
+      ctx,
+      {
+        repository: fake.repository,
+        confirmSessionDurable: async () => {
+          flushEntered()
+          await flushGate
+        },
+        validateConfig: async () => null,
+      },
+      () => true,
+    )
+    try {
+      ctx.emit('session/created', rootE.session)
+      const startupDone = ctx.serial('agent/created', { agent: rootE, source: 'startup' })
+      await flushStarted
+
+      const abortCtrl = new AbortController()
+      const abortedRead = service.getForSession('root-e', abortCtrl.signal)
+      const waitingRead = service.getForSession('root-e')
+
+      abortCtrl.abort()
+      expect(await abortedRead).toEqual({ ok: false, status: 409 })
+
+      releaseFlush()
+      await startupDone
+      expect(await waitingRead).toEqual({
+        ok: true,
+        snapshot: {
+          rev: 0,
+          createdAt: 5000,
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          effort: '',
+        },
+      })
     } finally {
       service.dispose()
     }

@@ -173,9 +173,7 @@ export class HostIoService extends Service {
   }
 
   protected [Service.init](): void {
-    this.ctx.effect(() => () => {
-      void this.io.dispose()
-    })
+    this.ctx.effect(() => () => this.io.dispose())
   }
 }
 

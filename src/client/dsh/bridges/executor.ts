@@ -53,6 +53,12 @@ const readExecutor = (id: string, signal: AbortSignal) =>
     signal,
   )
 
+const isStaleRev = (
+  current: SwarmSessionExecutorSnapshot | undefined,
+  incoming: SwarmSessionExecutorSnapshot,
+): boolean =>
+  current !== undefined && current.createdAt === incoming.createdAt && incoming.rev < current.rev
+
 export function createExecutorClient(deps: {
   readonly isActive: (sessionId: string) => boolean
   readonly getState: () => SwarmSessionExecutorState
@@ -77,6 +83,7 @@ export function createExecutorClient(deps: {
         (snapshot) => {
           if (!req.ok() || !deps.isActive(sessionId)) return
           req.done()
+          if (isStaleRev(deps.getState().snapshot, snapshot)) return
           patch({ status: 'ready', snapshot })
         },
         () => {
@@ -92,10 +99,12 @@ export function createExecutorClient(deps: {
       expected: Pick<SwarmSessionExecutorSnapshot, 'createdAt' | 'rev'>,
     ): Promise<SwarmExecutorSaveResult> {
       if (typeof globalThis.fetch !== 'function') return 'failed'
+      getSlot.abort()
       const req = saveSlot.next()
       const active = () => req.ok() && deps.isActive(sessionId)
       const settle = (snapshot?: SwarmSessionExecutorSnapshot) => {
         req.done()
+        if (snapshot !== undefined) getSlot.abort()
         patch(snapshot ? { status: 'ready', snapshot, saving: false } : { saving: false })
       }
       patch({ saving: true })
@@ -114,18 +123,24 @@ export function createExecutorClient(deps: {
           settle(updated)
           return 'saved'
         }
-        settle()
         if (res.status === 409) {
           const latest = await readExecutor(sessionId, req.signal).catch(() => null)
-          if (latest && deps.isActive(sessionId)) patch({ status: 'ready', snapshot: latest })
+          if (!active()) return 'failed'
+          settle(latest && !isStaleRev(deps.getState().snapshot, latest) ? latest : undefined)
           return 'stale'
         }
+        settle()
         return res.status === 422 ? 'invalid' : 'failed'
       } catch {
         if (!active() || req.signal.aborted) return 'failed'
         const latest = await readExecutor(sessionId, req.signal).catch(() => null)
         if (!active()) return 'failed'
-        if (latest && latest.createdAt === expected.createdAt && latest.rev > expected.rev) {
+        if (
+          latest &&
+          latest.createdAt === expected.createdAt &&
+          latest.rev > expected.rev &&
+          !isStaleRev(deps.getState().snapshot, latest)
+        ) {
           settle(latest)
           return latest.provider === choice.provider &&
             latest.model === choice.model &&

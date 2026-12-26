@@ -14,6 +14,7 @@ import type {
 
 export interface SessionExecutorService extends SessionExecutorPort {
   readonly lookup: (agent: Agent) => SessionExecutorSnapshot
+  readonly prepareRoot: (agent: Agent) => Promise<void>
   readonly dispose: () => void
 }
 
@@ -30,6 +31,7 @@ export function createSessionExecutorService(
     return {
       available: false,
       lookup: (a) => ({ rev: 0, createdAt: a.session.header.createdAt, ...EMPTY }),
+      prepareRoot: async () => undefined,
       getForSession: async () => ({ ok: false, status: 503 }),
       saveForSession: async () => ({ ok: false, status: 503 }),
       dispose: () => undefined,
@@ -37,20 +39,43 @@ export function createSessionExecutorService(
   }
 
   const { repository, confirmSessionDurable } = ports
+  const isAvailable = () => ports.isAvailable?.() ?? true
   const validateConfig =
     ports.validateConfig ?? ((live, config) => validateDshExecutorChoice(ctx, live, config))
   const pending = new WeakMap<Session, string | null>()
   const needsFlush = new WeakSet<Session>()
   const completing = new WeakMap<Session, Promise<void>>()
 
+  const awaitWithSignal = (task: Promise<void>, signal?: AbortSignal): Promise<void> => {
+    if (!signal) return task
+    if (signal.aborted) return Promise.reject(new Error())
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(new Error())
+      signal.addEventListener('abort', onAbort, { once: true })
+      task.then(
+        () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        },
+        (err: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(err)
+        },
+      )
+    })
+  }
+
   const complete = (agent: Agent): Promise<void> => {
     const session = agent.session
     const existing = completing.get(session)
     if (existing !== undefined) return existing
     const task = (async () => {
-      const initial = pending.get(session)
-      if (initial === null) throw new Error()
       try {
+        let initial = pending.get(session)
+        if (initial === null) {
+          initial = await repository.readHomeDefault()
+          pending.set(session, initial)
+        }
         if (initial) await repository.initRoot(keyOf(agent), initial)
         await confirmSessionDurable(agent)
         pending.delete(session)
@@ -66,29 +91,57 @@ export function createSessionExecutorService(
     return task
   }
 
-  const offSession = ctx.on('session/created', (s: Session) => {
-    const h = s.header as { readonly origin?: unknown; readonly parentSession?: unknown }
-    if (h.origin !== undefined || h.parentSession !== undefined) return
-    try {
-      pending.set(s, repository.readHomeDefaultSync())
-    } catch {
-      pending.set(s, null)
-    }
-  })
+  let offSession: (() => void) | null = null
+  let offAgent: (() => void) | null = null
+  let disposed = false
 
-  const offAgent = ctx.on('agent/created', async ({ agent, source }) => {
-    try {
-      if (!isRoot(agent) || !pending.has(agent.session)) return
-      if (source === 'startup') await complete(agent)
-      else pending.delete(agent.session)
-    } catch {
-      return
-    }
-  })
+  const attachListeners = (): void => {
+    if (disposed || offSession !== null || !isAvailable()) return
+    offSession = ctx.on('session/created', (s: Session) => {
+      if (!isAvailable()) return
+      const h = s.header as { readonly origin?: unknown; readonly parentSession?: unknown }
+      if (h.origin !== undefined || h.parentSession !== undefined) return
+      try {
+        pending.set(s, repository.readHomeDefaultSync())
+      } catch {
+        pending.set(s, null)
+      }
+    })
+    offAgent = ctx.on('agent/created', ({ agent, source }) => {
+      if (!isAvailable() || !isRoot(agent) || !pending.has(agent.session)) return
+      if (source !== 'startup') {
+        pending.delete(agent.session)
+        return
+      }
+      return complete(agent).then(
+        () => undefined,
+        () => undefined,
+      )
+    })
+  }
+
+  attachListeners()
+  const profileWatch =
+    ports.isAvailable !== undefined && !isAvailable()
+      ? ctx.inject(['profileContext'], () => {
+          attachListeners()
+        })
+      : null
 
   const lookup = (agent: Agent): SessionExecutorSnapshot => {
+    attachListeners()
+    if (!isAvailable()) return { rev: 0, createdAt: agent.session.header.createdAt, ...EMPTY }
     if (pending.has(agent.session)) throw new Error()
     return { createdAt: agent.session.header.createdAt, ...repository.readRootSync(keyOf(agent)) }
+  }
+
+  const prepareRoot = async (agent: Agent): Promise<void> => {
+    attachListeners()
+    if (!isAvailable()) return
+    const inFlight = completing.get(agent.session)
+    if (inFlight !== undefined || needsFlush.has(agent.session)) {
+      await (inFlight ?? complete(agent)).catch(() => undefined)
+    }
   }
 
   const resolveReadyRoot = async (sessionId: string, signal?: AbortSignal) => {
@@ -96,8 +149,9 @@ export function createSessionExecutorService(
     const sid = sessionId as SessionId
     const agent = agents?.get(sid)
     if (!agent || !isRoot(agent)) return { ok: false as const, status: 404 as const }
-    if (needsFlush.has(agent.session)) {
-      await complete(agent)
+    const inFlight = completing.get(agent.session)
+    if (inFlight !== undefined || needsFlush.has(agent.session)) {
+      await awaitWithSignal(inFlight ?? complete(agent), signal)
       if (agents?.get(sid) !== agent) return { ok: false as const, status: 409 as const }
     }
     if (pending.has(agent.session)) throw new Error()
@@ -115,6 +169,8 @@ export function createSessionExecutorService(
     signal: AbortSignal | undefined,
     writeInput?: SaveSessionExecutorInput,
   ): Promise<SessionExecutorOutcome> => {
+    attachListeners()
+    if (!isAvailable()) return { ok: false, status: 503 }
     try {
       const resolved = await resolveReadyRoot(sessionId, signal)
       if (!resolved.ok) return resolved
@@ -166,13 +222,21 @@ export function createSessionExecutorService(
   }
 
   return {
-    available: true,
+    get available() {
+      attachListeners()
+      return isAvailable()
+    },
     lookup,
+    prepareRoot,
     getForSession: (sessionId, signal) => runAction(sessionId, signal),
     saveForSession: (input, signal) => runAction(input.sessionId, signal, input),
     dispose: () => {
-      offSession()
-      offAgent()
+      disposed = true
+      offSession?.()
+      offAgent?.()
+      offSession = null
+      offAgent = null
+      void profileWatch?.dispose()
     },
   }
 }
