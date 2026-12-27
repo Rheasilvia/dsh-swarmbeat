@@ -21,7 +21,7 @@ import type {
   DshWorkingDirectoryHost,
   DshWritableSessionData,
 } from '@host/compat'
-import { createDsh04RuntimeProvider } from '@host/providers'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@host/providers'
 import type { CreateMemberSpec } from '@host/swarm'
 import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'
 
@@ -1155,6 +1155,65 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
       )
       await expect(harness.setWorkingDirectory(worker, siblingDir)).rejects.toThrow(
         /outside assigned workspaces/i,
+      )
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('guards DSH 0.3 isolated workers against deleted-worktree working-directory ensure fallback', async () => {
+    const base = createRepoScratchDir('dsh03-iso-guard-')
+    dirs.push(base)
+    const repoDir = join(base, 'repo')
+    const worktreeDir = join(base, 'wt-iso')
+    const subDir = join(worktreeDir, 'packages', 'app')
+    const siblingDir = join(base, 'sibling')
+    mkdirSync(repoDir, { recursive: true })
+    mkdirSync(subDir, { recursive: true })
+    mkdirSync(siblingDir, { recursive: true })
+
+    const harness = createIsolation04Harness({ repoDir })
+    const provider = createDsh03RuntimeProvider()
+    const runtime: DshAdapterRuntime = {
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+
+    try {
+      const binding = await adapter.createMember({
+        name: 'iso-03',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'stay inside worktree',
+        systemPrompt: 'prompt',
+        workspace: {
+          kind: 'branch',
+          path: worktreeDir,
+          owned: true,
+        },
+        addedBy: 'coordinator',
+        forkFrom: null,
+      })
+      const worker = harness.agents.get(binding.dshSessionId!)!
+
+      expect(await harness.ensureWorkingDirectory(worker)).toBe(worktreeDir)
+      expect(await harness.setWorkingDirectory(worker, subDir)).toBe(subDir)
+      await expect(harness.setWorkingDirectory(worker, siblingDir)).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+
+      rmSync(worktreeDir, { recursive: true, force: true })
+      await expect(harness.ensureWorkingDirectory(worker)).rejects.toThrow(
+        /assigned workspace .* unavailable|refusing fallback/i,
       )
     } finally {
       adapter.dispose()

@@ -437,8 +437,17 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
   const workspaceRegistry = createWorkspaceRegistryHarness()
   const registeredRoutes = new Map<string, (request: Request) => Promise<Response> | Response>()
 
+  const profileDir = join(options.dshHome, 'profiles', 'dual-anchor-test')
+  mkdirSync(profileDir, { recursive: true })
+  const installAnchor = resolve(modulesDir, '@deepseek-ai/dsh/package.json')
+
   if (options.useLegacyResolution ?? options.line === '0.3') {
-    ctx.provide('profileContext', { home: options.dshHome, name: 'dual-anchor-test' })
+    ctx.provide('profileContext', {
+      home: options.dshHome,
+      name: 'dual-anchor-test',
+      dir: profileDir,
+      installAnchor,
+    })
     ctx.provide('pluginPackages', {
       resolution: {
         entries: [
@@ -456,6 +465,8 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     ctx.provide('profileContext', {
       home: options.dshHome,
       name: 'dual-anchor-test',
+      dir: profileDir,
+      installAnchor,
       runtimeVersion: options.runtimeVersion,
     })
   }

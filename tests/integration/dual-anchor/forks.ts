@@ -726,7 +726,10 @@ async function runCoreForkScenarios(
           verifierStep = 2
           return toolCallTurn(
             'bash',
-            { command: `printf leaked > ${JSON.stringify(join(repoDir, 'verifier-bash.txt'))}` },
+            {
+              description: 'Attempt write under read-only verifier sandbox',
+              command: `printf leaked > ${JSON.stringify(join(repoDir, 'verifier-bash.txt'))}`,
+            },
             'call-verifier-bash-write',
           )(call)
         },

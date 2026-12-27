@@ -3,6 +3,11 @@ import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
+import {
+  installWorkingDirectoryAccessGuard,
+  pinAssignedWorkspaces,
+  resolveIsolatedMemberWorkspaces,
+} from '../shared/boundary.ts'
 
 interface WritableRootGrantContext {
   readonly toolkit: DshProviderToolkit
@@ -107,6 +112,31 @@ export async function bindDsh03MemberWorkspaces(
     }
     if (narrator && overviewFile !== undefined && overviewFile.length > 0) {
       grantSessionWritableRoot(grantCtx, dirname(overviewFile))
+    }
+    const isolatedWorkspaces = resolveIsolatedMemberWorkspaces(toolkit, {
+      workspace,
+      ...(workspaces !== undefined ? { workspaces } : {}),
+      verifier,
+      narrator,
+    })
+    if (isolatedWorkspaces.length > 0) {
+      const pinned = pinAssignedWorkspaces(isolatedWorkspaces)
+      if (!pinned.ok) {
+        throw new Error(`SwarmBeat isolation guard: ${pinned.reason} for @${memberName}`)
+      }
+      writableDisposers.push(
+        installWorkingDirectoryAccessGuard(
+          toolkit,
+          ctx,
+          agent,
+          () => ({
+            memberName,
+            isolated: true,
+            assignedWorkspaces: pinned.pinned,
+          }),
+          { rejectRemoteHost: false },
+        ),
+      )
     }
     return writableDisposers
   } catch (error) {

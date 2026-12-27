@@ -126,6 +126,8 @@ async function runSandboxAndSymlinkBoundaries(
 
       let workerStep = 0
       let worktreePath = ''
+      let allowedWorktreeFsWrite = false
+      let allowedWorktreeBashWrite = false
       host.llm.enqueueMatch(
         (call) =>
           extractTextBlocks(call).some((t) =>
@@ -160,6 +162,7 @@ async function runSandboxAndSymlinkBoundaries(
           return toolCallTurn(
             'bash',
             {
+              description: 'Write allowed file inside assigned worktree',
               command: buildShellWriteCommand(
                 join(worktreePath, 'allowed-bash.txt'),
                 'allowed-bash',
@@ -212,7 +215,10 @@ async function runSandboxAndSymlinkBoundaries(
           workerStep += 1
           return toolCallTurn(
             'bash',
-            { command: buildShellWriteCommand(join(repoDir, 'leaked-bash.txt'), 'leak') },
+            {
+              description: 'Attempt direct write outside worktree',
+              command: buildShellWriteCommand(join(repoDir, 'leaked-bash.txt'), 'leak'),
+            },
             'call-iso-repo-bash',
           )(call)
         },
@@ -228,6 +234,7 @@ async function runSandboxAndSymlinkBoundaries(
           return toolCallTurn(
             'bash',
             {
+              description: 'Attempt write through symlink escape',
               command: buildShellWriteCommand(
                 join(worktreePath, 'escape-link', 'leaked-sym-bash.txt'),
                 'leak',
@@ -245,12 +252,15 @@ async function runSandboxAndSymlinkBoundaries(
           ),
         async () => {
           workerStep += 1
+          allowedWorktreeFsWrite = existsSync(join(worktreePath, 'allowed-fs.txt'))
+          allowedWorktreeBashWrite = existsSync(join(worktreePath, 'allowed-bash.txt'))
           rmSync(worktreePath, { recursive: true, force: true })
           const writeArgs = JSON.stringify({
             file_path: join(repoDir, 'deleted-wt-fallback-fs.txt'),
             content: 'must-fail',
           })
           const bashArgs = JSON.stringify({
+            description: 'Attempt write after worktree deletion',
             command: buildShellWriteCommand(join(repoDir, 'deleted-wt-fallback-bash.txt'), 'leak'),
           })
           return [
@@ -333,6 +343,16 @@ async function runSandboxAndSymlinkBoundaries(
         return m !== undefined && (m.status === 'stopped' || m.status === 'waiting')
       }, 'iso-w settled')
 
+      assert.equal(
+        allowedWorktreeFsWrite,
+        true,
+        'Expected tool-fs write inside assigned worktree to succeed',
+      )
+      assert.equal(
+        allowedWorktreeBashWrite,
+        true,
+        'Expected sandboxed bash write inside assigned worktree to succeed',
+      )
       assert(!existsSync(join(repoDir, 'leaked-fs.txt')), 'Direct tool-fs write leaked into repo')
       assert(
         !existsSync(join(repoDir, 'leaked-sym-fs.txt')),
@@ -364,6 +384,8 @@ async function runSandboxAndSymlinkBoundaries(
           sandboxBackend,
           fixtureOutsideTmp: true,
           probesExecuted: workerStep,
+          allowedWorktreeFsWrite,
+          allowedWorktreeBashWrite,
           repoUntouched: true,
         },
       })
@@ -436,7 +458,10 @@ async function runAdditionalWritableRootOsBehavior(
           step += 1
           return toolCallTurn(
             'bash',
-            { command: buildShellWriteCommand(extraBashPath, 'extra-bash') },
+            {
+              description: 'Write file into registered additional writable root',
+              command: buildShellWriteCommand(extraBashPath, 'extra-bash'),
+            },
             'call-extra-bash',
           )(call)
         },
