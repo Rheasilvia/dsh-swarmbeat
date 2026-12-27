@@ -30,6 +30,7 @@ export function createSessionExecutorService(
   if (ports === null) {
     return {
       available: false,
+      storeState: () => 'unavailable_capability',
       lookup: (a) => ({ rev: 0, createdAt: a.session.header.createdAt, ...EMPTY }),
       prepareRoot: async () => undefined,
       getForSession: async () => ({ ok: false, status: 503 }),
@@ -230,6 +231,11 @@ export function createSessionExecutorService(
     get available() {
       attachListeners()
       return isAvailable()
+    },
+    storeState: () => {
+      attachListeners()
+      if (!isAvailable()) return 'unavailable_capability'
+      return ports.getStoreState?.() ?? 'ready'
     },
     lookup,
     prepareRoot,

@@ -99,6 +99,10 @@ export class SwarmOrchestrator {
       ...(options.liveMemberStates !== undefined
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
+      ...(options.formatPolicy !== undefined ? { formatPolicy: options.formatPolicy } : {}),
+      ...(options.onMigrationInvalidated !== undefined
+        ? { onMigrationInvalidated: options.onMigrationInvalidated }
+        : {}),
     })
     this.swarmId = this.board.swarmId
     this.#openCmd = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`

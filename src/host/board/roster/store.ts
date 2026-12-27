@@ -63,6 +63,7 @@ export class BoardRoster {
       runtimeFile: options.runtimeFile,
       swarmId: options.swarmId,
       defaultCreatedAt: nowIso(),
+      ...(options.formatPolicy !== undefined ? { policy: options.formatPolicy } : {}),
     })
     const diskRoster = metadata.roster
     const diskRuntime = metadata.runtime

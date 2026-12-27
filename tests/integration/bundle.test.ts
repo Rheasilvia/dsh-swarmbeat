@@ -387,6 +387,7 @@ describe('built DSH bundles', () => {
         unsupportedCtx.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.1-rc.1' })
         await unsupportedCtx.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd0') })
         expect(unsupportedCtx.get('agySwarm') === undefined).toBe(true)
+        expect(unsupportedCtx.get('agySwarmMigration') === undefined).toBe(true)
         expect(loadedLines).toEqual([])
         await unsupportedCtx.fiber.dispose()
 
@@ -394,6 +395,7 @@ describe('built DSH bundles', () => {
         ctx04.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.0-rc.1' })
         await ctx04.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd4') })
         expect(ctx04.get('agySwarm') !== undefined).toBe(true)
+        expect(ctx04.get('agySwarmMigration') !== undefined).toBe(true)
         const runtime04 = ctx04.get('agySwarmRuntime') as
           { readonly provider: { readonly line: string } } | undefined
         expect(runtime04?.provider.line).toBe('0.4')
@@ -427,6 +429,7 @@ describe('built DSH bundles', () => {
         await fail04Ctx.plugin(loadedFail04, { enabled: true, dataDir: join(stageRoot, 'df4') })
         expect(fail04Ctx.get('agySwarm') === undefined).toBe(true)
         expect(fail04Ctx.get('agySwarmIo') === undefined).toBe(true)
+        expect(fail04Ctx.get('agySwarmMigration') === undefined).toBe(true)
         expect(fail04Ctx.get('agySwarmRuntime') === undefined).toBe(true)
         expect(loadedLines).toEqual(['0.4-fail'])
         expect(warnings04.some((msg) => msg.includes('simulated 0.4 load failure'))).toBe(true)
@@ -450,6 +453,7 @@ describe('built DSH bundles', () => {
         })
         await ctx03.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd3') })
         expect(ctx03.get('agySwarm') !== undefined).toBe(true)
+        expect(ctx03.get('agySwarmMigration') !== undefined).toBe(true)
         expect(loadedLines).toEqual(['0.3'])
         await ctx03.fiber.dispose()
 
@@ -535,7 +539,7 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 368_000, maxGzipBytes: 113_000 },
+      { path: 'lib/index.js', maxRawBytes: 398_000, maxGzipBytes: 124_000 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/providers/dsh-04.js', maxRawBytes: 22_000, maxGzipBytes: 7_000 },
       { path: 'lib/providers/shared.js', maxRawBytes: 12_000, maxGzipBytes: 4_000 },

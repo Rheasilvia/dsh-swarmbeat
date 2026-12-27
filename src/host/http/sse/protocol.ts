@@ -1,5 +1,5 @@
 import type { DecoratedBoardMessage } from '@shared'
-import type { Board } from '@host/board'
+import { isBoardStorageError, type Board, type BoardStorageError } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { jsonResponse } from '../response.ts'
 
@@ -19,6 +19,7 @@ export interface ResolvedStreamRequest {
   readonly boards: readonly Board[]
   readonly cursors: ReadonlyMap<string, number>
   readonly notFoundMessage: string
+  readonly unavailableError?: BoardStorageError
 }
 
 interface HeartbeatBucket {
@@ -96,6 +97,7 @@ export function resolveStreamRequest(
   provider: SseSwarmProvider,
   request: Request,
   url: URL,
+  warn?: (message: string) => void,
 ): ResolvedStreamRequest {
   const lastEventId = request.headers.get('last-event-id')
   if (url.searchParams.has('swarmIds')) {
@@ -106,11 +108,21 @@ export function resolveStreamRequest(
     }
     const boards: Board[] = []
     const resolvedIds = new Set<string>()
+    let unavailableError: BoardStorageError | undefined
     for (const id of requestedIds) {
-      const board = lookupBoard(provider, id)
-      if (board !== null) {
-        boards.push(board)
-        resolvedIds.add(board.swarmId)
+      try {
+        const board = lookupBoard(provider, id)
+        if (board !== null) {
+          boards.push(board)
+          resolvedIds.add(board.swarmId)
+        }
+      } catch (error) {
+        if (isBoardStorageError(error)) {
+          unavailableError ??= error
+          warn?.(`SSE skipping unavailable board ${id}: ${error.message}`)
+          continue
+        }
+        throw error
       }
     }
     return {
@@ -121,12 +133,20 @@ export function resolveStreamRequest(
         requestedIds.size > 0
           ? `swarm ${[...requestedIds].join(', ')} not found`
           : 'no active swarm',
+      ...(unavailableError !== undefined ? { unavailableError } : {}),
     }
   }
 
   const rawId = url.searchParams.get('swarmId')
   const swarmIdParam = rawId !== null && rawId.trim().length > 0 ? rawId.trim() : null
-  const board = lookupBoard(provider, swarmIdParam)
+  let board: Board | null = null
+  let unavailableError: BoardStorageError | undefined
+  try {
+    board = lookupBoard(provider, swarmIdParam)
+  } catch (error) {
+    if (isBoardStorageError(error)) unavailableError = error
+    else throw error
+  }
   const cursors = new Map<string, number>()
   const parsed = lastEventId !== null ? parseNonNegativeSafeInt(lastEventId.trim()) : null
   if (board !== null && parsed !== null) {
@@ -137,6 +157,7 @@ export function resolveStreamRequest(
     boards: board !== null ? [board] : [],
     cursors,
     notFoundMessage: swarmIdParam !== null ? `swarm ${swarmIdParam} not found` : 'no active swarm',
+    ...(unavailableError !== undefined ? { unavailableError } : {}),
   }
 }
 

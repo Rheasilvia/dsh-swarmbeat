@@ -1,5 +1,13 @@
 import { join } from 'node:path'
-import { BoardEventsLog, BoardLog, BoardStorageError, BoardWriterLease } from '@host/persistence'
+import {
+  BoardEventsLog,
+  BoardLog,
+  BoardStorageError,
+  BoardWriterLease,
+  detectBoardFormat,
+  hasBoardMigrationJournal,
+  migrateBoardUnderLease,
+} from '@host/persistence'
 import { ChannelRegistry } from './messaging/channels.ts'
 import { RequestIdIndex } from './messaging/idempotency.ts'
 import type { BoardRateLimiter } from './messaging/limiter.ts'
@@ -75,6 +83,11 @@ export function mountBoardParts(params: {
   const membersFile = join(dir, 'members.json')
   const runtimeFile = join(dir, 'runtime.json')
   const stageFile = join(dir, 'stage.json')
+  if (readOnly) {
+    detectBoardFormat(dir, options.formatPolicy)
+  } else if (!hasBoardMigrationJournal(dir)) {
+    detectBoardFormat(dir, options.formatPolicy)
+  }
   const writerLease = readOnly ? null : BoardWriterLease.acquire(dir)
   const assertWritable = (): void => {
     if (readOnly) throw new Error('read-only board')
@@ -82,6 +95,17 @@ export function mountBoardParts(params: {
     writerLease?.assertHeld()
   }
   try {
+    if (writerLease !== null) {
+      migrateBoardUnderLease({
+        dir,
+        swarmId,
+        lease: writerLease,
+        ...(options.formatPolicy !== undefined ? { policy: options.formatPolicy } : {}),
+        ...(options.onMigrationInvalidated !== undefined
+          ? { onInvalidated: options.onMigrationInvalidated }
+          : {}),
+      })
+    }
     const workspaceRoot = resolveBoardWorkspaceRoot(
       runtimeFile,
       options.workspaceRoot,
@@ -103,6 +127,7 @@ export function mountBoardParts(params: {
       ...(options.liveMemberStates !== undefined
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
+      ...(options.formatPolicy !== undefined ? { formatPolicy: options.formatPolicy } : {}),
       onChange: emitChange,
     })
     const channelRegistry = new ChannelRegistry({ log, roster, onChange: emitChange })

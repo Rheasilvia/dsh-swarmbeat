@@ -60,6 +60,22 @@ function renameWithWin32Retry(
   }
 }
 
+export function writeBytesAtomic(filePath: string, data: Buffer): void {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const tempPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tempPath, data)
+    renameWithWin32Retry(tempPath, filePath, process.platform, renameSync, defaultSleepSync)
+  } catch (error) {
+    try {
+      unlinkSync(tempPath)
+    } catch (cleanupError) {
+      void cleanupError
+    }
+    throw error
+  }
+}
+
 export function writeJsonAtomic(
   filePath: string,
   value: unknown,

@@ -13,7 +13,7 @@ import {
   requireDshRuntimeProvider,
   type DshAdapterRuntime,
 } from '@host/adapter'
-import { inspectPersistedSwarmMemberBySession } from '@host/persistence'
+import { inspectPersistedSwarmMemberBySession, type BoardFormatPolicy } from '@host/persistence'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -129,6 +129,7 @@ interface UnmountedMemberResumeDeps {
   readonly pluginConfig: SwarmPluginConfigSource
   readonly agent: Agent
   readonly isSwarmMounted: (rootId: string) => boolean
+  readonly formatPolicy?: BoardFormatPolicy
 }
 
 function checkPersistedMemberResume(
@@ -145,6 +146,7 @@ function checkPersistedMemberResume(
   const found = inspectPersistedSwarmMemberBySession(
     resolveSwarmRootDir(deps.pluginConfig, rootSessionId),
     deps.agent.id,
+    deps.formatPolicy,
   )
   if (found === null) return
   if (found.killed) throw createBlockedSwarmMemberResumeError(found.name, 'killed')
@@ -285,6 +287,8 @@ export async function mountSwarmEntry(deps: {
   readonly isInactiveRoot: () => boolean
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
+  readonly formatPolicy?: BoardFormatPolicy
+  readonly onMigrationInvalidated?: (dir: string) => void
 }): Promise<SwarmEntry | null> {
   const currentConfig = readSwarmPluginConfig(deps.pluginConfig)
   const rootDir = resolveSwarmRootDir(currentConfig, deps.rootAgent.id)
@@ -315,6 +319,10 @@ export async function mountSwarmEntry(deps: {
     openBoardCommand: '',
     adapter,
     liveMemberStates: adapter.snapshotLiveMemberStates(),
+    ...(deps.formatPolicy !== undefined ? { formatPolicy: deps.formatPolicy } : {}),
+    ...(deps.onMigrationInvalidated !== undefined
+      ? { onMigrationInvalidated: deps.onMigrationInvalidated }
+      : {}),
   })
   const tearDown = () => {
     adapter.dispose()

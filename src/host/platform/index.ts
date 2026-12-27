@@ -14,6 +14,7 @@ export {
   readErrorCode,
   removeTree,
   removeTreeAsync,
+  writeBytesAtomic,
   writeJsonAtomic,
   type RemoveTreeAsyncDeps,
   type RemoveTreeDeps,
