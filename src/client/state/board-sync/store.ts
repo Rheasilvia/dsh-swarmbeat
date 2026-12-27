@@ -54,14 +54,16 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
   const sessionTransport: BoardTransport = {
     fetch: async (request, signal) => {
       const result = await baseTransport.fetch(request, signal)
-      if (result.ok && request.endpoint === 'snapshot') {
+      if (
+        result.ok &&
+        request.endpoint === 'snapshot' &&
+        coordinator.isMultiplexed &&
+        sessions.get(request.swarmId)?.publicState.status !== 'ready'
+      ) {
         const parsed = SwarmProjectionSnapshotSchema.safeParse(result.payload)
         if (parsed.success) {
-          if (coordinator.isMultiplexed) {
-            coordinator.setSettled(request.swarmId, isSettledSwarmSnapshot(parsed.data))
-          }
-          options.onSnapshot?.(request.swarmId, parsed.data)
-        } else if (coordinator.isMultiplexed) {
+          coordinator.setSettled(request.swarmId, isSettledSwarmSnapshot(parsed.data))
+        } else {
           const settled = readSnapshotSettled(result.payload)
           if (settled !== null) {
             coordinator.setSettled(request.swarmId, settled)

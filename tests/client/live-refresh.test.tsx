@@ -623,4 +623,134 @@ describe('command-event live refresh, coalescing, Narrator settlement, and autho
       harness.disposeEffects()
     }
   })
+
+  it('never lets a stale in-flight catch-up or refresh HTTP snapshot overwrite a newer live SSE snapshot', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const swarmId = 'root-stale-catchup'
+    const initialSnap = makeSnapshot(swarmId, {
+      head: 16,
+      finished: false,
+      latest_post: {
+        seq: 16,
+        agent: 'coordinator',
+        channel: 'general',
+        time: '2026-12-27T00:00:01Z',
+        preview: 'Review the draft.',
+      },
+      members: makeSnapshot(swarmId).members.map((member) =>
+        member.role === 'coordinator' ? { ...member, state: 'working' as const } : member,
+      ),
+    })
+    const staleCatchUpSnap = makeSnapshot(swarmId, {
+      head: 16,
+      finished: false,
+      latest_post: {
+        seq: 16,
+        agent: 'coordinator',
+        channel: 'general',
+        time: '2026-12-27T00:00:01Z',
+        preview: 'Review the draft.',
+      },
+      members: makeSnapshot(swarmId).members.map((member) =>
+        member.role === 'coordinator' ? { ...member, state: 'working' as const } : member,
+      ),
+    })
+    const liveWaitingSnap = makeSnapshot(swarmId, {
+      head: 18,
+      finished: false,
+      latest_post: {
+        seq: 18,
+        agent: 'coordinator',
+        channel: 'general',
+        time: '2026-12-27T00:00:03Z',
+        preview: 'finish-F42',
+      },
+      members: makeSnapshot(swarmId).members.map((member) =>
+        member.role === 'coordinator' ? { ...member, state: 'waiting' as const } : member,
+      ),
+    })
+
+    const catchUpSnapshotDeferred = createDeferred<Response>()
+    let snapshotFetchCount = 0
+    const streams: StreamControl[] = []
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/snapshot')) {
+        snapshotFetchCount += 1
+        if (snapshotFetchCount <= 2) {
+          return new Response(JSON.stringify(initialSnap), { status: 200 })
+        }
+        return catchUpSnapshotDeferred.promise
+      }
+      if (parsed.pathname.endsWith('/events')) {
+        const created = makeStream()
+        streams.push(created.control)
+        return new Response(created.stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
+      if (parsed.pathname.endsWith('/messages')) {
+        return new Response(
+          JSON.stringify({ messages: [], head: 16, tail_from_seq: 16, trimmed: false, note: null }),
+          { status: 200 },
+        )
+      }
+      if (parsed.pathname.endsWith('/stage')) {
+        return new Response(JSON.stringify({ swarmId, head: 16, artifacts: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, view: null, head: 18 }), { status: 200 })
+    })
+
+    const sessions = createReactiveSessionList({ projectionsBySession: {} })
+    const harness = applyClientPlugin({ getSessionList: sessions.getSnapshot })
+    const t = createClientTranslator('en')
+
+    try {
+      const dockSlot = harness.registeredSlots.find(
+        (entry) => entry.descriptor.name === 'conversation.input.dock',
+      )!
+      render(
+        createElement(dockSlot.component, {
+          sessionId: swarmId,
+          useSessions: sessions.useSessions,
+          t,
+          ...dockSlot.descriptor.inject!(),
+        }),
+      )
+
+      await waitFor(() => {
+        expect(streams.length).toBeGreaterThanOrEqual(1)
+        expect(snapshotFetchCount).toBe(2)
+      })
+
+      act(() => {
+        streams[0]!.enqueue(
+          `event: snapshot\ndata: ${JSON.stringify({ swarmId, data: liveWaitingSnap })}\n\n`,
+        )
+      })
+
+      await waitFor(() => {
+        expect(screen.getByText('Coordinator waiting')).toBeInTheDocument()
+        expect(screen.getByText(/Latest #18/)).toBeInTheDocument()
+        expect(snapshotFetchCount).toBe(3)
+      })
+
+      await act(async () => {
+        catchUpSnapshotDeferred.resolve(
+          new Response(JSON.stringify(staleCatchUpSnap), { status: 200 }),
+        )
+        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+
+      expect(screen.getByText('Coordinator waiting')).toBeInTheDocument()
+      expect(screen.getByText(/Latest #18/)).toBeInTheDocument()
+    } finally {
+      for (const s of streams) s.close()
+      harness.disposeEffects()
+    }
+  })
 })

@@ -269,6 +269,11 @@ export function createSwarmLiveStore(options: {
     adoptSnapshot(swarmId, snapshot) {
       if (disposed || swarmId.length === 0) return
       const entry = getOrCreate(swarmId)
+      if (entry.inFlight !== null) {
+        entry.requestGen += 1
+        entry.inFlight.controller.abort()
+        entry.inFlight = null
+      }
       if (entry.authoritative && entry.snapshot === snapshot) return
       entry.authoritative = true
       entry.snapshot = snapshot
