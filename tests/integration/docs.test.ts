@@ -606,9 +606,6 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.3.2') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.3.2')
-
   for (const file of readmes) {
     const guide = read(file)
     const callout = guide
@@ -772,7 +769,9 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
 })
 
 it('expands only the current release in both guides and preserves the visual archives', () => {
-  const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
+  const pkg = z
+    .object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) })
+    .parse(JSON.parse(read('package.json')))
   const visualShowcaseVersion = '0.3.0'
   const releasePrefix = `docs/images/releases/v${visualShowcaseVersion}/`
   const archiveImgPrefix = `images/releases/v${visualShowcaseVersion}/`
@@ -791,11 +790,18 @@ it('expands only the current release in both guides and preserves the visual arc
     expect(installIdx, `${file} ordering vs install`).toBeGreaterThan(compatibilityIdx)
 
     const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
-    const releases = [...releaseSection.matchAll(/<details\b([^>]*)>\s*<summary>(.*?)<\/summary>/g)]
+    const releases = [
+      ...releaseSection.matchAll(
+        /<details\b([^>]*)>\s*<summary>(.*?)<\/summary>([\s\S]*?)<\/details>/g,
+      ),
+    ]
     const expanded = releases.filter(([, attributes]) => /\bopen\b/.test(attributes ?? ''))
     expect(expanded, file).toHaveLength(1)
     expect(expanded[0], file).toBe(releases[0])
     expect(expanded[0]?.[2], file).toContain(`v${pkg.version}`)
+    expect(expanded[0]?.[3], file).toContain(
+      `](${archivePath}#v${pkg.version.replaceAll('.', '')})`,
+    )
     expect(
       releases.slice(1).some(([, , title]) => title?.includes(`v${visualShowcaseVersion}`)),
       file,

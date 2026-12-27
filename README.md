@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2">v0.3.2</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3">v0.3.3</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,6 +16,17 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 ## What's new
 
 <details open>
+<summary><strong>v0.3.3 · One plugin for DSH 0.3 and 0.4</strong></summary>
+
+- **Upgrade in place.** Install SwarmBeat v0.3.3 on DSH 0.3, quit DSH, and open 0.4 with the same data directory. The plugin selects the right adapter on startup and restores open boards. Paused members stay paused.
+- **Use `/swarmit` to start or reopen a board.** Replace `/beat` in scripts. A verified historical `/beat` entry can still open its original board for viewing.
+- **Keep the original workspace.** Workers stop if an assigned copy disappears, a Git worktree disconnects, or a new permission would let them write outside their workspace. Remote execution is unsupported.
+
+[Release notes for v0.3.3](docs/releases.md#v033)
+
+</details>
+
+<details>
 <summary><strong>v0.3.2 · Per-root Executor settings, on-demand skills, and accessibility</strong></summary>
 
 - **Per-root Executor settings**: configure Executor model and effort per root session in `/swarmit settings` (SQLite WAL via `HostIoService`), keeping the Coordinator on DSH's native selector.
@@ -149,7 +160,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.3.2` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.3.3` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
@@ -173,19 +184,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.3.2.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.2/dsh-swarmbeat-0.3.2.tgz) and [dsh-swarmbeat-0.3.2.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.2/dsh-swarmbeat-0.3.2.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.3.3.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz) and [dsh-swarmbeat-0.3.3.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.3.2.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.3.2.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.3.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.3.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.2.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.3.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -212,7 +223,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.2.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.3.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -288,7 +299,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. The `/beat` alias is retired from registration, execution, menus, and reopening (switch scripts to `/swarmit`; unclaimed `/beat` text is sent as ordinary chat). Verified historical `/beat` command rows show a nonexclusive **Command Pill** beside the original message, and the historical `/agy-swarm` display path remains preserved; historical pills open the board read-only and never reopen it.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.2` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.3` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 

@@ -170,6 +170,8 @@ jobs:
 
           Official release of **SwarmBeat** (\`dsh-swarmbeat@${TARGET_VERSION}\`) for DeepSeek Harness (DSH).
 
+          [What's new and upgrade notes](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/v${TARGET_VERSION}/docs/releases.md#v${TARGET_VERSION//./})
+
           ### Verification & Provenance
           - **npm package**: [\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION}) (published from the exact frozen tarball with npm provenance)
           - **Source commit**: \`${GITHUB_SHA}\`
@@ -186,6 +188,8 @@ jobs:
           ## SwarmBeat v${TARGET_VERSION}（中文说明）
 
           DeepSeek Harness（DSH）协作插件 **SwarmBeat**（\`dsh-swarmbeat@${TARGET_VERSION}\`）正式版。
+
+          [版本新特性与升级说明](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/v${TARGET_VERSION}/docs/releases.zh.md#v${TARGET_VERSION//./})
 
           ### 验收与溯源信息
           - **npm 包**：[\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION})（由同一份验收冻结的 \`.tgz\` 通过 npm Provenance 发布）

@@ -6,6 +6,17 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.3
+
+[GitHub Release `v0.3.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3)
+
+- **DSH 0.3 and 0.4 share one package.** On startup, SwarmBeat selects the adapter for the installed host. The 0.4 adapter supports `0.4.0-rc.1` and later `0.4.0` release candidates, plus stable `0.4.x`. Other preview builds such as `0.4.1-rc.1` remain inactive. Execution is local only.
+- **Update scripts to use `/swarmit`.** The `/beat` alias no longer starts or reopens a swarm and has left the command menu. Verified historical commands can still open the original board. Board updates and turn labels no longer depend on writing private DSH session records.
+- **Upgrade with the old host closed.** Install v0.3.3 on 0.3, quit the host, and reuse the data directory on 0.4. Open boards keep progress and manual pauses. Finished boards stay closed until you reopen them. For concurrent hosts, use separate data and board directories. Downgrades are unsupported.
+- **Preserve each worker’s copy or Git worktree.** Forks retain their history and permission boundaries. If a worktree is missing or disconnected, restore the original files and Git link. If DSH grants an older worker extra write access to the original project, review the permissions before resuming.
+- **Safer storage upgrades.** Read-only board visits leave files unchanged. A writable mount backs up and converts older formats when needed. SQLite writes queue by database path. Umzug runs migration steps and records versions in one transaction, with a separate lock protecting backup rotation. Both existing SQLite components remain at v1.
+- **More accurate board feedback.** Expanded receipts refresh after a retry. Closing a round no longer wakes idle workers unnecessarily. Task changes that mix moving a task with updating its state are rejected without partial writes.
+
 ## v0.3.2
 
 [GitHub Release `v0.3.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2)
