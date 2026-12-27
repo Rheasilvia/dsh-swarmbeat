@@ -195,6 +195,14 @@ module.exports = {
       to: { path: '^src/host/providers/(dsh-03\\.ts|v03/)' },
     },
     {
+      name: 'host-providers-shared-no-line-specific',
+      comment:
+        'Shared provider helpers must remain line-agnostic and never import v03 or v04 modules.',
+      severity: 'error',
+      from: { path: '^src/host/providers/shared/' },
+      to: { path: '^src/host/providers/(dsh-03\\.ts|dsh-04\\.ts|v03/|v04/)' },
+    },
+    {
       name: 'host-common-layers-no-providers',
       comment:
         'Shared host layers must depend on the DshRuntimeProvider port, never concrete provider implementations.',

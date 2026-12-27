@@ -5564,7 +5564,7 @@ describe('host package', () => {
     expect(orchestrator.board.member('blocked-fork')?.dsh_subagent_name).toBe('blocked-fork')
   })
 
-  it('rejects malformed fork snapshot payloads via runtime type guard and falls back to live normalized prefix', async () => {
+  it('rejects malformed fork snapshot payloads via runtime type guard with fork_boundary_unsupported without re-reading live session', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-bad-snapshot-payload-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -5598,77 +5598,82 @@ describe('host package', () => {
     )
     rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     const liveEndSeq = Number(rootSession.agent.session.seq)
+    const snapshotSpy = vi.spyOn(rootSession.agent.session, 'snapshotEvents')
 
     provideDsh03RuntimeProvider(ctx)
     const adapter = new DshAgentAdapter(ctx, rootSession.agent)
-    const binding = await adapter.createMember({
-      name: 'child-from-invalid-payload',
-      role: 'worker',
-      selection: { provider: 'mock', model: 'mock-fast' },
-      brief: 'fallback to live session events',
-      systemPrompt: 'worker prompt',
-      workspace: { kind: 'inherit', path: ws, owned: false },
-      addedBy: 'coordinator',
-      forkFrom: {
-        name: 'coordinator',
-        conversationId: rootSession.agent.id,
-        dshSessionId: rootSession.agent.id,
-        forkNotice: '<fork_notice>\n</fork_notice>',
-        forkPreamble: 'You are @child-from-invalid-payload.',
-        sourceState: 'active',
-        snapshot: {
-          sourceName: 'coordinator',
-          sourceSessionId: rootSession.agent.id,
-          endSeq: liveEndSeq,
+    await expect(
+      adapter.createMember({
+        name: 'child-from-invalid-payload',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'reject invalid snapshot payload',
+        systemPrompt: 'worker prompt',
+        workspace: { kind: 'inherit', path: ws, owned: false },
+        addedBy: 'coordinator',
+        forkFrom: {
+          name: 'coordinator',
+          conversationId: rootSession.agent.id,
+          dshSessionId: rootSession.agent.id,
+          forkNotice: '<fork_notice>\n</fork_notice>',
+          forkPreamble: 'You are @child-from-invalid-payload.',
           sourceState: 'active',
-          payload: [{ type: 'turn/start', seq: 'bad-seq', time: 1, data: {} }],
+          snapshot: {
+            sourceName: 'coordinator',
+            sourceSessionId: rootSession.agent.id,
+            endSeq: liveEndSeq,
+            inheritedEventCount: liveEndSeq,
+            repaired: false,
+            sourceState: 'active',
+            payload: [{ type: 'turn/start', seq: 'bad-seq', time: 1, data: {} }],
+          },
         },
-      },
-    })
-    const created = mock.agents.get(binding.dshSessionId!)!
-    expect(created).toBeDefined()
-    expect(JSON.stringify(created.agent.session.snapshotEvents())).toContain('LIVE_VERBATIM_FACT')
+      }),
+    ).rejects.toMatchObject({ code: 'fork_boundary_unsupported' })
 
-    const nonContiguousBinding = await adapter.createMember({
-      name: 'child-from-non-contiguous-payload',
-      role: 'worker',
-      selection: { provider: 'mock', model: 'mock-fast' },
-      brief: 'fallback on non-contiguous snapshot payload',
-      systemPrompt: 'worker prompt',
-      workspace: { kind: 'inherit', path: ws, owned: false },
-      addedBy: 'coordinator',
-      forkFrom: {
-        name: 'coordinator',
-        conversationId: rootSession.agent.id,
-        dshSessionId: rootSession.agent.id,
-        forkNotice: '<fork_notice>\n</fork_notice>',
-        forkPreamble: 'You are @child-from-non-contiguous-payload.',
-        sourceState: 'active',
-        snapshot: {
-          sourceName: 'coordinator',
-          sourceSessionId: rootSession.agent.id,
-          endSeq: liveEndSeq,
+    await expect(
+      adapter.createMember({
+        name: 'child-from-non-contiguous-payload',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'reject non-contiguous snapshot payload',
+        systemPrompt: 'worker prompt',
+        workspace: { kind: 'inherit', path: ws, owned: false },
+        addedBy: 'coordinator',
+        forkFrom: {
+          name: 'coordinator',
+          conversationId: rootSession.agent.id,
+          dshSessionId: rootSession.agent.id,
+          forkNotice: '<fork_notice>\n</fork_notice>',
+          forkPreamble: 'You are @child-from-non-contiguous-payload.',
           sourceState: 'active',
-          payload: [
-            { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
-            {
-              type: 'turn/end',
-              seq: 2,
-              time: 2,
-              data: { turn: 1, reason: { kind: 'completed' } },
-            },
-          ],
+          snapshot: {
+            sourceName: 'coordinator',
+            sourceSessionId: rootSession.agent.id,
+            endSeq: liveEndSeq,
+            inheritedEventCount: liveEndSeq,
+            repaired: false,
+            sourceState: 'active',
+            payload: [
+              { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+              {
+                type: 'turn/end',
+                seq: 2,
+                time: 2,
+                data: { turn: 1, reason: { kind: 'completed' } },
+              },
+            ],
+          },
         },
-      },
-    })
-    expect(
-      JSON.stringify(
-        mock.agents.get(nonContiguousBinding.dshSessionId!)!.agent.session.snapshotEvents(),
-      ),
-    ).toContain('LIVE_VERBATIM_FACT')
+      }),
+    ).rejects.toMatchObject({ code: 'fork_boundary_unsupported' })
+    expect(snapshotSpy).not.toHaveBeenCalled()
+    expect(mock.agents.size).toBe(1)
+    snapshotSpy.mockRestore()
+    adapter.dispose()
   })
 
-  it('reuses a prepared live fork snapshot in createMember without re-reading or re-flushing, and falls back when snapshot is omitted', async () => {
+  it('reuses a prepared live fork snapshot in createMember without re-reading or re-flushing, and rejects missing snapshot with fork_boundary_unsupported', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-reuse-snapshot-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -5731,6 +5736,9 @@ describe('host package', () => {
     const prepared = await adapter.prepareForkSnapshot(cursor.value)
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) return
+    expect(prepared.value.repaired).toBe(false)
+    expect(prepared.value.endSeq).toBe(4)
+    expect(prepared.value.inheritedEventCount).toBe(4)
     expect(flushCalls).toBe(1)
 
     const snapshotSpy = vi.spyOn(rootSession.agent.session, 'snapshotEvents')
@@ -5759,28 +5767,27 @@ describe('host package', () => {
       JSON.stringify(mock.agents.get(fromPrepared.dshSessionId!)!.agent.session.snapshotEvents()),
     ).toContain('LIVE_REUSE_FACT')
 
-    const fromFallback = await adapter.createMember({
-      name: 'child-fallback',
-      role: 'worker',
-      selection: { provider: 'mock', model: 'mock-fast' },
-      brief: 'fallback without prepared snapshot',
-      systemPrompt: 'worker prompt',
-      workspace: { kind: 'inherit', path: ws, owned: false },
-      addedBy: 'coordinator',
-      forkFrom: {
-        name: 'coordinator',
-        conversationId: rootSession.agent.id,
-        dshSessionId: rootSession.agent.id,
-        forkNotice: '<fork_notice>\n</fork_notice>',
-        forkPreamble: 'You are @child-fallback.',
-        sourceState: 'active',
-      },
-    })
-    expect(snapshotSpy).toHaveBeenCalledTimes(1)
-    expect(flushCalls).toBe(1)
-    expect(
-      JSON.stringify(mock.agents.get(fromFallback.dshSessionId!)!.agent.session.snapshotEvents()),
-    ).toContain('LIVE_REUSE_FACT')
+    await expect(
+      adapter.createMember({
+        name: 'child-missing-snapshot',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'reject missing prepared snapshot',
+        systemPrompt: 'worker prompt',
+        workspace: { kind: 'inherit', path: ws, owned: false },
+        addedBy: 'coordinator',
+        forkFrom: {
+          name: 'coordinator',
+          conversationId: rootSession.agent.id,
+          dshSessionId: rootSession.agent.id,
+          forkNotice: '<fork_notice>\n</fork_notice>',
+          forkPreamble: 'You are @child-missing-snapshot.',
+          sourceState: 'active',
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'fork_boundary_unsupported' })
+    expect(snapshotSpy).not.toHaveBeenCalled()
+    expect(flushCalls).toBe(0)
 
     snapshotSpy.mockRestore()
     adapter.dispose()

@@ -118,6 +118,7 @@ export interface DshProviderToolkit {
   readonly isVerifierMember: typeof isVerifierMember
   readonly memberWorkspacesOf: typeof memberWorkspacesOf
   readonly createForkBoundaryError: (message: string, cause?: unknown) => Error
+  readonly assertValidMemberSeed: (seed: DshMemberSeedInput) => void
   readonly applyDshModelSelection: typeof applyDshModelSelection
   readonly toDshSelection: typeof toDshSelection
 }

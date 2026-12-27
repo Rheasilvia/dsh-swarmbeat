@@ -141,7 +141,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         registry: this.#reg,
         onChildRegistered: this.#opts.onChildRegistered,
         onChildUnregistered: this.#opts.onChildUnregistered,
-        forkCompat: this.#fork,
       },
       spec,
     )

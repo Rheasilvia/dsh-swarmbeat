@@ -8,7 +8,8 @@ import type {
   DshProviderToolkit,
 } from '@host/adapter'
 import type { CreateMemberSpec } from '@host/swarm'
-import { captureDelegatedBoundary } from './permissions.ts'
+import { captureDelegatedBoundary } from '../shared/permissions.ts'
+import { createConfiguredSeededChild } from '../shared/setup.ts'
 
 export function canActivateDsh03ViaSubagent(
   toolkit: DshProviderToolkit,
@@ -79,41 +80,41 @@ async function createSeededDsh03Session(
       ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
     }),
   )
-  const rawSeed = seed?.events ?? []
   const selection = toolkit.toDshSelection(spec.selection)
-  const handle = await capturedBoundary.createAndVerifyChild(rawSeed, (setup) =>
-    agentRegistry.create({
-      sessionId: childId,
-      agentOptions: {
-        ...selection,
-        subagentDepth: capturedBoundary.delegationDepth,
-      },
-      meta: {
-        cwd: spec.workspace.path,
-        parentSession: delegatingParent.id,
-        isSeeded: seed !== null,
-        origin: 'subagent',
-        delegationDepth: capturedBoundary.delegationDepth,
-        ...(capturedBoundary.agentPreset !== undefined
-          ? { agentPreset: capturedBoundary.agentPreset }
+  const handle = await createConfiguredSeededChild(toolkit, {
+    boundary: capturedBoundary,
+    seed,
+    selection,
+    createChild: (setup) =>
+      agentRegistry.create({
+        sessionId: childId,
+        agentOptions: {
+          ...selection,
+          subagentDepth: capturedBoundary.delegationDepth,
+        },
+        meta: {
+          cwd: spec.workspace.path,
+          parentSession: delegatingParent.id,
+          isSeeded: seed !== null,
+          origin: 'subagent',
+          delegationDepth: capturedBoundary.delegationDepth,
+          ...(capturedBoundary.agentPreset !== undefined
+            ? { agentPreset: capturedBoundary.agentPreset }
+            : {}),
+        },
+        ...(seed !== null
+          ? {
+              seed: seed.events,
+              inheritedEventCount: seed.inheritedEventCount as SessionLogOffset,
+              parentSource: {
+                sessionId: seed.sourceSessionId as SessionId,
+                endSeq: seed.parentEndSeq as SessionLogOffset,
+              },
+            }
           : {}),
-      },
-      ...(seed !== null
-        ? {
-            seed: seed.events,
-            inheritedEventCount: seed.inheritedEventCount as SessionLogOffset,
-            parentSource: {
-              sessionId: seed.sourceSessionId as SessionId,
-              endSeq: seed.parentEndSeq as SessionLogOffset,
-            },
-          }
-        : {}),
-      setup: (childCtx, child) => {
-        setup(childCtx, child)
-        toolkit.applyDshModelSelection(child, selection)
-      },
-    }),
-  )
+        setup,
+      }),
+  })
 
   return {
     sessionId: handle.agent.id,

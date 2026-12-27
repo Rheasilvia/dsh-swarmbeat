@@ -3,7 +3,7 @@ import type {
   DshResumedMemberSession,
   DshResumeMemberSessionInput,
 } from '@host/adapter'
-import { composeResumedAgentPreset } from './presets.ts'
+import { composeResumedAgentPreset } from '../shared/presets.ts'
 
 export function resumeDsh03MemberSession(
   toolkit: DshProviderToolkit,

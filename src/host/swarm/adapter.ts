@@ -72,6 +72,8 @@ export interface PreparedForkSnapshot {
   readonly sourceName: string
   readonly sourceSessionId: string
   readonly endSeq: number
+  readonly inheritedEventCount?: number
+  readonly repaired?: boolean
   readonly sourceState: ForkSourceState
   readonly payload?: unknown
 }
