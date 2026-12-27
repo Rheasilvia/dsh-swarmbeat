@@ -31,6 +31,7 @@ function inventory(archive: string) {
     'lib/prompts.br',
     'lib/providers/dsh-03.js',
     'lib/providers/dsh-04.js',
+    'lib/providers/shared.js',
     'cordis.patch.yml',
     'docs/DETAIL.md',
     'docs/DETAIL.zh.md',

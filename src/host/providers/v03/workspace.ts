@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState } from '@shared'
 import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
-import { readSandboxMode } from '../shared/permissions.ts'
+import { resolveSharedVerifierConfinement } from '../shared/setup.ts'
 
 interface WritableRootGrantContext {
   readonly toolkit: DshProviderToolkit
@@ -20,19 +20,7 @@ export function resolveDsh03VerifierConfinement(
   ctx: Context,
   session: Agent['session'],
 ): MemberConfinementState {
-  const sandboxPolicy = toolkit.lookupOptionalService(ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined) return 'unverified'
-  if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
-  const appender = session as unknown as { append?: (type: string, data: unknown) => void }
-  if (typeof appender.append === 'function') {
-    try {
-      appender.append('sandbox/mode', { mode: 'read-only', source: 'verifier_confinement' })
-      if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
-    } catch {
-      return 'unverified'
-    }
-  }
-  return 'unverified'
+  return resolveSharedVerifierConfinement(toolkit, ctx, session)
 }
 
 function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {

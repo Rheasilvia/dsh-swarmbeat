@@ -284,7 +284,14 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     sourcemap: emitSourcemap,
     minify: !isDev,
     outputOptions: {
-      ...(entryName === 'index' ? { chunkFileNames: 'providers/[name].js' } : {}),
+      ...(entryName === 'index'
+        ? {
+            chunkFileNames: 'providers/[name].js',
+            codeSplitting: {
+              groups: [{ name: 'shared', test: /src[\\/]host[\\/]providers[\\/]shared[\\/]/ }],
+            },
+          }
+        : {}),
       ...(!isDev ? { comments: false } : {}),
     },
     clean: false,

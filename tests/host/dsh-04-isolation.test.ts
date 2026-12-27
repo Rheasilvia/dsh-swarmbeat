@@ -1,0 +1,1036 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { createAssistantMessage, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  buildSessionHeader,
+  SessionLogOffset,
+  SessionSeq,
+  type Session,
+  type SessionEvent,
+  type SessionHeaderMeta,
+  type SessionId,
+} from '@deepseek-ai/dsh-session'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
+import type {
+  DshAllowedExecHost,
+  DshSessionDataCreateOptions,
+  DshWorkingDirectoryHost,
+  DshWritableSessionData,
+} from '@host/compat'
+import { createDsh04RuntimeProvider } from '@host/providers'
+import type { CreateMemberSpec } from '@host/swarm'
+import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'
+
+function createRepoScratchDir(prefix: string): string {
+  const scratchParent = resolve(process.cwd(), '.scratch')
+  mkdirSync(scratchParent, { recursive: true })
+  const dir = realpathSync.native(mkdtempSync(join(scratchParent, prefix)))
+  const canonTmp = realpathSync.native(tmpdir())
+  const relTmp = relative(canonTmp, dir)
+  if (relTmp === '' || (!relTmp.startsWith('..') && relTmp !== '..')) {
+    throw new Error(`isolation test fixture must live outside os.tmpdir(): ${dir}`)
+  }
+  const canonSlashTmp = existsSync('/tmp') ? realpathSync.native('/tmp') : '/tmp'
+  const relSlashTmp = relative(canonSlashTmp, dir)
+  if (relSlashTmp === '' || (!relSlashTmp.startsWith('..') && relSlashTmp !== '..')) {
+    throw new Error(`isolation test fixture must live outside /tmp: ${dir}`)
+  }
+  return dir
+}
+
+type PreStepListener = (
+  payload: {
+    readonly agent: Agent
+    readonly messages: UserMessage[]
+    readonly turn: number
+    readonly step: number
+    readonly signal: AbortSignal
+    readonly modelSelection: Readonly<ModelSelection>
+  },
+  next: () => Promise<PreStepDecision>,
+) => Promise<PreStepDecision>
+
+type WdAccessListener = (
+  request: {
+    readonly agent: Agent
+    readonly path: string | null
+    readonly signal: AbortSignal
+    readonly host?: DshWorkingDirectoryHost | null
+  },
+  next: () => Promise<string>,
+) => Promise<string>
+
+interface Isolation04Harness {
+  readonly ctx: Context
+  readonly rootAgent: Agent
+  readonly agents: Map<string, Agent>
+  readonly preStepListenersBySession?: never
+  readonly preStepListenerCount: () => number
+  readonly wdAccessListeners: WdAccessListener[]
+  readonly createdListeners: Array<
+    (payload: {
+      readonly agent: Agent
+      readonly source: 'startup' | 'resume'
+    }) => Promise<void> | void
+  >
+  readonly resumeCalls: string[]
+  readonly sessionDataCreateCalls: number
+  readonly agentCreateCalls: number
+  readonly createFromDataCalls: number
+  readonly registeredWritableRoots: Array<{
+    readonly sessionId: string
+    readonly directory: string
+    disposed: boolean
+  }>
+  readonly cwdBySession: Map<string, string>
+  readonly wdHostBySession: Map<string, DshWorkingDirectoryHost | undefined>
+  readonly allowedHostsBySession: Map<string, readonly DshAllowedExecHost[]>
+  readonly setSandboxMode: (sessionId: string, mode: string) => void
+  readonly ensureWorkingDirectory: (agent: Agent) => Promise<string>
+  readonly setWorkingDirectory: (
+    agent: Agent,
+    path: string,
+    host?: DshWorkingDirectoryHost | null,
+  ) => Promise<string>
+  readonly setWorkingDirectoryHost: (
+    agent: Agent,
+    host: DshWorkingDirectoryHost | null,
+  ) => Promise<void>
+  readonly runPreStep: (
+    agent: Agent,
+    step: number,
+    messages?: UserMessage[],
+  ) => Promise<PreStepDecision>
+  readonly installSessionEnvironment: (envDirs: readonly string[]) => () => void
+  readonly seedPersistedSession: (
+    id: string,
+    meta: SessionHeaderMeta,
+    persistedCwd: string,
+    events?: readonly SessionEvent[],
+  ) => void
+}
+
+function createIsolation04Harness(options: {
+  readonly repoDir: string
+  readonly omitSandboxResolve?: boolean
+  readonly omitWorkspaceRootInPolicy?: boolean
+}): Isolation04Harness {
+  const ctx = new Context()
+  const agents = new Map<string, Agent>()
+  const preStepListeners: Array<{
+    readonly targetSessionId: string | null
+    readonly listener: PreStepListener
+  }> = []
+  const wdAccessListeners: WdAccessListener[] = []
+  const createdListeners: Isolation04Harness['createdListeners'] = []
+  const resumeCalls: string[] = []
+  const registeredWritableRoots: Isolation04Harness['registeredWritableRoots'] = []
+  const cwdBySession = new Map<string, string>()
+  const wdHostBySession = new Map<string, DshWorkingDirectoryHost | undefined>()
+  const allowedHostsBySession = new Map<string, readonly DshAllowedExecHost[]>()
+  const sandboxModeBySession = new Map<string, string>()
+  const persistedSessions = new Map<
+    string,
+    {
+      readonly meta: SessionHeaderMeta
+      readonly cwd: string
+      readonly events: readonly SessionEvent[]
+    }
+  >()
+  const counters = { sessionDataCreate: 0, agentCreate: 0, createFromData: 0 }
+
+  const removeFrom = <T>(list: T[], item: T) => {
+    const idx = list.indexOf(item)
+    if (idx >= 0) list.splice(idx, 1)
+  }
+
+  const originalOn = ctx.on.bind(ctx)
+  ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
+    if (event === 'agent/created') {
+      const typed = listener as Isolation04Harness['createdListeners'][number]
+      createdListeners.push(typed)
+      return () => removeFrom(createdListeners, typed)
+    }
+    if (event === 'working-directory/access') {
+      const typed = listener as WdAccessListener
+      wdAccessListeners.push(typed)
+      return () => removeFrom(wdAccessListeners, typed)
+    }
+    if (event === 'agent/pre-step') {
+      const entry = { targetSessionId: null, listener: listener as PreStepListener }
+      preStepListeners.push(entry)
+      return () => removeFrom(preStepListeners, entry)
+    }
+    return originalOn(event as never, listener as never)
+  }) as typeof ctx.on
+
+  const runWdWaterfall = async (
+    request: {
+      readonly agent: Agent
+      readonly path: string | null
+      readonly signal: AbortSignal
+      readonly host?: DshWorkingDirectoryHost | null
+    },
+    terminal: () => Promise<string>,
+  ): Promise<string> => {
+    const snapshot = [...wdAccessListeners]
+    const invoke = (idx: number): Promise<string> => {
+      const listener = snapshot[idx]
+      if (listener === undefined) return terminal()
+      return listener(request, () => invoke(idx + 1))
+    }
+    return invoke(0)
+  }
+
+  const wdService = {
+    get: (session: Session) =>
+      cwdBySession.get(session.id) ?? session.header.cwd ?? options.repoDir,
+    host: (session: Session) => wdHostBySession.get(session.id),
+    ensure: (agent: Agent, signal = new AbortController().signal): Promise<string> =>
+      runWdWaterfall({ agent, path: null, signal }, async () => {
+        const current = wdService.get(agent.session)
+        if (existsSync(current)) return current
+        const fallback = agent.session.header.cwd ?? options.repoDir
+        cwdBySession.set(agent.id, fallback)
+        return fallback
+      }),
+    set: (
+      agent: Agent,
+      path: string,
+      signal = new AbortController().signal,
+      ...rest: [DshWorkingDirectoryHost | null] | []
+    ): Promise<string> => {
+      const hasHost = rest.length > 0
+      const host = hasHost ? rest[0] : undefined
+      return runWdWaterfall(
+        host === undefined ? { agent, path, signal } : { agent, path, signal, host },
+        async () => {
+          const previous = wdService.get(agent.session)
+          const moved = previous !== path
+          cwdBySession.set(agent.id, path)
+          if (hasHost) wdHostBySession.set(agent.id, host === null ? undefined : host)
+          else if (moved) wdHostBySession.set(agent.id, undefined)
+          return path
+        },
+      )
+    },
+    setHost: async (
+      agent: Agent,
+      host: DshWorkingDirectoryHost | null,
+      signal = new AbortController().signal,
+    ): Promise<void> => {
+      await runWdWaterfall({ agent, path: null, signal, host }, async () => {
+        wdHostBySession.set(agent.id, host === null ? undefined : host)
+        return wdService.get(agent.session)
+      })
+    },
+  }
+  ctx.provide('workingDirectory', wdService)
+
+  ctx.provide('execHostPolicy', {
+    currentHost: (session: Session): DshAllowedExecHost => {
+      const h = wdHostBySession.get(session.id)
+      return h === undefined ? { kind: 'local' } : { kind: 'exec-host', id: h.id, cwd: h.cwd }
+    },
+    allowedHosts: (session: Session): readonly DshAllowedExecHost[] =>
+      allowedHostsBySession.get(session.id) ?? [{ kind: 'local' }],
+    setAllowedHosts: (session: Session, hosts: readonly DshAllowedExecHost[]) => {
+      allowedHostsBySession.set(session.id, [...hosts])
+    },
+    canSwitchHosts: (session: Session) => (allowedHostsBySession.get(session.id)?.length ?? 1) > 1,
+  })
+
+  const sandboxPolicyService: Record<string, unknown> = {
+    defaultMode: 'workspace-write',
+    overrideOf: (session: Session) => sandboxModeBySession.get(session.id),
+    registerWritableRoot: (session: Session, directory: string) => {
+      const entry = { sessionId: session.id, directory, disposed: false }
+      registeredWritableRoots.push(entry)
+      return () => {
+        entry.disposed = true
+      }
+    },
+  }
+  if (!options.omitSandboxResolve) {
+    sandboxPolicyService['resolve'] = (req?: { readonly session?: Session }) => {
+      const s = req?.session
+      const mode =
+        (s !== undefined ? sandboxModeBySession.get(s.id) : undefined) ?? 'workspace-write'
+      const workspaceRoot =
+        s !== undefined
+          ? (cwdBySession.get(s.id) ?? s.header.cwd ?? options.repoDir)
+          : options.repoDir
+      const activeExtra =
+        s === undefined
+          ? []
+          : registeredWritableRoots
+              .filter((item) => !item.disposed && item.sessionId === s.id)
+              .map((item) => item.directory)
+      return {
+        mode,
+        ...(options.omitWorkspaceRootInPolicy ? {} : { workspaceRoot }),
+        ...(activeExtra.length > 0 ? { additionalWritableRoots: activeExtra } : {}),
+      }
+    }
+  }
+  ctx.provide('sandboxPolicy', sandboxPolicyService)
+
+  ctx.provide('approval', {
+    overrideOf: (session: Session) => {
+      const ev = session
+        .snapshotEvents()
+        .findLast((item) => (item.type as string) === 'approval/policy')
+      return (ev?.data as { readonly policy?: string } | undefined)?.policy
+    },
+  })
+
+  const makeAgent = (
+    id: SessionId,
+    meta: SessionHeaderMeta | undefined,
+    initialEvents: readonly SessionEvent[] = [],
+  ): Agent => {
+    const events: SessionEvent[] = [...initialEvents]
+    const header = buildSessionHeader(id, meta)
+    let currentSelection: ModelSelection = { provider: 'mock', model: 'mock-fast' }
+    if (header.cwd !== undefined && !cwdBySession.has(id)) {
+      cwdBySession.set(id, header.cwd)
+    }
+
+    const session = {
+      id,
+      header,
+      inheritedEventCount: SessionLogOffset(initialEvents.length),
+      get seq() {
+        return SessionLogOffset(events.length)
+      },
+      snapshotEvents: () => Object.freeze([...events]),
+      eventAt: (seq: SessionSeq) => events[Number(seq)],
+      append: (type: string, data: unknown) => {
+        const ev = { type, seq: events.length, time: Date.now(), data } as unknown as SessionEvent
+        events.push(ev)
+        if (type === 'sandbox/mode') {
+          const mode = (data as { readonly mode?: string }).mode
+          if (typeof mode === 'string') sandboxModeBySession.set(id, mode)
+        }
+        return ev.seq
+      },
+    } as unknown as Session
+
+    const agentCtx = {
+      get: (key: string): unknown => ctx.get(key) as unknown,
+      reflect: { get: (key: string): unknown => ctx.reflect.get(key) as unknown },
+      on: (event: string, listener: (...args: never[]) => unknown) => {
+        if (event === 'agent/pre-step') {
+          const entry = { targetSessionId: id, listener: listener as PreStepListener }
+          preStepListeners.push(entry)
+          return () => removeFrom(preStepListeners, entry)
+        }
+        return ctx.on(event as never, listener as never)
+      },
+      tools: { register: () => () => undefined, restrict: () => () => undefined },
+      systemPrompt: { getSectionOrder: () => 600, section: () => () => undefined },
+    }
+    return {
+      id,
+      status: 'idle' as const,
+      session,
+      options: { provider: 'mock', model: 'mock-fast' },
+      ctx: agentCtx as unknown as Context,
+      model: {
+        current: () => currentSelection,
+        select: (selection: Readonly<ModelSelection>) => {
+          currentSelection = { ...selection }
+        },
+      },
+      inbox: { clear: () => undefined },
+      cancel: vi.fn(),
+      whenIdle: async () => undefined,
+      followup: () => undefined,
+      steer: () => undefined,
+      inject: () => undefined,
+    } as unknown as Agent
+  }
+
+  ctx.provide('sessionData', {
+    create: async (
+      id: SessionId,
+      meta?: SessionHeaderMeta,
+      createOptions?: DshSessionDataCreateOptions,
+    ) => {
+      counters.sessionDataCreate += 1
+      createOptions?.signal?.throwIfAborted()
+      const header = buildSessionHeader(id, meta)
+      const events = [...(createOptions?.seed ?? [])]
+      return {
+        header,
+        inheritedEventCount: createOptions?.inheritedEventCount ?? SessionLogOffset(0),
+        events,
+        close: async () => undefined,
+      }
+    },
+  })
+
+  ctx.provide('agents', {
+    get: (id: SessionId) => agents.get(id),
+    list: () => [...agents.values()],
+    create: async (opts: Record<string, unknown> = {}) => {
+      counters.agentCreate += 1
+      const id = (opts['sessionId'] as SessionId | undefined) ?? ('gen' as SessionId)
+      const meta = opts['meta'] as SessionHeaderMeta | undefined
+      const agent = makeAgent(id, meta)
+      const setup = opts['setup'] as
+        ((childCtx: Context, childAgent: Agent) => Promise<void> | void) | undefined
+      await setup?.(agent.ctx, agent)
+      agents.set(id, agent)
+      try {
+        for (const listener of [...createdListeners]) {
+          await listener({ agent, source: 'startup' })
+        }
+      } catch (error) {
+        agents.delete(id)
+        throw error
+      }
+      return {
+        agent,
+        dispose: async () => {
+          agents.delete(id)
+        },
+      }
+    },
+    createFromData: async (
+      data: DshWritableSessionData & { readonly events?: readonly SessionEvent[] },
+      opts?: Record<string, unknown>,
+    ) => {
+      counters.createFromData += 1
+      const agent = makeAgent(data.header.id, data.header, data.events ?? [])
+      const setup = opts?.['setup'] as
+        ((childCtx: Context, childAgent: Agent) => Promise<void> | void) | undefined
+      try {
+        await setup?.(agent.ctx, agent)
+        agents.set(agent.id, agent)
+        for (const listener of [...createdListeners]) {
+          await listener({ agent, source: 'startup' })
+        }
+      } catch (error) {
+        agents.delete(agent.id)
+        await data.close()
+        throw error
+      }
+      return {
+        agent,
+        dispose: async () => {
+          agents.delete(agent.id)
+          await data.close()
+        },
+      }
+    },
+    resume: async (opts: {
+      readonly resumeSessionId: SessionId
+      readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+    }) => {
+      resumeCalls.push(opts.resumeSessionId)
+      const persisted = persistedSessions.get(opts.resumeSessionId)
+      if (persisted === undefined) {
+        throw new Error(`persisted session ${opts.resumeSessionId} not found`)
+      }
+      cwdBySession.set(opts.resumeSessionId, persisted.cwd)
+      const agent = makeAgent(opts.resumeSessionId, persisted.meta, persisted.events)
+      await opts.setup?.(agent.ctx, agent)
+      agents.set(opts.resumeSessionId, agent)
+      try {
+        for (const listener of [...createdListeners]) {
+          await listener({ agent, source: 'resume' })
+        }
+      } catch (error) {
+        agents.delete(opts.resumeSessionId)
+        throw error
+      }
+      return {
+        agent,
+        dispose: async () => {
+          agents.delete(opts.resumeSessionId)
+        },
+      }
+    },
+  })
+
+  const rootAgent = makeAgent('root-iso' as SessionId, { cwd: options.repoDir })
+  agents.set(rootAgent.id, rootAgent)
+
+  const runPreStep = async (
+    agent: Agent,
+    step: number,
+    messages: UserMessage[] = [
+      createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }),
+    ],
+  ): Promise<PreStepDecision> => {
+    const signal = new AbortController().signal
+    const modelSelection: ModelSelection = { provider: 'mock', model: 'mock-fast' }
+    const combined = preStepListeners
+      .filter((entry) => entry.targetSessionId === null || entry.targetSessionId === agent.id)
+      .map((entry) => entry.listener)
+    const invoke = (idx: number): Promise<PreStepDecision> => {
+      const listener = combined[idx]
+      if (listener === undefined) {
+        return Promise.resolve({ kind: 'enter', messages })
+      }
+      return listener({ agent, messages, turn: 1, step, signal, modelSelection }, () =>
+        invoke(idx + 1),
+      )
+    }
+    return invoke(0)
+  }
+
+  const installSessionEnvironment = (envDirs: readonly string[]): (() => void) => {
+    const refresh = (agent: Agent, turnStart: boolean) => {
+      const hasEnv = agent.session
+        .snapshotEvents()
+        .some((ev) => (ev.type as string) === 'environment/change')
+      if (!hasEnv && !turnStart) return
+      if (!hasEnv && turnStart) {
+        ;(agent.session as unknown as { append(t: string, d: unknown): void }).append(
+          'environment/change',
+          { id: 'env-test' },
+        )
+      }
+      const headerCwd = agent.session.header.cwd
+      const otherDirs = envDirs.filter((dir) => {
+        if (headerCwd === undefined) return true
+        try {
+          return realpathSync.native(dir) !== realpathSync.native(headerCwd)
+        } catch {
+          return dir !== headerCwd
+        }
+      })
+      const policy = ctx.get('sandboxPolicy') as
+        { readonly registerWritableRoot?: (s: Session, d: string) => () => void } | undefined
+      for (const dir of otherDirs) {
+        policy?.registerWritableRoot?.(agent.session, dir)
+      }
+    }
+    const d1 = ctx.on(
+      'agent/created' as never,
+      (({ agent }: { readonly agent: Agent }) => {
+        refresh(agent, false)
+      }) as never,
+    )
+    const d2 = ctx.on(
+      'agent/pre-step' as never,
+      (async (
+        { agent, step }: { readonly agent: Agent; readonly step: number },
+        next: () => Promise<PreStepDecision>,
+      ) => {
+        refresh(agent, step === 1)
+        return await next()
+      }) as never,
+    )
+    return () => {
+      d1()
+      d2()
+    }
+  }
+
+  return {
+    ctx,
+    rootAgent,
+    agents,
+    preStepListenerCount: () => preStepListeners.length,
+    wdAccessListeners,
+    createdListeners,
+    resumeCalls,
+    get sessionDataCreateCalls() {
+      return counters.sessionDataCreate
+    },
+    get agentCreateCalls() {
+      return counters.agentCreate
+    },
+    get createFromDataCalls() {
+      return counters.createFromData
+    },
+    registeredWritableRoots,
+    cwdBySession,
+    wdHostBySession,
+    allowedHostsBySession,
+    setSandboxMode: (sessionId, mode) => sandboxModeBySession.set(sessionId, mode),
+    ensureWorkingDirectory: (agent) => wdService.ensure(agent),
+    setWorkingDirectory: (agent, path, host) =>
+      host === undefined ? wdService.set(agent, path) : wdService.set(agent, path, undefined, host),
+    setWorkingDirectoryHost: (agent, host) => wdService.setHost(agent, host),
+    runPreStep,
+    installSessionEnvironment,
+    seedPersistedSession: (id, meta, persistedCwd, events = []) => {
+      persistedSessions.set(id, { meta, cwd: persistedCwd, events })
+    },
+  }
+}
+
+function makeClosedTurnEvents(withEnvironmentChange = false): SessionEvent[] {
+  const base: SessionEvent[] = []
+  if (withEnvironmentChange) {
+    base.push({
+      type: 'environment/change',
+      seq: SessionSeq(0),
+      time: 1_700_000_000_000,
+      data: { id: 'env-multi' },
+    } as unknown as SessionEvent)
+  }
+  const off = base.length
+  base.push(
+    { type: 'turn/start', seq: SessionSeq(off), time: 1_700_000_000_001, data: { turn: 1 } },
+    {
+      type: 'step/start',
+      seq: SessionSeq(off + 1),
+      time: 1_700_000_000_002,
+      data: { turn: 1, step: 1 },
+    },
+    {
+      type: 'user/message',
+      seq: SessionSeq(off + 2),
+      time: 1_700_000_000_003,
+      data: createUserMessage({
+        content: [{ type: 'text', text: 'work' }],
+        source: { kind: 'user' },
+      }),
+      surfaceOp: 'append',
+    },
+    {
+      type: 'assistant/message',
+      seq: SessionSeq(off + 3),
+      time: 1_700_000_000_004,
+      data: {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'done' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      surfaceOp: 'append',
+    },
+    {
+      type: 'step/end',
+      seq: SessionSeq(off + 4),
+      time: 1_700_000_000_005,
+      data: { turn: 1, step: 1 },
+    },
+    {
+      type: 'turn/end',
+      seq: SessionSeq(off + 5),
+      time: 1_700_000_000_006,
+      data: { turn: 1, reason: { kind: 'completed' } },
+    },
+  )
+  return base
+}
+
+function makeWorkerRecord(
+  name: string,
+  sessionId: string,
+  workspaces: readonly WorkspaceDescriptor[],
+): SwarmMemberRecord {
+  const now = new Date().toISOString()
+  return {
+    name,
+    conversation_id: sessionId,
+    dsh_session_id: sessionId,
+    model: 'mock-fast',
+    role: 'worker',
+    wake_mode: 'mentions',
+    wait_since: 0,
+    last_read_seq: 0,
+    last_nudged_seq: 0,
+    last_park_blocked_seq: 0,
+    killed: false,
+    added_by: 'coordinator',
+    channels: [],
+    desired_state: 'idle',
+    desired_model: 'mock-fast',
+    applied_model: 'mock-fast',
+    phase: 'waiting',
+    status: 'stopped',
+    paused: false,
+    finished: false,
+    fork_of: null,
+    workspace: workspaces[0] ?? null,
+    ...(workspaces.length > 1 ? { workspaces } : {}),
+    boardToolsUnlocked: true,
+    step_count: 0,
+    created_at: now,
+    updated_at: now,
+  }
+}
+
+describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immunity, and resume (EXP-1..EXP-8)', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
+  })
+
+  it('uses native header.cwd + explicit local workingDirectory.set so single-dir session-environment never leaks repo, and supports multi-workspace owned grants (noting Windows windows-acl file-tool-only scope) (EXP-1, EXP-2)', async () => {
+    const base = createRepoScratchDir('dsh04-iso-exp12-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const wt1 = join(base, 'wt1')
+    const wt2 = join(base, 'wt2')
+    for (const d of [repo, wt1, wt2]) mkdirSync(d, { recursive: true })
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    harness.installSessionEnvironment([repo])
+    const provider = createDsh04RuntimeProvider()
+    const onTurnError = vi.fn(async () => undefined)
+    const runtime: DshAdapterRuntime = {
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    try {
+      const ws1: WorkspaceDescriptor = { kind: 'share', path: wt1, owned: true }
+      const ws2: WorkspaceDescriptor = { kind: 'share', path: wt2, owned: true }
+      const spec: CreateMemberSpec = {
+        name: 'multi-worker',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'isolated multi-workspace work',
+        systemPrompt: 'prompt',
+        workspace: ws1,
+        workspaces: [ws1, ws2],
+        addedBy: 'coordinator',
+        forkFrom: null,
+      }
+      const binding = await adapter.createMember(spec)
+      const worker = harness.agents.get(binding.dshSessionId!)!
+      expect(worker.session.header.cwd).toBe(repo)
+      expect(harness.cwdBySession.get(worker.id)).toBe(wt1)
+      expect(harness.wdHostBySession.get(worker.id)).toBeUndefined()
+
+      const preStep = await harness.runPreStep(worker, 1)
+      expect(preStep.kind).toBe('enter')
+      const policy = (
+        harness.ctx.get('sandboxPolicy') as {
+          readonly resolve: (r: { readonly session: Session }) => {
+            readonly workspaceRoot: string
+            readonly additionalWritableRoots?: readonly string[]
+          }
+        }
+      ).resolve({ session: worker.session })
+      expect(policy.workspaceRoot).toBe(wt1)
+      expect(policy.additionalWritableRoots).toEqual([wt2])
+      expect(policy.additionalWritableRoots).not.toContain(repo)
+      expect(onTurnError).not.toHaveBeenCalled()
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('catches multi-dir session-environment sibling grants post-next() in agent/pre-step AND post-create on Fork under BOTH plugin load orders (EXP-3)', async () => {
+    for (const loadOrder of ['swarm-before-env', 'swarm-after-env'] as const) {
+      const base = createRepoScratchDir(`dsh04-iso-exp3-${loadOrder}-`)
+      dirs.push(base)
+      const repo = join(base, 'repo')
+      const sibling = join(base, 'sibling')
+      const wtCold = join(base, 'wt-cold')
+      const wtFork = join(base, 'wt-fork')
+      for (const d of [repo, sibling, wtCold, wtFork]) mkdirSync(d, { recursive: true })
+
+      const harness = createIsolation04Harness({ repoDir: repo })
+      const provider = createDsh04RuntimeProvider()
+      const onTurnError = vi.fn(async () => undefined)
+      const runtime: DshAdapterRuntime = {
+        resolveMember: () => null,
+        assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+        recordLastTurnEnd: () => undefined,
+        onTurnStart: () => undefined,
+        onTurnStopping: async () => undefined,
+        onTurnError,
+        onTurnAborted: () => undefined,
+        executeTool: async () => {
+          throw new Error('unused')
+        },
+      }
+
+      if (loadOrder === 'swarm-after-env') {
+        harness.installSessionEnvironment([repo, sibling])
+      }
+      const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+
+      try {
+        const coldBinding = await adapter.createMember({
+          name: 'cold-worker',
+          role: 'worker',
+          selection: { provider: 'mock', model: 'mock-fast' },
+          brief: 'cold task',
+          systemPrompt: 'prompt',
+          workspace: { kind: 'share', path: wtCold, owned: true },
+          addedBy: 'coordinator',
+          forkFrom: null,
+        })
+        if (loadOrder === 'swarm-before-env') {
+          harness.installSessionEnvironment([repo, sibling])
+        }
+        const coldWorker = harness.agents.get(coldBinding.dshSessionId!)!
+        const step1 = await harness.runPreStep(coldWorker, 1)
+        expect(step1.kind, loadOrder).toBe('reject')
+        expect((step1 as { readonly reason?: string }).reason, loadOrder).toMatch(
+          /additionalWritableRoot|outside assigned/i,
+        )
+        expect(onTurnError, loadOrder).toHaveBeenCalledTimes(1)
+
+        const rootStep1 = await harness.runPreStep(harness.rootAgent, 1)
+        expect(rootStep1.kind, `${loadOrder} coordinator unaffected`).toBe('enter')
+
+        const forkEvents = makeClosedTurnEvents(true)
+        await expect(
+          provider.createMemberSession({
+            ctx: harness.ctx,
+            rootAgent: harness.rootAgent,
+            parentAgent: harness.rootAgent,
+            delegatingParent: harness.rootAgent,
+            childId: `fork-multi-${loadOrder}` as SessionId,
+            dshSubagentName: 'fork-multi',
+            spec: {
+              name: 'fork-multi',
+              role: 'worker',
+              selection: { provider: 'mock', model: 'mock-fast' },
+              brief: 'fork task',
+              systemPrompt: 'prompt',
+              workspace: { kind: 'share', path: wtFork, owned: true },
+              addedBy: 'coordinator',
+              forkFrom: null,
+            },
+            seed: {
+              sourceName: 'coordinator',
+              sourceSessionId: harness.rootAgent.id,
+              events: forkEvents,
+              inheritedEventCount: forkEvents.length,
+              parentEndSeq: forkEvents.length,
+              repaired: false,
+            },
+            initialTurnViaSubagent: false,
+          }),
+        ).rejects.toThrow(/additionalWritableRoot|outside assigned/i)
+        expect(harness.agents.has(`fork-multi-${loadOrder}`), loadOrder).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    }
+  })
+
+  it('blocks deleted-worktree fallback to header.cwd, out-of-bounds moves, symlink escapes, danger-full-access, and unprovable boundaries (EXP-4b, EXP-6)', async () => {
+    const base = createRepoScratchDir('dsh04-iso-exp46-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const wt = join(base, 'wt')
+    const wtLink = join(base, 'wt-link')
+    for (const d of [repo, wt]) mkdirSync(d, { recursive: true })
+    symlinkSync(repo, wtLink)
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    const provider = createDsh04RuntimeProvider()
+    const onTurnError = vi.fn(async () => undefined)
+    const runtime: DshAdapterRuntime = {
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    try {
+      await expect(
+        adapter.createMember({
+          name: 'symlink-worker',
+          role: 'worker',
+          selection: { provider: 'mock', model: 'mock-fast' },
+          brief: 'symlinked root',
+          systemPrompt: 'prompt',
+          workspace: { kind: 'share', path: wtLink, owned: true },
+          addedBy: 'coordinator',
+          forkFrom: null,
+        }),
+      ).rejects.toThrow(/symbolic link/i)
+
+      const binding = await adapter.createMember({
+        name: 'guarded-worker',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'work',
+        systemPrompt: 'prompt',
+        workspace: { kind: 'share', path: wt, owned: true },
+        addedBy: 'coordinator',
+        forkFrom: null,
+      })
+      const worker = harness.agents.get(binding.dshSessionId!)!
+      expect(harness.wdAccessListeners).toHaveLength(1)
+
+      await expect(harness.setWorkingDirectory(worker, repo)).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(harness.setWorkingDirectory(worker, '../repo')).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(harness.setWorkingDirectory(worker, wtLink)).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(
+        harness.setWorkingDirectoryHost(worker, { id: 'remote-1', cwd: '/remote/app' }),
+      ).rejects.toThrow(/remote execution host/i)
+
+      harness.setSandboxMode(worker.id, 'danger-full-access')
+      const dfaDecision = await harness.runPreStep(worker, 1)
+      expect(dfaDecision.kind).toBe('reject')
+      expect((dfaDecision as { readonly reason?: string }).reason).toMatch(/danger-full-access/i)
+      harness.setSandboxMode(worker.id, 'workspace-write')
+
+      const escapeLink = join(wt, 'escape-link')
+      symlinkSync(repo, escapeLink)
+      const disposeBadGrant = (
+        harness.ctx.get('sandboxPolicy') as {
+          readonly registerWritableRoot: (s: Session, d: string) => () => void
+        }
+      ).registerWritableRoot(worker.session, escapeLink)
+      const symDecision = await harness.runPreStep(worker, 1)
+      expect(symDecision.kind).toBe('reject')
+      expect((symDecision as { readonly reason?: string }).reason).toMatch(/symbolic link/i)
+      disposeBadGrant()
+
+      rmSync(wt, { recursive: true, force: true })
+      await expect(harness.ensureWorkingDirectory(worker)).rejects.toThrow(/refusing fallback/i)
+      expect(harness.cwdBySession.get(worker.id)).toBe(wt)
+
+      const missingDecision = await harness.runPreStep(worker, 1)
+      expect(missingDecision.kind).toBe('reject')
+      expect((missingDecision as { readonly reason?: string }).reason).toMatch(
+        /does not exist|missing/i,
+      )
+
+      symlinkSync(repo, wt)
+      const swappedDecision = await harness.runPreStep(worker, 1)
+      expect(swappedDecision.kind).toBe('reject')
+      expect((swappedDecision as { readonly reason?: string }).reason).toMatch(/symbolic link/i)
+    } finally {
+      adapter.dispose()
+    }
+    expect(harness.wdAccessListeners).toHaveLength(0)
+
+    const unprovableWt = join(base, 'wt-unprovable')
+    mkdirSync(unprovableWt, { recursive: true })
+    const unprovableHarness = createIsolation04Harness({
+      repoDir: repo,
+      omitSandboxResolve: true,
+    })
+    await expect(
+      provider.createMemberSession({
+        ctx: unprovableHarness.ctx,
+        rootAgent: unprovableHarness.rootAgent,
+        parentAgent: unprovableHarness.rootAgent,
+        delegatingParent: unprovableHarness.rootAgent,
+        childId: 'unprovable-child' as SessionId,
+        dshSubagentName: 'unprovable',
+        spec: {
+          name: 'unprovable',
+          role: 'worker',
+          selection: { provider: 'mock', model: 'mock-fast' },
+          brief: 'work',
+          systemPrompt: 'prompt',
+          workspace: { kind: 'share', path: unprovableWt, owned: true },
+          addedBy: 'coordinator',
+          forkFrom: null,
+        },
+        seed: null,
+        initialTurnViaSubagent: false,
+      }),
+    ).rejects.toThrow(/sandboxPolicy\.resolve/i)
+  })
+
+  it('resumes existing members via agents.resume without recreating from seed, re-registers runtime-only extra owned roots, and rejects deleted worktrees without resurrecting them (EXP-8)', async () => {
+    const base = createRepoScratchDir('dsh04-iso-exp8-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const wt1 = join(base, 'wt1')
+    const wt2 = join(base, 'wt2')
+    for (const d of [repo, wt1, wt2]) mkdirSync(d, { recursive: true })
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    const provider = createDsh04RuntimeProvider()
+    const ws1: WorkspaceDescriptor = { kind: 'share', path: wt1, owned: true }
+    const ws2: WorkspaceDescriptor = { kind: 'share', path: wt2, owned: true }
+    const member = makeWorkerRecord('alpha', 'legacy-03-session', [ws1, ws2])
+    harness.seedPersistedSession(
+      'legacy-03-session',
+      { cwd: repo, parentSession: harness.rootAgent.id, origin: 'subagent', delegationDepth: 1 },
+      wt1,
+      makeClosedTurnEvents(false),
+    )
+
+    const runtime: DshAdapterRuntime = {
+      resolveMember: (name) => (name === 'alpha' ? member : null),
+      resolveMemberBySessionId: (id) => (id === 'legacy-03-session' ? member : null),
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    try {
+      await adapter.deliverTurn(member, {
+        kind: 'wake',
+        reason: 'board_post',
+        text: 'resume work',
+        messages: [],
+        triggerSeq: 1,
+        seqs: [1],
+      })
+      expect(harness.resumeCalls).toEqual(['legacy-03-session'])
+      expect(harness.sessionDataCreateCalls).toBe(0)
+      expect(harness.agentCreateCalls).toBe(0)
+      expect(harness.createFromDataCalls).toBe(0)
+      expect(harness.wdAccessListeners).toHaveLength(1)
+
+      const activeRoots = harness.registeredWritableRoots
+        .filter((r) => !r.disposed && r.sessionId === 'legacy-03-session')
+        .map((r) => r.directory)
+      expect(activeRoots).toEqual([wt2])
+
+      const resumedAgent = harness.agents.get('legacy-03-session')!
+      expect((await harness.runPreStep(resumedAgent, 1)).kind).toBe('enter')
+    } finally {
+      adapter.dispose()
+    }
+    expect(harness.wdAccessListeners).toHaveLength(0)
+
+    rmSync(wt1, { recursive: true, force: true })
+    await expect(
+      provider.resumeMemberSession({
+        ctx: harness.ctx,
+        rootAgent: harness.rootAgent,
+        referenceParent: harness.rootAgent,
+        member,
+        sessionId: 'legacy-03-session' as SessionId,
+      }),
+    ).rejects.toThrow(/does not exist|unreadable/i)
+    expect(existsSync(wt1)).toBe(false)
+  })
+})

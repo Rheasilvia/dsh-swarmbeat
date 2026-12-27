@@ -16,7 +16,7 @@ import {
   type requireDshAgents,
   type requireDshSubagents,
 } from '@host/compat'
-import type { canonicalizePath, errorMessage, isSamePath } from '@host/platform'
+import type { canonicalizePath, errorMessage, isPathWithin, isSamePath } from '@host/platform'
 import type { applyDshModelSelection, toDshSelection } from './spawn/catalog.ts'
 
 export const DSH_RUNTIME_PROVIDER_SERVICE = 'agySwarmRuntime' as const
@@ -40,6 +40,7 @@ export interface DshCreateMemberSessionInput {
   readonly spec: CreateMemberSpec
   readonly seed: DshMemberSeedInput | null
   readonly initialTurnViaSubagent: boolean
+  readonly signal?: AbortSignal
 }
 
 export interface DshCreatedMemberSession {
@@ -54,6 +55,7 @@ export interface DshResumeMemberSessionInput {
   readonly referenceParent: Agent
   readonly member: SwarmMemberRecord
   readonly sessionId: SessionId
+  readonly signal?: AbortSignal
 }
 
 export interface DshResumedMemberSession {
@@ -114,10 +116,12 @@ export interface DshProviderToolkit {
   readonly requireDshSubagents: typeof requireDshSubagents
   readonly canonicalizePath: typeof canonicalizePath
   readonly errorMessage: typeof errorMessage
+  readonly isPathWithin: typeof isPathWithin
   readonly isSamePath: typeof isSamePath
   readonly isVerifierMember: typeof isVerifierMember
   readonly memberWorkspacesOf: typeof memberWorkspacesOf
   readonly createForkBoundaryError: (message: string, cause?: unknown) => Error
+  readonly createInvalidRequestError: (message: string, cause?: unknown) => Error
   readonly assertValidMemberSeed: (seed: DshMemberSeedInput) => void
   readonly applyDshModelSelection: typeof applyDshModelSelection
   readonly toDshSelection: typeof toDshSelection
