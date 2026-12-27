@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { view } from '../web/scenario.ts'
+import { desktopBoot, waitForDesktopBoot } from './boot.ts'
 import type { runtime } from './runtime.ts'
 import {
   buildStreamCaptureInitScript,
@@ -110,10 +111,7 @@ export class Desktop {
     await page.waitForURL('dsh-app://app/')
     await page.evaluate(captureScript)
     const { button } = view(page)
-    const plugins = page
-      .getByRole('navigation', { name: 'Global panels' })
-      .getByRole('button', { name: 'Plugins' })
-    await plugins.waitFor({ timeout: 45000 })
+    await waitForDesktopBoot(desktopBoot(page))
     if (
       await button('Close')
         .waitFor({ timeout: 900 })
