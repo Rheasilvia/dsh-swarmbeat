@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { view } from '../web/scenario.ts'
+import { handlePreviewNotice } from '../web/scenario.ts'
 import { desktopBoot, waitForDesktopBoot } from './boot.ts'
 import type { runtime } from './runtime.ts'
 import {
@@ -57,9 +57,7 @@ export class Desktop {
     const page = context.pages()[0] ?? (await context.waitForEvent('page'))
     this.page = page
     page.setDefaultTimeout(15000)
-    await page.addLocatorHandler(view(page).button('Continue'), async (notice) => {
-      await notice.click()
-    })
+    await handlePreviewNotice(page)
     page.on('pageerror', (e) => this.errors.push(e.name))
     await page.exposeFunction(STREAM_CAPTURE_BINDING, (raw: unknown) => {
       const parsed = CapturedStreamRecordSchema.safeParse(raw)
@@ -110,17 +108,7 @@ export class Desktop {
     })
     await page.waitForURL('dsh-app://app/')
     await page.evaluate(captureScript)
-    const { button } = view(page)
     await waitForDesktopBoot(desktopBoot(page))
-    if (
-      await button('Close')
-        .waitFor({ timeout: 900 })
-        .then(
-          () => true,
-          () => false,
-        )
-    )
-      await button('Close').click()
     return page
   }
 

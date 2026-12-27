@@ -36,6 +36,14 @@ async function checkCommandPill(page: Page) {
   assert(Math.abs(command.baseline - body.baseline) < 1, 'Misaligned /swarmit baseline')
 }
 
+export async function handlePreviewNotice(page: Page) {
+  const notice = page.getByRole('dialog', { name: 'Preview Notice', exact: true })
+  const proceed = notice.getByRole('button', { name: 'Continue', exact: true })
+  await page.addLocatorHandler(proceed, async (button) => {
+    await button.click()
+  })
+}
+
 export function view(page: Page) {
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const input = page.locator('[data-composer-input][contenteditable="true"]').first()

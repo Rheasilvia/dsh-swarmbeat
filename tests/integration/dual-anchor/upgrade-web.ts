@@ -8,7 +8,7 @@ import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
 import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../environment.ts'
 import { listen } from '../web/provider.ts'
-import { history, review, startReview, view } from '../web/scenario.ts'
+import { handlePreviewNotice, history, review, startReview, view } from '../web/scenario.ts'
 import type { AnchorTarget, CheckRecord } from './types.ts'
 
 async function stopChild(child: ChildProcess | undefined): Promise<void> {
@@ -154,9 +154,7 @@ export async function runWebUpgradeCheck(options: {
     })
     const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 1570, height: 920 } })
     tab.setDefaultTimeout(15000)
-    await tab.addLocatorHandler(view(tab).button('Continue'), async (notice) => {
-      await notice.click()
-    })
+    await handlePreviewNotice(tab)
 
     const errors: string[] = []
     tab.on('pageerror', (e) => errors.push(e.name))
