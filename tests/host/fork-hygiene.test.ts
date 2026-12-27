@@ -631,6 +631,104 @@ describe('fork repair metadata fidelity and strict boundary validation', () => {
     expect(unregistered).toHaveLength(3)
     adapter.dispose()
   })
+
+  it('forks unloaded waiting members through read-only persistence while keeping active sourceState and rejecting unloaded working or stopping members', async () => {
+    const ctx = new Context()
+    const root = makeLiveAgent('sess-root', makeOrdinaryClosedTurnEvents())
+    const persistedEvents = makeOrdinaryClosedTurnEvents()
+    const openCalls: Array<{ readonly id: string; readonly access: string }> = []
+    let closeCalls = 0
+    ctx.provide('agents', {
+      get: (id: string) => (id === 'sess-root' ? root.agent : undefined),
+    })
+    ctx.provide('sessionPersistence', {
+      open: async (id: string, access: string) => {
+        openCalls.push({ id, access })
+        return {
+          header: { id },
+          read: async () => ({ events: persistedEvents }),
+          close: async () => {
+            closeCalls += 1
+          },
+        }
+      },
+    })
+    const recorder = createRecordingProvider()
+    const adapter = new DshAgentAdapter(ctx, root.agent, { provider: recorder.provider })
+
+    const unloadedWaiting = makeSourceMember('cold-w', 'sess-cold-waiting', {
+      role: 'worker',
+      status: 'waiting',
+      desired_state: 'waiting',
+      dsh_last_turn_end: 5,
+    })
+    const cursor = adapter.captureForkCursor(unloadedWaiting)
+    expect(cursor).toEqual({
+      ok: true,
+      value: {
+        sourceName: 'cold-w',
+        sourceSessionId: 'sess-cold-waiting',
+        exclusiveOffset: null,
+        requiredTurnEnd: 5,
+        sourceState: 'active',
+      },
+    })
+    if (cursor.ok) {
+      const snapshot = await adapter.prepareForkSnapshot(cursor.value)
+      expect(snapshot.ok).toBe(true)
+      if (snapshot.ok) {
+        expect(snapshot.value.sourceState).toBe('active')
+        expect(snapshot.value.inheritedEventCount).toBe(6)
+        expect(snapshot.value.repaired).toBe(false)
+      }
+    }
+    expect(openCalls).toEqual([{ id: 'sess-cold-waiting', access: 'read' }])
+    expect(closeCalls).toBe(1)
+
+    const laggingWaiting = makeSourceMember('lag-w', 'sess-cold-waiting', {
+      role: 'worker',
+      status: 'waiting',
+      desired_state: 'waiting',
+      dsh_last_turn_end: 9,
+    })
+    const lagCursor = adapter.captureForkCursor(laggingWaiting)
+    expect(lagCursor.ok).toBe(true)
+    if (lagCursor.ok) {
+      expect(await adapter.prepareForkSnapshot(lagCursor.value)).toMatchObject({
+        ok: false,
+        code: 'source_unavailable',
+      })
+    }
+
+    const unloadedWorking = makeSourceMember('work-w', 'sess-unloaded-working', {
+      role: 'worker',
+      status: 'working',
+      desired_state: 'working',
+    })
+    expect(adapter.captureForkCursor(unloadedWorking)).toMatchObject({
+      ok: false,
+      code: 'source_unavailable',
+    })
+
+    const stoppingPause = makeSourceMember('pause-w', 'sess-stopping-pause', {
+      role: 'worker',
+      status: 'waiting',
+      desired_state: 'waiting',
+      manual_pause: {
+        id: 'pause-req-1',
+        session: 'sess-stopping-pause',
+        turn: 1,
+        state: 'stopping',
+        brief: 'pause',
+      },
+    })
+    expect(adapter.captureForkCursor(stoppingPause)).toMatchObject({
+      ok: false,
+      code: 'source_unavailable',
+    })
+
+    adapter.dispose()
+  })
 })
 
 function makeMutableSession(

@@ -2,6 +2,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionLogOffset, SessionMessageProjection } from '@deepseek-ai/dsh-session'
 import {
   deriveForkSourceState,
+  deriveMemberState,
   isMemberStarting,
   type ForkSourceState,
   type SwarmMemberRecord,
@@ -29,6 +30,27 @@ function failUnavailable(sourceName: string, detail: string): ForkBoundaryResult
   }
 }
 
+function capturePersistedForkCursor(
+  source: SwarmMemberRecord,
+  sourceSessionId: string,
+  sourceState: ForkSourceState,
+): ForkBoundaryResult<CapturedForkCursor> {
+  const turnEnd = source.dsh_last_turn_end
+  if (turnEnd !== undefined && (!Number.isSafeInteger(turnEnd) || turnEnd < 0)) {
+    return failUnavailable(source.name, 'invalid recorded turn boundary')
+  }
+  return {
+    ok: true,
+    value: {
+      sourceName: source.name,
+      sourceSessionId,
+      exclusiveOffset: null,
+      ...(turnEnd !== undefined ? { requiredTurnEnd: turnEnd } : {}),
+      sourceState,
+    },
+  }
+}
+
 export function captureDshForkCursor(
   deps: {
     readonly compat: Pick<ForkCompat, 'findLiveAgent'>
@@ -49,23 +71,13 @@ export function captureDshForkCursor(
   }
   const sourceState = deriveForkSourceState(source)
   if (sourceState !== 'active') {
-    const turnEnd = source.dsh_last_turn_end
-    if (turnEnd !== undefined && (!Number.isSafeInteger(turnEnd) || turnEnd < 0)) {
-      return failUnavailable(source.name, 'invalid recorded turn boundary')
-    }
-    return {
-      ok: true,
-      value: {
-        sourceName: source.name,
-        sourceSessionId,
-        exclusiveOffset: null,
-        ...(turnEnd !== undefined ? { requiredTurnEnd: turnEnd } : {}),
-        sourceState,
-      },
-    }
+    return capturePersistedForkCursor(source, sourceSessionId, sourceState)
   }
   const liveAgent = deps.compat.findLiveAgent(sourceSessionId)
   if (liveAgent === undefined) {
+    if (deriveMemberState(source) === 'waiting' && source.manual_pause?.state !== 'stopping') {
+      return capturePersistedForkCursor(source, sourceSessionId, sourceState)
+    }
     return failUnavailable(
       source.name,
       `active session ${JSON.stringify(sourceSessionId)} is not loaded in memory`,
@@ -150,7 +162,7 @@ export async function prepareDshForkSnapshot(
   deps: { readonly compat: ForkCompat },
   cursor: CapturedForkCursor,
 ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
-  if (cursor.sourceState !== 'active') {
+  if (cursor.sourceState !== 'active' || cursor.exclusiveOffset === null) {
     const persisted = await readPersistedForkPrefix(
       deps.compat.getSessionPersistence(),
       cursor.sourceName,
@@ -172,9 +184,6 @@ export async function prepareDshForkSnapshot(
         ...(projections !== undefined ? { projections } : {}),
       }),
     )
-  }
-  if (cursor.exclusiveOffset === null) {
-    return failUnavailable(cursor.sourceName, 'active source has no fork cursor offset')
   }
   const live = await prepareLiveForkEvents(deps, {
     sourceName: cursor.sourceName,

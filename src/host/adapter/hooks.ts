@@ -157,6 +157,7 @@ export function wireDshAgentLifecycle(
           quotaHandledTurn = null
           return
         }
+        runtime.recordLastTurnEnd(memberName, Number(event.seq))
         const alreadyHandled = quotaHandledTurn === turn
         quotaHandledTurn = null
         if (reason.kind === 'error') {
