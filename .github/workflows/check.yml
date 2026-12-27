@@ -122,32 +122,42 @@ jobs:
       - id: versions
         name: Resolve pinned DSH host versions
         run: |
-          IFS=$'\t' read -r rc3_version rejected_version < <(node -e '
+          IFS=$'\t' read -r rc3_version rc4_version rejected_version < <(node -e '
             const fs = require("node:fs");
             const src = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
             const hosts = new Map([...src.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g)].map((m) => [m[1], m[2]]));
             const rc3 = hosts.get("rc3");
+            const rc4 = hosts.get("rc4");
             const rejected = src.match(/dsh-compatibility\.ts \S+ (\S+)/)?.[1];
-            if (!rc3 || !rejected) process.exit(1);
-            console.log([rc3, rejected].join("\t"));
+            if (!rc3 || !rc4 || !rejected) process.exit(1);
+            console.log([rc3, rc4, rejected].join("\t"));
           ')
           {
             echo "rc3=${rc3_version}"
+            echo "rc4=${rc4_version}"
             echo "rejected=${rejected_version}"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6.1.0
         with:
           path: ../rc3
           key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}
-      - name: Run non-GUI host compatibility and pack smoke checks
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ../rc4
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc4 }}
+      - name: Run non-GUI host compatibility, dual-SDK typecheck, and pack smoke checks
         env:
           RC3_VERSION: ${{ steps.versions.outputs.rc3 }}
+          RC4_VERSION: ${{ steps.versions.outputs.rc4 }}
           REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
         run: |
           set -euo pipefail
           prep_args=("build" "pnpm run build")
           if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
             prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
+          fi
+          if [[ ! -x ../rc4/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-rc4" "npm install --ignore-scripts --prefix ../rc4 \"@deepseek-ai/dsh@\${RC4_VERSION}\"")
           fi
           bash .github/scripts/run-parallel.sh "${prep_args[@]}"
 
@@ -159,7 +169,10 @@ jobs:
 
           bash .github/scripts/run-parallel.sh \
             "dsh-profiles-rc3" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc3.jsonl' \
-            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc3/node_modules > ../reports/compatibility.json' \
-            "pack-smoke" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
+            "dsh-profiles-rc4" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc4/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc4.jsonl' \
+            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json' \
+            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules' \
+            "pack-smoke-rc3" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"' \
+            "pack-smoke-rc4" 'DSH_BIN="$(realpath ../rc4/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
 
           test -z "$(git status --porcelain)"

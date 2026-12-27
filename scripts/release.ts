@@ -87,10 +87,27 @@ function inventory(archive: string) {
   }
 }
 
-const versions = {
-  rc3: '0.3.0-rc.5',
-}
-const expectedRejected = ['0.2.2-rc.5', '0.4.0-rc.1']
+const anchors = {
+  rc3: {
+    version: '0.3.0-rc.5',
+    revision: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
+    line: '0.3',
+  },
+  rc4: {
+    version: '0.4.0-rc.1',
+    revision: 'a27af8b2726eccfcbdbffc1c79b5100248bb81bc',
+    line: '0.4',
+  },
+} as const
+type AnchorKey = keyof typeof anchors
+const anchorEntries = Object.entries(anchors) as ReadonlyArray<
+  readonly [AnchorKey, (typeof anchors)[AnchorKey]]
+>
+const expectedRejected = ['0.2.2-rc.5', '0.5.0']
+const expectedRuntimeInactive = [
+  { runtimeVersion: '0.4.0-rc.1.preview', peerRangeSatisfied: true },
+  { runtimeVersion: '0.4.1-rc.1', peerRangeSatisfied: false },
+] as const
 
 function verifyEvidence(
   dir: string,
@@ -121,10 +138,19 @@ function verifyEvidence(
     .parse(JSON.parse(readFileSync('package.json', 'utf8')))
   const { satisfies } = z
     .object({
-      satisfies: z.function({ input: [z.string(), z.string()], output: z.boolean() }),
+      satisfies: z.function({
+        input: [z.string(), z.string(), z.object({ includePrerelease: z.boolean() }).optional()],
+        output: z.boolean(),
+      }),
     })
     .parse(createRequire(import.meta.url)('semver'))
   const node = z.string().refine((version) => satisfies(version, manifest.engines.node))
+  const dshPeerRanges = Object.entries(manifest.peerDependencies)
+    .filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
+    .map(([, range]) => range)
+  const anchorByVersion = new Map<string, (typeof anchors)[AnchorKey]>(
+    anchorEntries.map(([, anchor]) => [anchor.version, anchor]),
+  )
 
   check('compatibility.json', (content) => {
     const range = z.literal(manifest.engines.dsh)
@@ -135,6 +161,16 @@ function verifyEvidence(
         results: z.array(
           z.object({
             dsh: z.string(),
+            dshRangeSatisfied: z.literal(true),
+            peerCheck: z.object({
+              includePrerelease: z.literal(false),
+              passed: z.literal(true),
+            }),
+            runtime: z.object({
+              line: z.enum(['0.3', '0.4']),
+              hostActive: z.literal(true),
+              clientActive: z.literal(true),
+            }),
             peers: z.record(z.string(), z.string()),
             rejected: z.array(
               z.object({
@@ -143,15 +179,68 @@ function verifyEvidence(
                 exempted: z.literal(false),
                 runtimeVersion: z.string(),
                 requirements: z.object({ 'engines.dsh': range }),
+                dshRangeSatisfied: z.literal(false),
+                peerRangeSatisfied: z.literal(false),
+              }),
+            ),
+            runtimeInactive: z.array(
+              z.object({
+                runtimeVersion: z.string(),
+                dshRangeSatisfied: z.literal(true),
+                installerAdmitted: z.literal(true),
+                peerRangeSatisfied: z.boolean(),
+                hostActive: z.literal(false),
+                clientActive: z.literal(false),
               }),
             ),
           }),
         ),
       })
       .parse(JSON.parse(content))
-    assert.deepEqual(report.results.map((host) => host.dsh).sort(), Object.values(versions).sort())
-    for (const { peers, dsh, rejected } of report.results) {
+    assert.deepEqual(
+      report.results.map((host) => host.dsh).sort(),
+      anchorEntries.map(([, anchor]) => anchor.version).sort(),
+    )
+    for (const { peers, dsh, runtime, rejected, runtimeInactive } of report.results) {
+      const anchor = anchorByVersion.get(dsh)
+      assert(anchor !== undefined)
+      assert.equal(runtime.line, anchor.line)
+      assert.equal(satisfies(dsh, manifest.engines.dsh, { includePrerelease: true }), true)
       assert.deepEqual(rejected.map((entry) => entry.runtimeVersion).sort(), expectedRejected)
+      for (const entry of rejected) {
+        assert.equal(
+          satisfies(entry.runtimeVersion, manifest.engines.dsh, { includePrerelease: true }),
+          false,
+        )
+        assert.equal(
+          dshPeerRanges.every((req) => satisfies(entry.runtimeVersion, req)),
+          false,
+        )
+      }
+      const sortedInactive = [...runtimeInactive].sort((left, right) =>
+        left.runtimeVersion < right.runtimeVersion
+          ? -1
+          : left.runtimeVersion > right.runtimeVersion
+            ? 1
+            : 0,
+      )
+      assert.deepEqual(
+        sortedInactive.map(({ runtimeVersion, peerRangeSatisfied }) => ({
+          runtimeVersion,
+          peerRangeSatisfied,
+        })),
+        expectedRuntimeInactive,
+      )
+      for (const entry of sortedInactive) {
+        assert.equal(
+          satisfies(entry.runtimeVersion, manifest.engines.dsh, { includePrerelease: true }),
+          true,
+        )
+        assert.equal(
+          dshPeerRanges.every((req) => satisfies(entry.runtimeVersion, req)),
+          entry.peerRangeSatisfied,
+        )
+      }
       for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
         const version = peers[name]
         assert(version !== undefined && satisfies(version, requirement))
@@ -183,7 +272,8 @@ function verifyEvidence(
         ]
       : []),
   ].flatMap((platform) => ['web', 'desktop'].map((profile) => ({ ...platform, profile })))
-  for (const [key, dsh] of Object.entries(versions)) {
+  for (const [key, anchor] of anchorEntries) {
+    const dsh = anchor.version
     for (const { prefix, os, profile } of clients) {
       check(`${prefix}${profile}-${key}/report.json`, (content) => {
         const raw: unknown = JSON.parse(content)
@@ -227,6 +317,7 @@ function verifyEvidence(
           const { routes, frames } = z
             .object({
               desktop: z.literal(dsh),
+              hostRevision: z.literal(anchor.revision),
               nodeVersion: node,
               pnpmVersion: z.literal('11.28.5'),
               install: z.literal('Electron Plugins and Desktop CLI, local .tgz'),
@@ -301,36 +392,35 @@ function verifyEvidence(
       const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal', 'sdk-preset']
       assert.deepEqual(profiles.sort(), expected)
     })
-  }
-
-  for (const major of [11, 12]) {
-    check(`sources-${major}.log`, (content) => {
-      const lines = content.split(/\r?\n/)
-      const pnpm = major === 11 ? '11.28.5' : '12.29.0'
-      const runtime = /^linux\/x64 · Node (v\S+) · pnpm (\S+)$/.exec(lines[0] ?? '')
-      assert.equal(runtime?.[2], pnpm)
-      node.parse(runtime?.[1])
-      assert.equal(lines[1], `Git ${candidate.revision} · archive SHA-256 ${candidate.sha256}`)
-      for (const source of [
-        'registry',
-        'HTTP',
-        'archive',
-        'directory',
-        'source DSH + directory',
-        'Git',
-      ]) {
-        assert(lines.includes(`Testing ${source} with DSH ${versions.rc3}`))
-        assert(
-          lines.includes(
-            `PASS ${source} · ${candidate.name}@${candidate.version} · host, client module, remove, restart`,
-          ),
-        )
-      }
-    })
+    for (const major of [11, 12]) {
+      check(`sources-${key}-${major}.log`, (content) => {
+        const lines = content.split(/\r?\n/)
+        const pnpm = major === 11 ? '11.28.5' : '12.29.0'
+        const runtime = /^linux\/x64 · Node (v\S+) · pnpm (\S+)$/.exec(lines[0] ?? '')
+        assert.equal(runtime?.[2], pnpm)
+        node.parse(runtime?.[1])
+        assert.equal(lines[1], `Git ${candidate.revision} · archive SHA-256 ${candidate.sha256}`)
+        for (const source of [
+          'registry',
+          'HTTP',
+          'archive',
+          'directory',
+          'source DSH + directory',
+          'Git',
+        ]) {
+          assert(lines.includes(`Testing ${source} with DSH ${dsh}`))
+          assert(
+            lines.includes(
+              `PASS ${source} · ${candidate.name}@${candidate.version} · host, client module, remove, restart`,
+            ),
+          )
+        }
+      })
+    }
   }
   if (!candidate.revision) failures.push('Run from the clean Git checkout that built this archive')
   if (failures.length) throw new Error(failures.join('\n'))
-  return clients.length * Object.keys(versions).length
+  return clients.length * anchorEntries.length
 }
 
 function main() {

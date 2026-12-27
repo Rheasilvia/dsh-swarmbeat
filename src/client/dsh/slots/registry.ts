@@ -1,11 +1,13 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
@@ -17,10 +19,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'agy-swarm': SwarmLocaleKey
   }
   interface GlobalStandardProps {
-    useSessions: <R>(selector: (state: SessionListState) => R) => R
+    useSessions: SnapshotSelectorHook<SessionListState>
   }
   interface SessionStandardProps {
-    sessionId: string
+    sessionId: SessionId
   }
   interface SlotMap {
     'tool.call.toolview': {

@@ -28,14 +28,50 @@ interface LoadedModuleRegistration {
 }
 
 describe('built DSH bundles', () => {
-  it('declares the SwarmBeat package and its three Cordis entries', () => {
+  it('declares the SwarmBeat package, dual-line DSH manifest range, and its three Cordis entries', () => {
     const root = process.cwd()
-    const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      readonly name: string
+      readonly engines: { readonly node: string; readonly dsh: string }
+      readonly dependencies?: Record<string, string>
+      readonly peerDependencies: Record<string, string>
+      readonly files: readonly string[]
+      readonly dsh: {
+        readonly bundle: { readonly patch: string }
+        readonly client: { readonly platform: string }
+      }
+    }
+    const expectedRange = '^0.3.0-rc.1 || ^0.4.0-rc.1'
     expect(manifest).toMatchObject({
       name: 'dsh-swarmbeat',
-      engines: { node: '24.21.0 || ^24.22.3 || >=26.13.1' },
+      engines: {
+        node: '24.21.0 || ^24.22.3 || >=26.13.1',
+        dsh: expectedRange,
+      },
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
     })
+    const lockstepDependencies = Object.keys(manifest.dependencies ?? {}).filter((pkg) =>
+      pkg.startsWith('@deepseek-ai/dsh'),
+    )
+    expect(lockstepDependencies).toEqual([])
+    const dshPeers = Object.entries(manifest.peerDependencies).filter(([pkg]) =>
+      pkg.startsWith('@deepseek-ai/dsh-'),
+    )
+    expect(dshPeers.length).toBeGreaterThanOrEqual(11)
+    for (const [pkg, range] of dshPeers) {
+      expect(range, pkg).toBe(expectedRange)
+    }
+    expect(manifest.files.filter((entry) => entry.startsWith('lib/')).sort()).toEqual([
+      'lib/client.js',
+      'lib/commands.js',
+      'lib/index.js',
+      'lib/prompts.br',
+      'lib/providers/dsh-03.js',
+      'lib/providers/dsh-04.js',
+      'lib/providers/shared.js',
+      'lib/tools.js',
+      'lib/types/**/*.d.ts',
+    ])
     const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
     const rows = [...patch.matchAll(/^\s*name: (\S+)$/gm)].map((row) => row[1])
     expect(rows).toEqual(['dsh-swarmbeat', 'dsh-swarmbeat/tools', 'dsh-swarmbeat/commands'])
@@ -623,15 +659,42 @@ describe('built DSH bundles', () => {
       '"@client',
       "'@fixtures",
       '"@fixtures',
+      "'@playground",
+      '"@playground',
+      "'@scripts",
+      '"@scripts',
+      "'@dsh04-provider",
+      '"@dsh04-provider',
+    ]
+    const forbiddenCrossLinePackages = [
+      '@deepseek-ai/dsh-session-data',
+      '@deepseek-ai/dsh-exec-host-policy',
+      '@deepseek-ai/dsh-sandbox-policy',
+      '@deepseek-ai/dsh-session-environment',
     ]
     for (const filePath of dtsFiles) {
       const content = readFileSync(filePath, 'utf8')
       for (const token of forbiddenAliasTokens) {
         expect(content, `${filePath} should not contain ${token}`).not.toContain(token)
       }
+      for (const pkg of forbiddenCrossLinePackages) {
+        expect(content, `${filePath} should not import ${pkg}`).not.toContain(pkg)
+      }
       expect(content, `${filePath} should not expose private provider modules`).not.toMatch(
         /\b(?:dsh-03|dsh-04|Dsh03RuntimeProviderService|Dsh04RuntimeProviderService)\b/,
       )
+    }
+    for (const rel of [
+      'lib/index.js',
+      'lib/providers/dsh-03.js',
+      'lib/providers/shared.js',
+      'lib/tools.js',
+      'lib/commands.js',
+    ]) {
+      const content = readFileSync(resolve(process.cwd(), rel), 'utf8')
+      for (const pkg of forbiddenCrossLinePackages) {
+        expect(content, `${rel} should not reference ${pkg}`).not.toContain(pkg)
+      }
     }
   })
 

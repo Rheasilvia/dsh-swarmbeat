@@ -11,7 +11,13 @@ import type {
   TokenUsage,
   UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionHeaderMeta, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type {
+  OptionalSessionSeq,
+  Session,
+  SessionHeaderMeta,
+  SessionId,
+  SessionSeq,
+} from '@deepseek-ai/dsh-session'
 import type { SessionData } from '@deepseek-ai/dsh-session-data'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -168,10 +174,10 @@ export type AssistantStreamFrame =
     }
 
 export interface TurnBoundaryProjection {
-  readonly turn: number
-  readonly step: number
-  readonly open: boolean
-  readonly openTurnStartSeq?: SessionSeq
+  readonly openTurnStartSeq: OptionalSessionSeq
+  readonly lastStepStartSeq: OptionalSessionSeq
+  readonly lastStepBoundary: { readonly kind: 'start' | 'end'; readonly seq: SessionSeq } | null
+  readonly lastTurn: number
 }
 
 export interface ConsumedWork {

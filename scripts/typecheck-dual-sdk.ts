@@ -20,7 +20,7 @@ function runTsc(tsconfigPath: string, label: string): void {
   }
 }
 
-function buildRealDsh04OverridePaths(sdkRoot: string): Record<string, readonly string[]> {
+function collectScopedDeclarationPaths(sdkRoot: string): Record<string, readonly string[]> {
   const scopeDir = join(sdkRoot, '@deepseek-ai')
   if (!existsSync(scopeDir)) {
     throw new Error(`Expected @deepseek-ai packages under ${sdkRoot}`)
@@ -66,6 +66,11 @@ function buildRealDsh04OverridePaths(sdkRoot: string): Record<string, readonly s
       if (existsSync(full)) mapped[pkgName] = [full]
     }
   }
+  return mapped
+}
+
+function buildRealDsh04OverridePaths(sdkRoot: string): Record<string, readonly string[]> {
+  const mapped = collectScopedDeclarationPaths(sdkRoot)
   for (const required of [
     '@deepseek-ai/dsh-agent',
     '@deepseek-ai/dsh-session-data',
@@ -97,8 +102,10 @@ function runAgainstRealDsh04Sdk(sdkRoot: string): void {
     for (const [key, targets] of Object.entries(basePaths)) {
       remappedPaths[key] = targets.map((target) => resolve(process.cwd(), target))
     }
+    const localFallbackPaths = collectScopedDeclarationPaths(resolve(process.cwd(), 'node_modules'))
     const mergedPaths = {
       ...remappedPaths,
+      ...localFallbackPaths,
       ...buildRealDsh04OverridePaths(resolve(sdkRoot)),
     }
     const tempConfigPath = join(stageDir, 'tsconfig.real-dsh04.json')

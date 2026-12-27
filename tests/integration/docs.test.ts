@@ -191,21 +191,30 @@ it('lists the supported DSH releases and the same local setup in both languages'
   const pkg = z
     .object({ name: z.string(), version: z.string(), engines: z.object({ dsh: z.string() }) })
     .parse(JSON.parse(read('package.json')))
-  const verifiedHosts = [
+  const candidateHosts = [
     ...read('.github/workflows/candidate.yml').matchAll(
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
     ),
   ].map((match) => match[1] ?? '')
-  expect(verifiedHosts.length).toBeGreaterThanOrEqual(1)
-  for (const host of verifiedHosts) {
+  expect(candidateHosts.length).toBeGreaterThanOrEqual(2)
+  for (const host of candidateHosts) {
     expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
   }
+  const pendingVerificationHosts = new Set(['0.4.0-rc.1'])
+  const verifiedHosts = candidateHosts.filter((host) => !pendingVerificationHosts.has(host))
+  expect(verifiedHosts).toEqual(['0.3.0-rc.5'])
+  const rangeBranches = pkg.engines.dsh.split('||').map((branch) => branch.trim())
+  const publishedRange = pendingVerificationHosts.size === 0 ? pkg.engines.dsh : '^0.3.0-rc.1'
+  expect(rangeBranches).toContain('^0.3.0-rc.1')
   const commands = readmes.map((file) => {
     const guide = read(file)
     expect(guide).not.toContain('0.2.2-rc.5')
+    for (const pending of pendingVerificationHosts) {
+      expect(guide, `${file} should not claim unverified host ${pending}`).not.toContain(pending)
+    }
     const rows = [...guide.matchAll(/^\|\s*`([0-9][^`]+)`\s*\|/gm)].map((row) => row[1])
     expect(rows).toEqual(verifiedHosts)
-    expect(guide).toContain(pkg.engines.dsh)
+    expect(guide).toContain(publishedRange)
     expect(guide).toContain(`${pkg.name}-${pkg.version}.tgz`)
     expect(guide).toMatch(/^\/swarmit .+/m)
     const shell = [...guide.matchAll(/```sh\n([\s\S]*?)\n```/g)].map((block) => block[1]).join('\n')

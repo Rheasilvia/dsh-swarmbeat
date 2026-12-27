@@ -5,7 +5,9 @@ import type {
   CreateAgentOptions,
   RequestFinishAction,
   RequestFinishPayload,
+  TurnBoundaryProjection,
 } from '@deepseek-ai/dsh-agent'
+import type { OptionalSessionSeq, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ExecHostPolicyService } from '@deepseek-ai/dsh-exec-host-policy'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
@@ -60,6 +62,22 @@ type CheckNoRequestErrorEvent = IsExactFalse<
 >
 type CheckHasRequestFinishEvent = Assert<'agent/request-finish' extends keyof Events ? true : false>
 
+type ExpectedTurnBoundaryProjection = {
+  readonly openTurnStartSeq: OptionalSessionSeq
+  readonly lastStepStartSeq: OptionalSessionSeq
+  readonly lastStepBoundary: { readonly kind: 'start' | 'end'; readonly seq: SessionSeq } | null
+  readonly lastTurn: number
+}
+type CheckTurnBoundaryProjectionToExpected = Assert<
+  IsAssignable<TurnBoundaryProjection, ExpectedTurnBoundaryProjection>
+>
+type CheckExpectedToTurnBoundaryProjection = Assert<
+  IsAssignable<ExpectedTurnBoundaryProjection, TurnBoundaryProjection>
+>
+type CheckTurnBoundaryProjectionNoLegacyTurn = IsExactFalse<
+  'turn' extends keyof TurnBoundaryProjection ? true : false
+>
+
 type CheckDsh04ProviderModule = Assert<IsAssignable<typeof dsh04ProviderModule, HostProviderModule>>
 
 export type Dsh04SdkContractAssertions = readonly [
@@ -77,4 +95,7 @@ export type Dsh04SdkContractAssertions = readonly [
   CheckStartOptionsRejectsMode,
   CheckNoRequestErrorEvent,
   CheckHasRequestFinishEvent,
+  CheckTurnBoundaryProjectionToExpected,
+  CheckExpectedToTurnBoundaryProjection,
+  CheckTurnBoundaryProjectionNoLegacyTurn,
 ]

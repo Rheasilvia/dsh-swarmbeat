@@ -29,10 +29,24 @@ afterAll(() => rmSync(dir, { force: true, recursive: true }))
 const run = (mode: string, input = archive, ...flags: string[]) =>
   spawnSync(process.execPath, ['scripts/release.ts', input, mode, ...flags], { encoding: 'utf8' })
 
-const hostVersions = {
-  rc3: '0.3.0-rc.5',
+const hostAnchors = {
+  rc3: {
+    version: '0.3.0-rc.5',
+    revision: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
+    line: '0.3',
+    cordis: '4.2.1',
+    schemastery: '3.20.1',
+  },
+  rc4: {
+    version: '0.4.0-rc.1',
+    revision: 'a27af8b2726eccfcbdbffc1c79b5100248bb81bc',
+    line: '0.4',
+    cordis: '4.3.0',
+    schemastery: '3.21.0',
+  },
 } as const
-type HostKey = keyof typeof hostVersions
+type HostKey = keyof typeof hostAnchors
+const hostKeys = Object.keys(hostAnchors) as HostKey[]
 
 const manifestInfo = z
   .object({
@@ -127,6 +141,7 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
     JSON.stringify(
       {
         revision: candidate.revision,
+        hostRevision: hostAnchors[key].revision,
         sha256: candidate.sha256,
         profile: 'desktop',
         install: 'Electron Plugins and Desktop CLI, local .tgz',
@@ -200,8 +215,8 @@ function writeProfiles(input: string, key: HostKey, dsh: string) {
 
 function writeCompatibility(input: string) {
   const candidate = currentCandidate()
-  const hosts = [{ dsh: hostVersions.rc3, cordis: '4.2.1', schemastery: '3.20.1' }]
-  const results = hosts.map(({ dsh, cordis, schemastery }) => {
+  const results = hostKeys.map((key) => {
+    const { version: dsh, line, cordis, schemastery } = hostAnchors[key]
     const peers: Record<string, string> = {}
     for (const name of Object.keys(manifestInfo.peerDependencies)) {
       if (name === '@deepseek-ai/cordis') peers[name] = cordis
@@ -210,13 +225,36 @@ function writeCompatibility(input: string) {
     }
     return {
       dsh,
-      rejected: ['0.2.2-rc.5', '0.4.0-rc.1'].map((runtimeVersion) => ({
+      dshRangeSatisfied: true,
+      peerCheck: { includePrerelease: false, passed: true },
+      runtime: { line, hostActive: true, clientActive: true },
+      rejected: ['0.2.2-rc.5', '0.5.0'].map((runtimeVersion) => ({
         name: 'dsh-swarmbeat',
         version: candidate.version,
         exempted: false,
         runtimeVersion,
         requirements: { 'engines.dsh': manifestInfo.engines.dsh },
+        dshRangeSatisfied: false,
+        peerRangeSatisfied: false,
       })),
+      runtimeInactive: [
+        {
+          runtimeVersion: '0.4.1-rc.1',
+          dshRangeSatisfied: true,
+          installerAdmitted: true,
+          peerRangeSatisfied: false,
+          hostActive: false,
+          clientActive: false,
+        },
+        {
+          runtimeVersion: '0.4.0-rc.1.preview',
+          dshRangeSatisfied: true,
+          installerAdmitted: true,
+          peerRangeSatisfied: true,
+          hostActive: false,
+          clientActive: false,
+        },
+      ],
       peers,
     }
   })
@@ -230,7 +268,7 @@ function writeCompatibility(input: string) {
   )
 }
 
-function writeSources(input: string, major: 11 | 12) {
+function writeSources(input: string, key: HostKey, major: 11 | 12) {
   const candidate = currentCandidate()
   const pnpm = major === 11 ? '11.28.5' : '12.29.0'
   const sources = ['registry', 'HTTP', 'archive', 'directory', 'source DSH + directory', 'Git']
@@ -238,21 +276,22 @@ function writeSources(input: string, major: 11 | 12) {
     `linux/x64 · Node v24.24.0 · pnpm ${pnpm}`,
     `Git ${candidate.revision ?? ''} · archive SHA-256 ${candidate.sha256}`,
     ...sources.flatMap((source) => [
-      `Testing ${source} with DSH ${hostVersions.rc3}`,
+      `Testing ${source} with DSH ${hostAnchors[key].version}`,
       `PASS ${source} · dsh-swarmbeat@${candidate.version} · host, client module, remove, restart`,
     ]),
   ]
-  writeFileSync(join(input, `sources-${major}.log`), lines.join('\n') + '\n')
+  writeFileSync(join(input, `sources-${key}-${major}.log`), lines.join('\n') + '\n')
 }
 
 function writeCompleteEvidence(input: string, crossPlatform = false) {
   mkdirSync(input, { recursive: true })
-  const keys = Object.keys(hostVersions) as HostKey[]
-  for (const key of keys) {
-    const dsh = hostVersions[key]
+  for (const key of hostKeys) {
+    const dsh = hostAnchors[key].version
     writeWebReport(input, key, dsh, stepsFor('web', key), 'linux-x64')
     writeDesktopReport(input, key, dsh, 'linux-x64')
     writeProfiles(input, key, dsh)
+    writeSources(input, key, 11)
+    writeSources(input, key, 12)
     if (crossPlatform) {
       writeWebReport(join(input, 'macos'), key, dsh, stepsFor('web', key), 'darwin-arm64')
       writeDesktopReport(join(input, 'macos'), key, dsh, 'darwin-arm64')
@@ -261,8 +300,6 @@ function writeCompleteEvidence(input: string, crossPlatform = false) {
     }
   }
   writeCompatibility(input)
-  writeSources(input, 11)
-  writeSources(input, 12)
 }
 
 it('records the actual packed bytes without qualifying a release from inventory alone', () => {
@@ -270,7 +307,14 @@ it('records the actual packed bytes without qualifying a release from inventory 
   expect(result.status, result.stderr).toBe(0)
   const inventory = z.looseObject({ files: z.array(z.string()) }).parse(JSON.parse(result.stdout))
   expect(inventory.files).toEqual(
-    expect.arrayContaining(['lib/client.js', 'docs/DETAIL.zh.md', 'assets/icon.svg']),
+    expect.arrayContaining([
+      'lib/client.js',
+      'lib/providers/dsh-03.js',
+      'lib/providers/dsh-04.js',
+      'lib/providers/shared.js',
+      'docs/DETAIL.zh.md',
+      'assets/icon.svg',
+    ]),
   )
   expect(inventory.files.some((file) => file.endsWith('.map'))).toBe(false)
   expect(statSync(archive).size).toBeLessThanOrEqual(MAX_TARBALL_BYTES)
@@ -301,7 +345,7 @@ it('blocks a tarball whose dependencies include any @deepseek-ai/dsh* package', 
     const parsed = z
       .looseObject({ dependencies: z.record(z.string(), z.string()).optional() })
       .parse(JSON.parse(readFileSync(manifestPath, 'utf8')))
-    parsed.dependencies = { ...parsed.dependencies, [forbidden]: '0.3.0-rc.1' }
+    parsed.dependencies = { ...parsed.dependencies, [forbidden]: '0.4.0-rc.1' }
     writeFileSync(manifestPath, JSON.stringify(parsed, null, 2) + '\n')
     const tampered = join(stage, 'tampered.tgz')
     execFileSync('tar', ['-czf', tampered, '-C', stage, ...entries])
@@ -318,11 +362,13 @@ it('blocks the local rehearsal when a required environment has no evidence', () 
   mkdirSync(input)
   const result = run(input)
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('web-rc3/report.json')
-  expect(result.stderr).toContain('desktop-rc3/report.json')
-  expect(result.stderr).toContain('profiles-rc3.jsonl')
-  expect(result.stderr).toContain('sources-11.log')
-  expect(result.stderr).toContain('sources-12.log')
+  for (const key of hostKeys) {
+    expect(result.stderr).toContain(`web-${key}/report.json`)
+    expect(result.stderr).toContain(`desktop-${key}/report.json`)
+    expect(result.stderr).toContain(`profiles-${key}.jsonl`)
+    expect(result.stderr).toContain(`sources-${key}-11.log`)
+    expect(result.stderr).toContain(`sources-${key}-12.log`)
+  }
   expect(result.stderr).toContain('compatibility.json missing')
 })
 
@@ -330,60 +376,65 @@ it('rejects reports for another candidate even when every evidence file exists',
   const input = join(dir, 'stale-candidate')
   mkdirSync(input)
   const stale = JSON.stringify({ sha256: '0'.repeat(64), result: 'pass' })
-  for (const profile of ['web', 'desktop']) {
-    const path = join(input, `${profile}-rc3`)
-    mkdirSync(path)
-    writeFileSync(join(path, 'report.json'), stale)
+  for (const key of hostKeys) {
+    for (const profile of ['web', 'desktop']) {
+      const path = join(input, `${profile}-${key}`)
+      mkdirSync(path)
+      writeFileSync(join(path, 'report.json'), stale)
+    }
+    writeFileSync(join(input, `profiles-${key}.jsonl`), stale)
+    for (const major of [11, 12]) writeFileSync(join(input, `sources-${key}-${major}.log`), 'PASS')
   }
-  writeFileSync(join(input, 'profiles-rc3.jsonl'), stale)
   writeFileSync(join(input, 'compatibility.json'), stale)
-  for (const major of [11, 12]) writeFileSync(join(input, `sources-${major}.log`), 'PASS')
   const result = run(input)
   expect(result.status).toBe(1)
   expect(result.stderr).toContain('compatibility.json failed')
-  expect(result.stderr).toContain('web-rc3/report.json')
-  expect(result.stderr).toContain('desktop-rc3/report.json')
-  expect(result.stderr).toContain('profiles-rc3.jsonl')
-  expect(result.stderr).toContain('sources-11.log')
-  expect(result.stderr).toContain('sources-12.log')
+  for (const key of hostKeys) {
+    expect(result.stderr).toContain(`web-${key}/report.json`)
+    expect(result.stderr).toContain(`desktop-${key}/report.json`)
+    expect(result.stderr).toContain(`profiles-${key}.jsonl`)
+    expect(result.stderr).toContain(`sources-${key}-11.log`)
+    expect(result.stderr).toContain(`sources-${key}-12.log`)
+  }
 })
 
 it('accepts a Web report that omits the Desktop app version', () => {
   const input = join(dir, 'web-only')
-  writeWebReport(input, 'rc3', hostVersions.rc3, stepsFor('web', 'rc3'))
+  writeWebReport(input, 'rc4', hostAnchors.rc4.version, stepsFor('web', 'rc4'))
   const result = run(input)
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('desktop-rc3/report.json missing')
-  expect(result.stderr).not.toContain('web-rc3/report.json')
+  expect(result.stderr).toContain('desktop-rc4/report.json missing')
+  expect(result.stderr).not.toContain('web-rc4/report.json')
 })
 
-it('blocks missing activation, member conversation and 0.3.x panel checks despite passing labels', () => {
+it('blocks missing activation, member conversation and panel checks despite passing labels', () => {
   const input = join(dir, 'incomplete')
-  const rc3Steps = stepsFor('web', 'rc3')
+  const rc4Steps = stepsFor('web', 'rc4')
   writeWebReport(
     input,
-    'rc3',
-    hostVersions.rc3,
-    rc3Steps.filter((step) => step !== 'member-chat'),
+    'rc4',
+    hostAnchors.rc4.version,
+    rc4Steps.filter((step) => step !== 'member-chat'),
   )
   const result = run(input)
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('web-rc3/report.json failed')
+  expect(result.stderr).toContain('web-rc4/report.json failed')
 })
 
-it('requires ordered steps, matching runtimes, service transitions, read-only transport and 0.3.x compatibility', () => {
+it('requires ordered steps, matching runtimes, pinned host revisions, service transitions, read-only transport and dual-anchor compatibility', () => {
   const input = join(dir, 'contradictions')
   writeCompleteEvidence(input)
-  const profileRowCount = (Object.keys(hostVersions) as HostKey[]).reduce((total, key) => {
+  const profileRowCount = hostKeys.reduce((total, key) => {
     const lines = readFileSync(join(input, `profiles-${key}.jsonl`), 'utf8')
       .trim()
       .split('\n')
     return total + lines.length
   }, 0)
-  expect(profileRowCount).toBe(6)
+  expect(profileRowCount).toBe(12)
   const valid = run(input)
   expect(valid.status, valid.stderr).toBe(0)
-  const desktopPath = join(input, 'desktop-rc3/report.json')
+
+  const desktopPath = join(input, 'desktop-rc4/report.json')
   const original = readFileSync(desktopPath, 'utf8')
   for (const invalid of [
     'POST /api/agy-swarm/stage 200',
@@ -394,15 +445,17 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
     writeFileSync(desktopPath, original.replace('GET /api/agy-swarm/stage 200', invalid))
     const rejected = run(input)
     expect(rejected.status).toBe(1)
-    expect(rejected.stderr).toContain('desktop-rc3/report.json failed')
+    expect(rejected.stderr).toContain('desktop-rc4/report.json failed')
   }
+  writeFileSync(desktopPath, original.replace(hostAnchors.rc4.revision, 'f'.repeat(40)))
+  expect(run(input).stderr).toContain('desktop-rc4/report.json failed')
   for (const missing of [
     '"GET /api/agy-swarm/stage/content 206",',
     '"GET /api/agy-swarm/tasks 200",',
     '"GET /api/agy-swarm/history 200",',
   ]) {
     writeFileSync(desktopPath, original.replace(missing, ''))
-    expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
+    expect(run(input).stderr).toContain('desktop-rc4/report.json failed')
   }
   writeFileSync(
     desktopPath,
@@ -411,15 +464,17 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
       'GET /api/agy-swarm/stage/content 200',
     ),
   )
-  expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
+  expect(run(input).stderr).toContain('desktop-rc4/report.json failed')
   writeFileSync(desktopPath, original)
+
   const damaged = {
     'profiles-rc3.jsonl': ['"sdk-preset"', '"sdk-missing"'],
+    'profiles-rc4.jsonl': ['"sdk-minimal"', '"sdk-unknown"'],
     'web-rc3/report.json': ['"panel-waiting"', '"panel-absent"'],
-    'desktop-rc3/report.json': ['"panel-history"', '"panel-skipped"'],
+    'desktop-rc4/report.json': ['"panel-history"', '"panel-skipped"'],
     'compatibility.json': ['"exempted": false', '"exempted": true'],
-    'sources-11.log': ['11.28.5', '11.28.4'],
-    'sources-12.log': ['12.29.0', '12.28.0'],
+    'sources-rc3-11.log': ['11.28.5', '11.28.4'],
+    'sources-rc4-12.log': ['12.29.0', '12.28.0'],
   } as const
   for (const [file, [before, after]] of Object.entries(damaged)) {
     const path = join(input, file)
@@ -432,23 +487,36 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 }, 20_000)
 
-it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.5 host or out-of-range peer', () => {
-  const cases: {
-    name: string
-    mutate: (report: {
-      results: {
-        dsh: string
-        rejected: { runtimeVersion: string }[]
-        peers: Record<string, string>
+it('rejects compatibility reports with stale rejected versions, missing anchor hosts, runtime-inactive activation, or conflated peer checks', () => {
+  interface MutableCompatibilityReport {
+    results: {
+      dsh: string
+      dshRangeSatisfied: boolean
+      peerCheck: { includePrerelease: boolean; passed: boolean }
+      runtime: { line: string; hostActive: boolean; clientActive: boolean }
+      rejected: {
+        runtimeVersion: string
+        dshRangeSatisfied: boolean
+        peerRangeSatisfied: boolean
       }[]
-    }) => void
-  }[] = [
+      runtimeInactive: {
+        runtimeVersion: string
+        dshRangeSatisfied: boolean
+        installerAdmitted: boolean
+        peerRangeSatisfied: boolean
+        hostActive: boolean
+        clientActive: boolean
+      }[]
+      peers: Record<string, string>
+    }[]
+  }
+  const cases: { name: string; mutate: (report: MutableCompatibilityReport) => void }[] = [
     {
-      name: 'wrong-rejected-version',
+      name: 'stale-rejected-040-rc1',
       mutate: (report) => {
         const rc3 = report.results[0]
-        if (!rc3?.rejected[0]) throw new Error('Missing rejected fixture')
-        rc3.rejected[0].runtimeVersion = '0.3.0-rc.5'
+        if (!rc3?.rejected[1]) throw new Error('Missing rejected fixture')
+        rc3.rejected[1].runtimeVersion = '0.4.0-rc.1'
       },
     },
     {
@@ -462,31 +530,92 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
     {
       name: 'missing-rc3-host',
       mutate: (report) => {
-        report.results = report.results.filter((host) => host.dsh !== hostVersions.rc3)
+        report.results = report.results.filter((host) => host.dsh !== hostAnchors.rc3.version)
       },
     },
     {
-      name: 'missing-session-store-on-rc3',
+      name: 'missing-rc4-host',
       mutate: (report) => {
-        const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
-        if (!rc3) throw new Error('Missing rc3 host fixture')
-        delete rc3.peers['@deepseek-ai/dsh-session-store']
+        report.results = report.results.filter((host) => host.dsh !== hostAnchors.rc4.version)
+      },
+    },
+    {
+      name: 'missing-session-store-on-rc4',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        if (!rc4) throw new Error('Missing rc4 host fixture')
+        delete rc4.peers['@deepseek-ai/dsh-session-store']
       },
     },
     {
       name: 'out-of-range-schemastery',
       mutate: (report) => {
-        const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
-        if (!rc3) throw new Error('Missing rc3 host fixture')
-        rc3.peers['@deepseek-ai/schemastery'] = '3.19.0'
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        if (!rc4) throw new Error('Missing rc4 host fixture')
+        rc4.peers['@deepseek-ai/schemastery'] = '3.19.0'
       },
     },
     {
       name: 'mismatched-lockstep-peer',
       mutate: (report) => {
-        const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        if (!rc4) throw new Error('Missing rc4 host fixture')
+        rc4.peers['@deepseek-ai/dsh-agent'] = hostAnchors.rc3.version
+      },
+    },
+    {
+      name: 'conflated-peer-prerelease-flag',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        if (!rc4) throw new Error('Missing rc4 host fixture')
+        rc4.peerCheck.includePrerelease = true
+      },
+    },
+    {
+      name: 'wrong-runtime-provider-line',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        if (!rc4) throw new Error('Missing rc4 host fixture')
+        rc4.runtime.line = '0.3'
+      },
+    },
+    {
+      name: 'runtime-inactive-041-rc1-activated-host',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        const probe = rc4?.runtimeInactive.find((entry) => entry.runtimeVersion === '0.4.1-rc.1')
+        if (!probe) throw new Error('Missing 0.4.1-rc.1 fixture')
+        probe.hostActive = true
+      },
+    },
+    {
+      name: 'runtime-inactive-preview-activated-client',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        const probe = rc4?.runtimeInactive.find(
+          (entry) => entry.runtimeVersion === '0.4.0-rc.1.preview',
+        )
+        if (!probe) throw new Error('Missing 0.4.0-rc.1.preview fixture')
+        probe.clientActive = true
+      },
+    },
+    {
+      name: 'runtime-inactive-041-rc1-wrong-peer-satisfaction',
+      mutate: (report) => {
+        const rc4 = report.results.find((host) => host.dsh === hostAnchors.rc4.version)
+        const probe = rc4?.runtimeInactive.find((entry) => entry.runtimeVersion === '0.4.1-rc.1')
+        if (!probe) throw new Error('Missing 0.4.1-rc.1 fixture')
+        probe.peerRangeSatisfied = true
+      },
+    },
+    {
+      name: 'missing-runtime-inactive-preview',
+      mutate: (report) => {
+        const rc3 = report.results.find((host) => host.dsh === hostAnchors.rc3.version)
         if (!rc3) throw new Error('Missing rc3 host fixture')
-        rc3.peers['@deepseek-ai/dsh-agent'] = '0.2.2-rc.5'
+        rc3.runtimeInactive = rc3.runtimeInactive.filter(
+          (entry) => entry.runtimeVersion !== '0.4.0-rc.1.preview',
+        )
       },
     },
   ]
@@ -494,7 +623,30 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
     results: z.array(
       z.looseObject({
         dsh: z.string(),
-        rejected: z.array(z.looseObject({ runtimeVersion: z.string() })),
+        dshRangeSatisfied: z.boolean(),
+        peerCheck: z.looseObject({ includePrerelease: z.boolean(), passed: z.boolean() }),
+        runtime: z.looseObject({
+          line: z.string(),
+          hostActive: z.boolean(),
+          clientActive: z.boolean(),
+        }),
+        rejected: z.array(
+          z.looseObject({
+            runtimeVersion: z.string(),
+            dshRangeSatisfied: z.boolean(),
+            peerRangeSatisfied: z.boolean(),
+          }),
+        ),
+        runtimeInactive: z.array(
+          z.looseObject({
+            runtimeVersion: z.string(),
+            dshRangeSatisfied: z.boolean(),
+            installerAdmitted: z.boolean(),
+            peerRangeSatisfied: z.boolean(),
+            hostActive: z.boolean(),
+            clientActive: z.boolean(),
+          }),
+        ),
         peers: z.record(z.string(), z.string()),
       }),
     ),
@@ -510,49 +662,80 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
     expect(result.status, name).toBe(1)
     expect(result.stderr, name).toContain('compatibility.json failed')
   }
-}, 15_000)
+}, 20_000)
 
-it('qualifies all 6 cross-platform client reports and rejects missing or mismatched OS reports', () => {
+it('qualifies all 12 cross-platform client reports and rejects missing or mismatched OS reports', () => {
   const full = join(dir, 'cross-platform-full')
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
   const dryRun = z
-    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(6) })
+    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) })
     .parse(JSON.parse(ok.stdout))
-  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 6 })
+  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 12 })
 
   const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
-  const windowsRc3 = join(full, 'windows', 'desktop-rc3', 'report.json')
-  writeFileSync(windowsRc3, readFileSync(windowsRc3, 'utf8').replace('win32-x64', 'linux-x64'))
+  const windowsRc4 = join(full, 'windows', 'desktop-rc4', 'report.json')
+  writeFileSync(windowsRc4, readFileSync(windowsRc4, 'utf8').replace('win32-x64', 'linux-x64'))
   const faulted = run(full, archive, '--cross-platform')
   expect(faulted.status).toBe(1)
   expect(faulted.stderr).toContain('macos/web-rc3/report.json failed')
-  expect(faulted.stderr).toContain('windows/desktop-rc3/report.json failed')
+  expect(faulted.stderr).toContain('windows/desktop-rc4/report.json failed')
   expect(faulted.stderr).not.toContain('web-rc3/report.json missing')
-  expect(faulted.stderr).not.toContain('macos/desktop-rc3/report.json')
+  expect(faulted.stderr).not.toContain('macos/desktop-rc4/report.json')
 
   const partial = join(dir, 'cross-platform-partial')
   writeWebReport(
     join(partial, 'macos'),
-    'rc3',
-    hostVersions.rc3,
-    stepsFor('web', 'rc3'),
+    'rc4',
+    hostAnchors.rc4.version,
+    stepsFor('web', 'rc4'),
     'darwin-arm64',
   )
   writeWebReport(
     join(partial, 'windows'),
-    'rc3',
-    hostVersions.rc3,
-    stepsFor('web', 'rc3'),
+    'rc4',
+    hostAnchors.rc4.version,
+    stepsFor('web', 'rc4'),
     'linux-x64',
   )
   const result = run(partial, archive, '--cross-platform')
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('windows/web-rc3/report.json failed')
-  expect(result.stderr).toContain('macos/desktop-rc3/report.json missing')
-  expect(result.stderr).toContain('windows/desktop-rc3/report.json missing')
+  expect(result.stderr).toContain('windows/web-rc4/report.json failed')
+  expect(result.stderr).toContain('macos/desktop-rc4/report.json missing')
+  expect(result.stderr).toContain('windows/desktop-rc4/report.json missing')
   expect(result.stderr).toContain('web-rc3/report.json missing')
-  expect(result.stderr).not.toContain('macos/web-rc3/report.json')
-}, 15_000)
+  expect(result.stderr).not.toContain('macos/web-rc4/report.json')
+}, 20_000)
+
+it('enforces identical candidate archive SHA-256 independently across every report file', () => {
+  const candidate = currentCandidate()
+  const wrongSha = candidate.sha256.startsWith('0')
+    ? '1' + candidate.sha256.slice(1)
+    : '0' + candidate.sha256.slice(1)
+  const files = [
+    'compatibility.json',
+    'web-rc3/report.json',
+    'web-rc4/report.json',
+    'desktop-rc3/report.json',
+    'desktop-rc4/report.json',
+    'profiles-rc3.jsonl',
+    'profiles-rc4.jsonl',
+    'sources-rc3-11.log',
+    'sources-rc4-12.log',
+    'macos/web-rc4/report.json',
+    'windows/desktop-rc3/report.json',
+  ] as const
+  for (const relPath of files) {
+    const input = join(dir, 'sha-' + relPath.replace(/[^a-z0-9]/g, '_'))
+    writeCompleteEvidence(input, true)
+    const targetPath = join(input, relPath)
+    const original = readFileSync(targetPath, 'utf8')
+    expect(original, relPath).toContain(candidate.sha256)
+    writeFileSync(targetPath, original.replace(candidate.sha256, wrongSha))
+    const result = run(input, archive, '--cross-platform')
+    expect(result.status, relPath).toBe(1)
+    expect(result.stderr, relPath).toContain(`${relPath} failed`)
+  }
+}, 20_000)
