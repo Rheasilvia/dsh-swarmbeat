@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState } from '@shared'
 import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
-import type { DshSandboxPolicyService } from '@host/compat'
+import { readSandboxMode } from '../shared/permissions.ts'
 
 interface WritableRootGrantContext {
   readonly toolkit: DshProviderToolkit
@@ -13,21 +13,6 @@ interface WritableRootGrantContext {
   readonly activeWorkingDirectory: string | undefined
   readonly registeredDirs: string[]
   readonly disposers: Array<() => void>
-}
-
-export function readSandboxMode(
-  sandboxPolicy: DshSandboxPolicyService | undefined,
-  session: Agent['session'],
-): string | undefined {
-  if (sandboxPolicy === undefined) return undefined
-  if (typeof sandboxPolicy.overrideOf === 'function') {
-    const ov = sandboxPolicy.overrideOf(session)
-    if (ov !== undefined) return ov
-  }
-  if (typeof sandboxPolicy.resolve === 'function') {
-    return sandboxPolicy.resolve({ session })?.mode
-  }
-  return sandboxPolicy.defaultMode
 }
 
 export function resolveDsh03VerifierConfinement(

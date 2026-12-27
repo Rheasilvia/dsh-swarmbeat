@@ -17,6 +17,7 @@ import {
   findLatestRealTurnEndIndex,
   isNonNegativeSafeInt,
   isRecord,
+  isRepairableTurnEndKind,
   validateContiguousSessionEvents,
   validateForkSessionPrefix,
 } from './validation.ts'
@@ -56,18 +57,6 @@ function noEndedTurn(sourceName: string): ForkBoundaryResult<never> {
     code: 'no_ended_turn',
     reason: `cannot fork ${JSON.stringify(sourceName)}: no turn has ended yet; wait for a turn to end or issue a fresh cold-start request with a complete brief`,
   }
-}
-
-function isRepairableTurnEndKind(kind: string): boolean {
-  return (
-    kind === 'error' ||
-    kind === 'aborted' ||
-    kind === 'cancelled' ||
-    kind === 'canceled' ||
-    kind === 'failed' ||
-    kind === 'failure' ||
-    kind === 'interrupted'
-  )
 }
 
 function remapSeq(seq: SessionSeq, seqMap: ReadonlyMap<number, number>): SessionSeq {

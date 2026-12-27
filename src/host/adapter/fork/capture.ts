@@ -1,9 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {
-  SessionEvent,
-  SessionLogOffset,
-  SessionMessageProjection,
-} from '@deepseek-ai/dsh-session'
+import type { SessionLogOffset, SessionMessageProjection } from '@deepseek-ai/dsh-session'
 import {
   deriveForkSourceState,
   isMemberStarting,
@@ -17,7 +13,6 @@ import {
   normalizeValidatedForkPrefix,
   type NormalizedForkPrefix,
 } from './normalize.ts'
-import { validateContiguousSessionEvents } from './validation.ts'
 
 export interface ForkCompat {
   readonly findLiveAgent: (sessionId: string) => Agent | undefined
@@ -32,14 +27,6 @@ function failUnavailable(sourceName: string, detail: string): ForkBoundaryResult
     code: 'source_unavailable',
     reason: `cannot fork ${JSON.stringify(sourceName)}: ${detail}`,
   }
-}
-
-export function extractForkSnapshotEvents(
-  snapshot: PreparedForkSnapshot,
-): readonly SessionEvent[] | null {
-  if (!Array.isArray(snapshot.payload)) return null
-  const validated = validateContiguousSessionEvents(snapshot.payload)
-  return validated.ok ? validated.events : null
 }
 
 export function captureDshForkCursor(
@@ -95,6 +82,12 @@ export function captureDshForkCursor(
   }
 }
 
+const VERIFIED_FORK_SNAPSHOTS = new WeakSet<PreparedForkSnapshot>()
+
+export function isVerifiedForkSnapshot(snapshot: PreparedForkSnapshot): boolean {
+  return VERIFIED_FORK_SNAPSHOTS.has(snapshot)
+}
+
 function toPreparedSnapshot(
   sourceName: string,
   sourceSessionId: string,
@@ -104,16 +97,17 @@ function toPreparedSnapshot(
   if (!normalized.ok) {
     return normalized
   }
-  return {
-    ok: true,
-    value: {
-      sourceName,
-      sourceSessionId,
-      endSeq: normalized.value.parentEndSeq,
-      sourceState,
-      payload: normalized.value.events,
-    },
-  }
+  const snapshot: PreparedForkSnapshot = Object.freeze({
+    sourceName,
+    sourceSessionId,
+    endSeq: normalized.value.parentEndSeq,
+    inheritedEventCount: normalized.value.inheritedEventCount,
+    repaired: normalized.value.repaired,
+    sourceState,
+    payload: normalized.value.events,
+  })
+  VERIFIED_FORK_SNAPSHOTS.add(snapshot)
+  return { ok: true, value: snapshot }
 }
 
 export async function prepareLiveForkEvents(

@@ -59,6 +59,9 @@ interface DualHostAgentHandle {
   readonly followups: UserMessage[]
   readonly injected: UserMessage[]
   readonly steered: UserMessage[]
+  readonly inboxQueue: UserMessage[]
+  inboxClearCalls: number
+  clearedDuringSetup: boolean
   readonly modelSelections: ModelSelection[]
   readonly stopListeners: Array<
     (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
@@ -100,6 +103,7 @@ interface DualHostHarnessHooks {
   defaultSandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'
   derivePermissionPresets?: boolean
   omitApproval?: boolean
+  omitSubagents?: boolean
   leakSubagentSandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access' | undefined
 }
 
@@ -349,10 +353,12 @@ async function createDualHostHarness(
     const followups: UserMessage[] = []
     const injected: UserMessage[] = []
     const steered: UserMessage[] = []
+    const inboxQueue: UserMessage[] = []
     const modelSelections: ModelSelection[] = []
     const stopListeners: DualHostAgentHandle['stopListeners'] = []
     const statusListeners: DualHostAgentHandle['statusListeners'] = []
     const contextCleanupFns: Array<() => void> = []
+    const inboxCounters = { clearCalls: 0, clearedDuringSetup: false }
     let currentSelection: ModelSelection = {
       provider: opts.provider ?? 'mock',
       model: opts.model ?? 'mock-fast',
@@ -429,11 +435,20 @@ async function createDualHostHarness(
         },
       },
       inbox: {
-        nextTurn: [],
+        get nextTurn() {
+          return [...inboxQueue]
+        },
         nextStep: [],
-        clear: () => {},
-        append: () => {},
-        prepend: () => {},
+        clear: () => {
+          inboxCounters.clearCalls += 1
+          inboxQueue.length = 0
+        },
+        append: (msg: UserMessage) => {
+          inboxQueue.push(msg)
+        },
+        prepend: (msg: UserMessage) => {
+          inboxQueue.unshift(msg)
+        },
         replace: () => false,
         remove: () => false,
         splice: () => [],
@@ -473,6 +488,19 @@ async function createDualHostHarness(
       followups,
       injected,
       steered,
+      inboxQueue,
+      get inboxClearCalls() {
+        return inboxCounters.clearCalls
+      },
+      set inboxClearCalls(value: number) {
+        inboxCounters.clearCalls = value
+      },
+      get clearedDuringSetup() {
+        return inboxCounters.clearedDuringSetup
+      },
+      set clearedDuringSetup(value: boolean) {
+        inboxCounters.clearedDuringSetup = value
+      },
       modelSelections,
       stopListeners,
       statusListeners,
@@ -621,8 +649,15 @@ async function createDualHostHarness(
         session,
         detachSession,
       )
+      if (isSeeded && opts.parentSource !== undefined) {
+        const sourceHandle = agents.get(opts.parentSource.sessionId)
+        if (sourceHandle !== undefined && sourceHandle.inboxQueue.length > 0) {
+          handle.inboxQueue.push(...sourceHandle.inboxQueue)
+        }
+      }
       try {
         await opts.setup?.(handle.agent.ctx, handle.agent)
+        handle.clearedDuringSetup = handle.inboxClearCalls > 0 && handle.inboxQueue.length === 0
         if (hooks.derivePermissionPresets) {
           const ev = readLastSessionEventData(handle.agent.session, 'permission/preset')
           if (ev?.['preset'] === 'auto') {
@@ -654,10 +689,14 @@ async function createDualHostHarness(
         },
       }
     },
-    resume: async (opts: { readonly resumeSessionId: string }) => {
+    resume: async (opts: {
+      readonly resumeSessionId: string
+      readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+    }) => {
       resumeCalls.push(opts.resumeSessionId)
       const existing = agents.get(opts.resumeSessionId)
       if (existing !== undefined) {
+        await opts.setup?.(existing.agent.ctx, existing.agent)
         return {
           agent: existing.agent,
           dispose: async () => {
@@ -666,6 +705,7 @@ async function createDualHostHarness(
         }
       }
       const fallback = spawnRootAgent(opts.resumeSessionId)
+      await opts.setup?.(fallback.agent.ctx, fallback.agent)
       return {
         agent: fallback.agent,
         dispose: async () => {
@@ -3406,5 +3446,428 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         .filter((entry) => entry.sessionId === appendFail2Id)
         .every((entry) => entry.disposed),
     ).toBe(true)
+  })
+
+  it('maps SESSION_FORK_INHERITED_COUNT_MISMATCH on preflight and Turn-1 mid-batch partial_failure without cold-start fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-count-mismatch-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    let mismatchOnCall: number | null = 1
+    let createCounter = 0
+    const hooks: DualHostHarnessHooks = {
+      onAgentCreate: (opts) => {
+        createCounter += 1
+        if (mismatchOnCall !== null && createCounter === mismatchOnCall) {
+          mismatchOnCall = null
+          throw Object.assign(
+            new Error(
+              `session ${JSON.stringify(opts.sessionId)}: fork inherits 9 events but shares 5 with its parent`,
+            ),
+            {
+              code: 'SESSION_FORK_INHERITED_COUNT_MISMATCH',
+              name: 'HarnessError',
+            },
+          )
+        }
+      },
+    }
+    const harness = await createDualHostHarness(ctx, profile, ws, hooks)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-mismatch')
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 1,
+      userText: 'turn 1',
+      assistantText: 'MISMATCH_SOURCE_FACT',
+      closeTurn: true,
+    })
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-mismatch' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify SESSION_FORK_INHERITED_COUNT_MISMATCH mapping',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-mismatch')!
+
+    for (const listener of rootHandle.statusListeners) {
+      listener({ agent: rootHandle.agent, status: 'running' })
+    }
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+
+    const headBeforeSingle = orchestrator.board.head
+    const activationsBefore = harness.activations.length
+    const projectionsBeforeSingle = rootHandle.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state').length
+
+    const singleRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'mismatch-single',
+        fork: 'coordinator',
+        brief: 'single worker count mismatch',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(singleRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(singleRes['ok']).toBe(false)
+    expect(singleRes['code']).toBe('fork_boundary_unsupported')
+    expect(orchestrator.board.member('mismatch-single')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBeforeSingle)
+    expect(harness.activations).toHaveLength(activationsBefore)
+    expect(existsSync(join(root, 'data', 'root-mismatch', 'workspaces', 'mismatch-single'))).toBe(
+      false,
+    )
+    expect(
+      rootHandle.agent.session
+        .snapshotEvents()
+        .map((ev) => pluginRecordOf(ev))
+        .filter((record) => record?.type === 'plugin:agy-swarm/state').length,
+    ).toBe(projectionsBeforeSingle)
+
+    mismatchOnCall = createCounter + 2
+    const batchRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'mismatch',
+        tasks: ['slice 1', 'slice 2', 'slice 3'],
+        fork: 'coordinator',
+        brief: 'batch count mismatch on #2',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(batchRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(batchRes['ok']).toBe(false)
+    expect(batchRes['code']).toBe('partial_failure')
+    expect(batchRes['started']).toEqual(['mismatch-1'])
+    expect(batchRes['failed']).toEqual(['mismatch-2'])
+    expect(batchRes['unattempted']).toEqual(['mismatch-3'])
+    expect(harness.activations).toHaveLength(activationsBefore)
+    expect(orchestrator.board.member('mismatch-1')).not.toBeNull()
+    expect(orchestrator.board.member('mismatch-2')).toBeNull()
+    expect(orchestrator.board.member('mismatch-3')).toBeNull()
+    expect(existsSync(join(root, 'data', 'root-mismatch', 'workspaces', 'mismatch-2'))).toBe(false)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
+    expect(
+      rootHandle.agent.session
+        .snapshotEvents()
+        .map((ev) => pluginRecordOf(ev))
+        .filter((record) => record?.type === 'plugin:agy-swarm/state').length,
+    ).toBeGreaterThan(projectionsBeforeSingle)
+  })
+
+  it('clears forked child inbox queues during setup before ordered handoff while preserving source and resumed inboxes', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-inbox-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = await createDualHostHarness(ctx, profile, ws)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-inbox')
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-inbox' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify child inbox clearing and source/resumed isolation',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-inbox')!
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 1,
+      userText: 'coord work',
+      assistantText: 'COORD_INBOX_FACT',
+      closeTurn: true,
+    })
+    rootHandle.inboxQueue.push(
+      createUserMessage({
+        content: [{ type: 'text', text: 'SOURCE_QUEUED_MUST_STAY' }],
+        source: { kind: 'user' },
+      }),
+    )
+
+    const activeForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'inbox-child',
+        fork: 'coordinator',
+        brief: 'active fork inbox isolation',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(activeForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const childCreate = harness.agentCreates[0]!
+    const childHandle = harness.agents.get(childCreate.sessionId)!
+    expect(childHandle.clearedDuringSetup).toBe(true)
+    expect(childHandle.inboxClearCalls).toBe(1)
+    expect(childHandle.inboxQueue).toHaveLength(0)
+    expect(rootHandle.inboxClearCalls).toBe(0)
+    expect(rootHandle.inboxQueue).toHaveLength(1)
+    expect(JSON.stringify(rootHandle.inboxQueue)).toContain('SOURCE_QUEUED_MUST_STAY')
+
+    const assignmentText = (childHandle.followups[0]!.content[0] as { readonly text: string }).text
+    const noticeIdx = assignmentText.indexOf('<fork_notice>')
+    const preambleIdx = assignmentText.indexOf('You are @inbox-child')
+    const briefIdx = assignmentText.indexOf('@inbox-child active fork inbox isolation')
+    expect(noticeIdx).toBeGreaterThanOrEqual(0)
+    expect(preambleIdx).toBeGreaterThan(noticeIdx)
+    expect(briefIdx).toBeGreaterThan(preambleIdx)
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'stopped-src', brief: 'to be killed' },
+      rootExec,
+    )
+    const stoppedSrcId = harness.activations.find((a) => a.label === 'stopped-src')!.childId!
+    const stoppedSrcHandle = harness.agents.get(stoppedSrcId)!
+    for (const listener of stoppedSrcHandle.statusListeners) {
+      listener({ agent: stoppedSrcHandle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(stoppedSrcHandle.agent.session, {
+      turn: 1,
+      userText: 'prior worker turn',
+      assistantText: 'INACTIVE_SOURCE_FACT',
+      closeTurn: true,
+    })
+    stoppedSrcHandle.inboxQueue.push(
+      createUserMessage({
+        content: [{ type: 'text', text: 'KILLED_SOURCE_QUEUED_MUST_CLEAR' }],
+        source: { kind: 'user' },
+      }),
+    )
+    await coordSwarm.execute({ action: 'kill', name: 'stopped-src' }, rootExec)
+    const inactiveForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'inactive-heir',
+        fork: 'stopped-src',
+        brief: 'inactive fork inbox isolation',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(inactiveForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const inactiveHeirCreate = harness.agentCreates[harness.agentCreates.length - 1]!
+    const inactiveHeirHandle = harness.agents.get(inactiveHeirCreate.sessionId)!
+    expect(inactiveHeirHandle.clearedDuringSetup).toBe(true)
+    expect(inactiveHeirHandle.inboxClearCalls).toBe(1)
+    expect(inactiveHeirHandle.inboxQueue).toHaveLength(0)
+    const inactiveAssignmentText = (
+      inactiveHeirHandle.followups[0]!.content[0] as { readonly text: string }
+    ).text
+    const inactiveNoticeIdx = inactiveAssignmentText.indexOf('<fork_notice>')
+    const inactivePreambleIdx = inactiveAssignmentText.indexOf(
+      '@stopped-src has been terminated and will not continue',
+    )
+    const inactiveBriefIdx = inactiveAssignmentText.indexOf(
+      '@inactive-heir inactive fork inbox isolation',
+    )
+    expect(inactiveNoticeIdx).toBeGreaterThanOrEqual(0)
+    expect(inactivePreambleIdx).toBeGreaterThan(inactiveNoticeIdx)
+    expect(inactiveBriefIdx).toBeGreaterThan(inactivePreambleIdx)
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'resume-target', brief: 'resumed worker' },
+      rootExec,
+    )
+    const resumeId = harness.activations.find((a) => a.label === 'resume-target')!.childId!
+    const resumeHandle = harness.agents.get(resumeId)!
+    resumeHandle.inboxQueue.push(
+      createUserMessage({
+        content: [{ type: 'text', text: 'RESUMED_QUEUED_MUST_STAY' }],
+        source: { kind: 'user' },
+      }),
+    )
+    const resumedSession = await ctx.agySwarmRuntime!.provider.resumeMemberSession({
+      ctx,
+      rootAgent: rootHandle.agent,
+      referenceParent: rootHandle.agent,
+      member: orchestrator.board.member('resume-target')!,
+      sessionId: resumeId,
+    })
+    expect(resumedSession.agent.id).toBe(resumeId)
+    expect(resumeHandle.inboxClearCalls).toBe(0)
+    expect(resumeHandle.inboxQueue).toHaveLength(1)
+    expect(JSON.stringify(resumeHandle.inboxQueue)).toContain('RESUMED_QUEUED_MUST_STAY')
+  })
+
+  it('keeps read-only Verifiers free of elevated permission/preset under real preset derivation and auto pinInitialPermission', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-verifier-preset-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = await createDualHostHarness(ctx, profile, ws, {
+      defaultSandboxMode: 'workspace-write',
+      derivePermissionPresets: true,
+    })
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 10,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-verifier-preset')
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'danger-full-access', source: 'user' },
+    )
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'approval/policy',
+      { policy: 'never', source: 'user' },
+    )
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-verifier-preset' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify Verifier preset isolation under elevated auto caller',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-verifier-preset')!
+    const permPresetsSvc = ctx.reflect.get('permissionPresets') as {
+      readonly current: (s: SessionInterface) => string
+    }
+    expect(permPresetsSvc.current(rootHandle.agent.session)).toBe('auto')
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'verifier', role: 'verifier', brief: 'check contracts' },
+      rootExec,
+    )
+    const verifierId = harness.activations.find((a) => a.label === 'verifier')!.childId!
+    const verifierHandle = harness.agents.get(verifierId)!
+    for (const listener of verifierHandle.statusListeners) {
+      listener({ agent: verifierHandle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(verifierHandle.agent.session, {
+      turn: 1,
+      userText: 'initial audit',
+      assistantText: 'VERIFIER_AUDIT_FACT',
+      closeTurn: true,
+    })
+
+    const forkedVerifierRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'verifier-2',
+        role: 'verifier',
+        fork: 'verifier',
+        brief: 'continue audit from verifier history under elevated auto coordinator',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkedVerifierRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const forkedVerifierCreate = harness.agentCreates[harness.agentCreates.length - 1]!
+    const forkedVerifierHandle = harness.agents.get(forkedVerifierCreate.sessionId)!
+    expect(readLastSessionEventData(forkedVerifierHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'read-only',
+      source: 'delegation',
+    })
+    expect(
+      readLastSessionEventData(forkedVerifierHandle.agent.session, 'permission/preset'),
+    ).toBeUndefined()
+    expect(permPresetsSvc.current(forkedVerifierHandle.agent.session)).toBe('custom')
+    expect(orchestrator.board.member('verifier-2')?.confinement).toBe('verified')
+
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'danger-full-access' },
+    )
+    expect(permPresetsSvc.current(rootHandle.agent.session)).toBe('danger-full-access')
+
+    const dfaForkedVerifierRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'verifier-3',
+        role: 'verifier',
+        fork: 'verifier',
+        brief: 'continue audit under danger-full-access coordinator',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(dfaForkedVerifierRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const dfaVerifierCreate = harness.agentCreates[harness.agentCreates.length - 1]!
+    const dfaVerifierHandle = harness.agents.get(dfaVerifierCreate.sessionId)!
+    expect(readLastSessionEventData(dfaVerifierHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'read-only',
+      source: 'delegation',
+    })
+    expect(
+      readLastSessionEventData(dfaVerifierHandle.agent.session, 'permission/preset'),
+    ).toBeUndefined()
+    expect(permPresetsSvc.current(dfaVerifierHandle.agent.session)).toBe('custom')
+    expect(orchestrator.board.member('verifier-3')?.confinement).toBe('verified')
   })
 })

@@ -199,6 +199,11 @@ function makeHarness(
           modelSelections.push({ ...next })
         },
       },
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        clear: () => undefined,
+      },
       followup: (msg: UserMessage) => {
         followups.push(msg)
       },

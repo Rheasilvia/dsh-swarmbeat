@@ -8,163 +8,26 @@ import type {
   DshPermissionPresetsService,
   DshSandboxPolicyService,
 } from '@host/compat'
+import {
+  appendVerifiedDelegatedEvent,
+  captureSandboxBoundary,
+  failMissingService,
+  failVerifyMismatch,
+  hasSeedEventType,
+  isElevatedPermissionPreset,
+  readSandboxMode,
+  verifyOverrideMatch,
+  type SandboxModeValue,
+} from './policy.ts'
 import { applyAgentPreset, captureAgentPreset, failBoundary, tryBoundary } from './presets.ts'
-import { readSandboxMode } from './workspace.ts'
 
-type SandboxModeValue = 'read-only' | 'workspace-write' | 'danger-full-access'
-
-interface SessionEventAppender {
-  append(type: string, data: unknown): void
-}
+export { readSandboxMode }
 
 interface DelegatedServices {
   readonly permissionPresets: DshPermissionPresetsService | undefined
   readonly sandboxPolicy: DshSandboxPolicyService | undefined
   readonly approval: DshApprovalService | undefined
   readonly agentPresets: DshAgentPresetsService | undefined
-}
-
-function readLastSessionEvent(session: Session, eventType: string): SessionEvent | undefined {
-  const events = session.snapshotEvents()
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const ev = events[i]
-    if (ev !== undefined && (ev.type as string) === eventType) return ev
-  }
-  return undefined
-}
-
-function isSandboxMode(value: string): value is SandboxModeValue {
-  return value === 'read-only' || value === 'workspace-write' || value === 'danger-full-access'
-}
-
-function isElevatedPermissionPreset(
-  preset: string | undefined,
-): preset is 'auto' | 'danger-full-access' {
-  return preset === 'auto' || preset === 'danger-full-access'
-}
-
-function hasSeedEventType(seedEvents: readonly SessionEvent[], eventType: string): boolean {
-  return seedEvents.some((ev) => (ev.type as string) === eventType)
-}
-
-function captureSandboxBoundary(
-  toolkit: DshProviderToolkit,
-  sandboxPolicy: DshSandboxPolicyService | undefined,
-  parentSession: Session,
-): {
-  readonly explicitSandboxMode: SandboxModeValue | undefined
-  readonly effectiveSandboxMode: SandboxModeValue | undefined
-} {
-  const check = (raw: string | undefined, label: string): SandboxModeValue | undefined => {
-    if (raw === undefined) return undefined
-    if (!isSandboxMode(raw))
-      failBoundary(toolkit, `unsupported ${label} sandbox mode ${JSON.stringify(raw)}`)
-    return raw
-  }
-  const explicitSandboxMode =
-    typeof sandboxPolicy?.overrideOf === 'function'
-      ? check(
-          tryBoundary(toolkit, 'cannot read parent sandbox mode override', () =>
-            sandboxPolicy.overrideOf!(parentSession),
-          ),
-          'parent',
-        )
-      : undefined
-  const effectiveSandboxMode =
-    explicitSandboxMode ??
-    (sandboxPolicy !== undefined
-      ? check(
-          tryBoundary(toolkit, 'cannot resolve parent sandbox mode', () =>
-            readSandboxMode(sandboxPolicy, parentSession),
-          ),
-          'effective parent',
-        )
-      : undefined)
-  return { explicitSandboxMode, effectiveSandboxMode }
-}
-
-function failMissingService(
-  toolkit: DshProviderToolkit,
-  eventType: string,
-  serviceName: string,
-): never {
-  failBoundary(
-    toolkit,
-    `cannot fork seeded session containing ${eventType} without ${serviceName} service`,
-  )
-}
-
-function failVerifyMismatch(
-  toolkit: DshProviderToolkit,
-  eventType: string,
-  expected: unknown,
-  actual: unknown,
-): never {
-  failBoundary(
-    toolkit,
-    `child ${eventType} verification failed: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
-  )
-}
-
-function appendVerifiedDelegatedEvent(
-  toolkit: DshProviderToolkit,
-  childSession: Session,
-  eventType: string,
-  valueKey: string,
-  expectedValue: string,
-  includeDelegationSource: boolean,
-  verifyService?: (session: Session) => string | undefined,
-): void {
-  const payload = includeDelegationSource
-    ? { [valueKey]: expectedValue, source: 'delegation' }
-    : { [valueKey]: expectedValue }
-  tryBoundary(toolkit, `failed to apply delegated ${eventType} on child session`, () => {
-    ;(childSession as unknown as SessionEventAppender).append(eventType, payload)
-  })
-  const logged = readLastSessionEvent(childSession, eventType)?.data as
-    Readonly<Record<string, unknown>> | undefined
-  if (
-    logged?.[valueKey] !== expectedValue ||
-    (includeDelegationSource && logged['source'] !== 'delegation')
-  ) {
-    failBoundary(
-      toolkit,
-      `failed to record delegated ${eventType} ${JSON.stringify(expectedValue)} on child session`,
-    )
-  }
-  if (verifyService !== undefined) {
-    const verified = tryBoundary(toolkit, `cannot verify child ${eventType}`, () =>
-      verifyService(childSession),
-    )
-    if (verified !== expectedValue) failVerifyMismatch(toolkit, eventType, expectedValue, verified)
-  }
-}
-
-function verifyOverrideMatch(
-  toolkit: DshProviderToolkit,
-  eventType: string,
-  service: DshApprovalService | DshSandboxPolicyService | undefined,
-  childSession: Session,
-  expected: string | undefined,
-  allowedUnpinnedDefault?: string,
-): void {
-  if (typeof service?.overrideOf !== 'function') return
-  const actual = tryBoundary(toolkit, `cannot verify child ${eventType}`, () =>
-    service.overrideOf!(childSession),
-  )
-  if (expected === undefined) {
-    if (
-      actual !== undefined &&
-      (allowedUnpinnedDefault === undefined || actual !== allowedUnpinnedDefault)
-    ) {
-      failBoundary(
-        toolkit,
-        `child session unexpectedly gained ${eventType} ${JSON.stringify(actual)}`,
-      )
-    }
-  } else if (actual !== expected) {
-    failVerifyMismatch(toolkit, eventType, expected, actual)
-  }
 }
 
 interface DelegatedBoundaryInput {
@@ -223,14 +86,66 @@ export class DelegatedBoundary {
     )
   }
 
+  #applyPermissionPreset(childSession: Session, seedEvents: readonly SessionEvent[]): void {
+    const { toolkit, services, callerPermissionPreset, forceReadOnlySandbox } = this.#state
+    const hasSeedPreset = hasSeedEventType(seedEvents, 'permission/preset')
+
+    if (forceReadOnlySandbox) {
+      if (!hasSeedPreset) return
+      if (callerPermissionPreset === undefined) {
+        failMissingService(toolkit, 'permission/preset', 'permissionPresets')
+      }
+      appendVerifiedDelegatedEvent(
+        toolkit,
+        childSession,
+        'permission/preset',
+        'preset',
+        'read-only',
+        false,
+      )
+      return
+    }
+
+    if (isElevatedPermissionPreset(callerPermissionPreset)) {
+      const verifyPreset =
+        typeof services.permissionPresets?.current === 'function'
+          ? (session: Session) => services.permissionPresets!.current!(session)
+          : undefined
+      appendVerifiedDelegatedEvent(
+        toolkit,
+        childSession,
+        'permission/preset',
+        'preset',
+        callerPermissionPreset,
+        false,
+        verifyPreset,
+      )
+      return
+    }
+
+    if (!hasSeedPreset) return
+    if (callerPermissionPreset === undefined) {
+      failMissingService(toolkit, 'permission/preset', 'permissionPresets')
+    }
+    if (callerPermissionPreset !== 'custom' && callerPermissionPreset !== 'default') {
+      appendVerifiedDelegatedEvent(
+        toolkit,
+        childSession,
+        'permission/preset',
+        'preset',
+        callerPermissionPreset,
+        false,
+      )
+    }
+  }
+
   #applyAndVerify(
     childCtx: Context,
     childSession: Session,
     seedEvents: readonly SessionEvent[],
   ): void {
-    const { toolkit, services, delegatingParent, approvalPolicy, callerPermissionPreset } =
-      this.#state
-    const { agentPresets, sandboxPolicy, approval, permissionPresets } = services
+    const { toolkit, services, delegatingParent, approvalPolicy } = this.#state
+    const { agentPresets, sandboxPolicy, approval } = services
 
     applyAgentPreset(toolkit, childCtx, delegatingParent, this.agentPreset, agentPresets)
 
@@ -271,40 +186,18 @@ export class DelegatedBoundary {
       failMissingService(toolkit, 'approval/policy', 'approval')
     }
 
-    if (isElevatedPermissionPreset(callerPermissionPreset)) {
-      const verifyPreset =
-        typeof permissionPresets?.current === 'function'
-          ? (session: Session) => permissionPresets.current!(session)
-          : undefined
-      appendVerifiedDelegatedEvent(
-        toolkit,
-        childSession,
-        'permission/preset',
-        'preset',
-        callerPermissionPreset,
-        false,
-        verifyPreset,
-      )
-    } else if (hasSeedEventType(seedEvents, 'permission/preset')) {
-      if (callerPermissionPreset === undefined) {
-        failMissingService(toolkit, 'permission/preset', 'permissionPresets')
-      }
-      if (callerPermissionPreset !== 'custom' && callerPermissionPreset !== 'default') {
-        appendVerifiedDelegatedEvent(
-          toolkit,
-          childSession,
-          'permission/preset',
-          'preset',
-          callerPermissionPreset,
-          false,
-        )
-      }
-    }
+    this.#applyPermissionPreset(childSession, seedEvents)
   }
 
   #verifyChild(childAgent: Agent, seedEvents: readonly SessionEvent[]): void {
-    const { toolkit, services, effectiveSandboxMode, approvalPolicy, callerPermissionPreset } =
-      this.#state
+    const {
+      toolkit,
+      services,
+      effectiveSandboxMode,
+      approvalPolicy,
+      callerPermissionPreset,
+      forceReadOnlySandbox,
+    } = this.#state
     const childSession = childAgent.session
     const { sandboxPolicy, approval, permissionPresets } = services
 
@@ -322,11 +215,14 @@ export class DelegatedBoundary {
       const childPreset = tryBoundary(toolkit, 'cannot verify child permission preset', () =>
         permissionPresets.current!(childSession),
       )
-      if (isElevatedPermissionPreset(callerPermissionPreset)) {
+      if (!forceReadOnlySandbox && isElevatedPermissionPreset(callerPermissionPreset)) {
         if (childPreset !== callerPermissionPreset) {
           failVerifyMismatch(toolkit, 'permission/preset', callerPermissionPreset, childPreset)
         }
-      } else if (callerPermissionPreset !== undefined && isElevatedPermissionPreset(childPreset)) {
+      } else if (
+        (forceReadOnlySandbox || callerPermissionPreset !== undefined) &&
+        isElevatedPermissionPreset(childPreset)
+      ) {
         failBoundary(
           toolkit,
           `child session inherited elevated permission preset ${JSON.stringify(childPreset)} from seeded fork`,
