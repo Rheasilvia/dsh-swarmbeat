@@ -45,8 +45,18 @@ export function view(page: Page) {
     await input.fill(message)
     await input.press('Enter')
   }
-  const discover = async (query: '/' | '/swarmit' = '/swarmit', command: 'swarmit' = 'swarmit') => {
+  const clearSlash = async () => {
+    await input.press('Escape')
+    await input.press('ControlOrMeta+a')
+    await input.press('Backspace')
+  }
+  const openSlash = async (query: '/' | '/swarmit' = '/') => {
+    await input.click()
     await input.fill(query)
+    await input.press('End')
+  }
+  const discover = async (query: '/' | '/swarmit' = '/swarmit', command: 'swarmit' = 'swarmit') => {
+    await openSlash(query)
     const option = page.getByRole('option', { name: new RegExp('^' + command + ' ') })
     await option.waitFor()
     const icon = option.locator('svg[aria-hidden="true"]')
@@ -81,7 +91,20 @@ export function view(page: Page) {
   const enabled = page.getByRole('switch', { name: 'Enable SwarmBeat', checked: true })
   const bar = page.getByRole('region', { name: 'Swarm (Running)' })
   const board = page.getByRole('region', { name: 'Swarm Board', exact: true })
-  return { button, input, text, tab, send, discover, activate, enabled, bar, board }
+  return {
+    button,
+    input,
+    text,
+    tab,
+    send,
+    clearSlash,
+    openSlash,
+    discover,
+    activate,
+    enabled,
+    bar,
+    board,
+  }
 }
 
 export async function selectSwarmBeatPlugin(page: Page) {
@@ -228,7 +251,7 @@ async function checkHistoricalWorker(model: Provider, phase: 'live' | 'restart')
 }
 
 export async function review(page: Page, model: Provider, record: Evidence) {
-  const { button, text, bar, board, tab, send, discover, input } = view(page)
+  const { button, text, bar, board, tab, send, clearSlash, openSlash, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
     const next = await model.next('coordinator')
     assert.match(next.result, /"kind":"inherit"/)
@@ -346,11 +369,10 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await record('member-chat')
   await chat.getByRole('button', { name: 'Close' }).click()
   await tab('Board').click()
-  await input.fill('/')
+  await openSlash('/')
   await page.getByRole('option', { name: /^swarmit / }).waitFor()
   assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
-  await input.press('Escape')
-  await input.fill('')
+  await clearSlash()
   const swarmitOption = await discover('/', 'swarmit')
   await swarmitOption.click()
   await input.press('End')
@@ -395,17 +417,16 @@ export async function review(page: Page, model: Provider, record: Evidence) {
 }
 
 async function noCommand(page: Page) {
-  const { input } = view(page)
-  await input.fill('/')
+  const { clearSlash, openSlash } = view(page)
+  await openSlash('/')
   await page.getByRole('option', { name: /^Compact / }).waitFor()
   assert.equal(await page.getByRole('option', { name: /^swarmit / }).count(), 0)
   assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
-  await input.press('Escape')
-  await input.fill('')
+  await clearSlash()
 }
 
 export async function toggle(page: Page, record: Evidence) {
-  const { button, enabled, discover, input } = view(page)
+  const { button, enabled, clearSlash, discover } = view(page)
   const disabled = page.getByRole('switch', {
     name: 'Enable SwarmBeat',
     checked: false,
@@ -427,8 +448,7 @@ export async function toggle(page: Page, record: Evidence) {
   await button('New session').filter({ hasText: 'New Session' }).click()
   await discover()
   assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
-  await input.press('Escape')
-  await input.fill('')
+  await clearSlash()
   await openOriginal(page)
   await checkPanel(
     page,
