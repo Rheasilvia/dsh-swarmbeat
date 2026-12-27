@@ -5,9 +5,9 @@ import { activateStageHost } from '@client/features/stage/selection'
 import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
-import type { BoardSyncStore } from '@client/state/board-sync'
+import { isSettledSwarmSnapshot, type BoardSyncStore } from '@client/state/board-sync'
 import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
-import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
 import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './registry.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 
@@ -15,7 +15,11 @@ type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
   InjectFace<OpenSwarmSurfaceHandlers>
 
-export function createDockSlot(syncStore: BoardSyncStore, uiPrefsStore: UiPreferencesStore) {
+export function createDockSlot(
+  syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
+  uiPrefsStore: UiPreferencesStore,
+) {
   return withSlotErrorBoundary(
     function SwarmDockSlot({
       sessionId,
@@ -25,8 +29,9 @@ export function createDockSlot(syncStore: BoardSyncStore, uiPrefsStore: UiPrefer
       openWorkerChat,
       t,
     }: SwarmDockSlotProps) {
-      const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-      const activeSwarmId = snapshot !== null && !snapshot.finished ? snapshot.swarmId : null
+      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      const activeSwarmId =
+        snapshot !== null && !isSettledSwarmSnapshot(snapshot) ? snapshot.swarmId : null
       const syncState = useBoardSync(syncStore, activeSwarmId)
       const prefs = useUiPreferences(uiPrefsStore)
       const runtime = useStageSwarmRuntime(uiPrefsStore, activeSwarmId)

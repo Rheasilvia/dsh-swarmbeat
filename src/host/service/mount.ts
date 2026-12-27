@@ -5,6 +5,7 @@ import {
   buildRestartRecoveryNotice,
   isMemberWakeBlocked,
   type SwarmExecutorModelConfig,
+  type SwarmProjectionSnapshot,
   type SwarmRegisteredCommand,
 } from '@shared'
 import {
@@ -287,6 +288,7 @@ export async function mountSwarmEntry(deps: {
   readonly isInactiveRoot: () => boolean
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
+  readonly onStateChanged?: (snapshot: SwarmProjectionSnapshot) => void
   readonly formatPolicy?: BoardFormatPolicy
   readonly onMigrationInvalidated?: (dir: string) => void
 }): Promise<SwarmEntry | null> {
@@ -300,6 +302,7 @@ export async function mountSwarmEntry(deps: {
     channels: currentConfig.channels,
     onChildRegistered: deps.onChildRegistered,
     onChildUnregistered: deps.onChildUnregistered,
+    ...(deps.onStateChanged !== undefined ? { onStateChanged: deps.onStateChanged } : {}),
   })
   const skillsSvc =
     lookupOptionalService(deps.rootAgent.ctx, 'skills') ?? lookupOptionalService(deps.ctx, 'skills')

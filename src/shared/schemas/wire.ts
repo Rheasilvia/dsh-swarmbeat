@@ -97,6 +97,17 @@ export interface SwarmStateEventRecord {
   readonly data: SwarmProjectionSnapshot
 }
 
+export type SwarmActivationProjection = number | null
+
+export interface SwarmTurnIndexEntry {
+  readonly finished: boolean
+  readonly hasWorkers: boolean
+}
+
+export interface SwarmTurnIndexResponse {
+  readonly turns: Readonly<Record<string, SwarmTurnIndexEntry>>
+}
+
 export const DecoratedBoardMessageSchema: z.ZodType<DecoratedBoardMessage> = z
   .object({
     seq: int0,
@@ -198,4 +209,15 @@ export const SwarmMultiplexedSseFrameSchema: z.ZodType<SwarmMultiplexedSseFrame>
 export const SwarmStateEventRecordSchema: z.ZodType<SwarmStateEventRecord> = z.object({
   type: z.literal('plugin:agy-swarm/state'),
   data: SwarmProjectionSnapshotSchema,
+})
+
+export const SwarmActivationProjectionSchema: z.ZodType<SwarmActivationProjection> = int0.nullable()
+
+export const SwarmTurnIndexEntrySchema: z.ZodType<SwarmTurnIndexEntry> = z.object({
+  finished: bool,
+  hasWorkers: bool,
+})
+
+export const SwarmTurnIndexResponseSchema: z.ZodType<SwarmTurnIndexResponse> = z.object({
+  turns: z.record(str, SwarmTurnIndexEntrySchema),
 })

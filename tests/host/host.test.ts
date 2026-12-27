@@ -1333,11 +1333,14 @@ describe('host package', () => {
     expect(ordinarySession.tools.size).toBe(0)
 
     const records = rootSession.agent.session.snapshotEvents().map(pluginRecordOf).filter(Boolean)
-    expect(records.some((r) => r?.type === 'plugin:agy-swarm/state')).toBe(true)
+    expect(records.some((r) => r?.type === 'plugin:agy-swarm/state')).toBe(false)
 
     const agyProjection = mock.projections.get('agySwarm')
+    const activationProjection = mock.projections.get('agySwarmActivation')
     expect(agyProjection).toBeDefined()
+    expect(activationProjection).toBeDefined()
     expect(agyProjection?.wire?.summary).toBe(false)
+    expect(activationProjection?.wire?.summary).not.toBe(false)
     const initState = agyProjection!.init(rootSession.agent.session.header, 0 as never)
     expect(initState).toBeNull()
     const unrelatedEvent = {
@@ -3958,17 +3961,14 @@ describe('host package', () => {
 
     const published = [...mock.projections.values()]
     expect(published.length).toBeGreaterThan(0)
-    const latestSnapshot = rootSession.agent.session
-      .snapshotEvents()
-      .map((ev) => pluginRecordOf(ev))
-      .filter((record) => record?.type === 'plugin:agy-swarm/state')
-      .map(
-        (record) =>
-          record?.data as
-            { readonly latest_post?: { readonly preview?: string } | null } | undefined,
-      )
-      .at(-1)
-    expect(latestSnapshot?.latest_post?.preview).toContain('[done] round 1 complete')
+    expect(
+      rootSession.agent.session
+        .snapshotEvents()
+        .map((ev) => pluginRecordOf(ev))
+        .filter((record) => record?.type === 'plugin:agy-swarm/state'),
+    ).toEqual([])
+    const latestSnapshot = ctx.agySwarm.getSwarm('root-lifecycle')!.board.projectionSummary()
+    expect(latestSnapshot.latest_post?.preview).toContain('[done] round 1 complete')
 
     await mock.commands.get('beat')!.handler({
       commandId: 'cmd-lc-2' as never,
@@ -6417,11 +6417,10 @@ describe('host package', () => {
       .snapshotEvents()
       .map((ev) => pluginRecordOf(ev))
       .filter((record) => record?.type === 'plugin:agy-swarm/state')
-    expect(projectionsAfter.length).toBeGreaterThan(projectionsBefore)
-    const latestProjectionData = projectionsAfter[projectionsAfter.length - 1]?.data as {
-      readonly members?: ReadonlyArray<{ readonly name: string }>
-    }
-    expect(latestProjectionData.members?.map((m) => m.name).sort()).toEqual([
+    expect(projectionsAfter.length).toBe(projectionsBefore)
+    expect(projectionsAfter.length).toBe(0)
+    const latestProjectionData = orchestrator.board.projectionSummary()
+    expect(latestProjectionData.members.map((m) => m.name).sort()).toEqual([
       'batch-1',
       'coordinator',
     ])
@@ -10002,17 +10001,18 @@ describe('host package', () => {
       ),
     ).toBe(true)
 
-    const latestProjection = rootSession.agent.session
-      .snapshotEvents()
-      .map(pluginRecordOf)
-      .filter((record): record is NonNullable<typeof record> => record !== undefined)
-      .at(-1)?.data as
-      { readonly members?: readonly { name: string; model: string; paused: boolean }[] } | undefined
-    expect(latestProjection?.members?.find((m) => m.name === 'idle-w')).toMatchObject({
+    expect(
+      rootSession.agent.session
+        .snapshotEvents()
+        .map(pluginRecordOf)
+        .filter((record): record is NonNullable<typeof record> => record !== undefined),
+    ).toEqual([])
+    const latestProjection = orchestrator.board.projectionSummary()
+    expect(latestProjection.members.find((m) => m.name === 'idle-w')).toMatchObject({
       model: 'mock-backup',
       paused: false,
     })
-    expect(latestProjection?.members?.find((m) => m.name === 'monitor')).toMatchObject({
+    expect(latestProjection.members.find((m) => m.name === 'monitor')).toMatchObject({
       model: 'mock-backup',
       paused: false,
     })
@@ -10849,6 +10849,7 @@ describe('host package', () => {
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',
       '/api/agy-swarm/tasks',
+      '/api/agy-swarm/turns',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {
@@ -11503,12 +11504,13 @@ describe('host package', () => {
       },
       execRoot1,
     )
-    const afterPark = readFoldedProjection(root1, mock1)
-    expect(afterPark?.prompt_suggestion).toMatchObject({
+    const afterPark = ctx1.agySwarm.getSwarm('sess-suggest-proj')!.board.projectionSummary()
+    expect(readFoldedProjection(root1, mock1)).toBeNull()
+    expect(afterPark.prompt_suggestion).toMatchObject({
       text: 'Check @worker-1 progress and coverage',
       seq: 2,
     })
-    expect(typeof afterPark?.prompt_suggestion?.updatedAt).toBe('string')
+    expect(typeof afterPark.prompt_suggestion?.updatedAt).toBe('string')
 
     const membersDisk = JSON.parse(
       readFileSync(join(dataDir, 'sess-suggest-proj', 'members.json'), 'utf8'),
@@ -11564,13 +11566,14 @@ describe('host package', () => {
       },
       execRoot2,
     )
-    const afterDone = readFoldedProjection(root2, mock2)
-    expect(afterDone?.finished).toBe(true)
-    expect(afterDone?.prompt_suggestion).toMatchObject({
+    const afterDone = orch2.board.projectionSummary()
+    expect(readFoldedProjection(root2, mock2)).toBeNull()
+    expect(afterDone.finished).toBe(true)
+    expect(afterDone.prompt_suggestion).toMatchObject({
       text: `Verify ${'x'.repeat(233)}`,
       seq: 3,
     })
-    expect(typeof afterDone?.prompt_suggestion?.updatedAt).toBe('string')
+    expect(typeof afterDone.prompt_suggestion?.updatedAt).toBe('string')
 
     const reopenCmd = parseCommand('/swarmit add follow-up tests')!
     await mock2.commands.get('swarmit')!.handler({
@@ -11581,14 +11584,14 @@ describe('host package', () => {
       signal: new AbortController().signal,
     } as CommandInvocation)
 
-    const afterReopen = readFoldedProjection(root2, mock2)
-    expect(afterReopen?.finished).toBe(false)
-    expect(afterReopen?.prompt_suggestion).toBeUndefined()
+    const afterReopen = orch2.board.projectionSummary()
+    expect(afterReopen.finished).toBe(false)
+    expect(afterReopen.prompt_suggestion).toBeUndefined()
 
     await root2.tools
       .get('post_message')!
       .execute({ text: '@worker-1 add regression test', suggest_prompt: '   \n  ' }, execRoot2)
-    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toBeUndefined()
+    expect(orch2.board.projectionSummary().prompt_suggestion).toBeUndefined()
 
     await vi.waitFor(() => {
       expect(mock2.agents.get(workerId)?.tools.get('read_board')).toBeDefined()
@@ -11608,15 +11611,16 @@ describe('host package', () => {
       },
       execRoot2,
     )
-    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toMatchObject({
+    expect(orch2.board.projectionSummary().prompt_suggestion).toMatchObject({
       text: 'Run final check suite',
       seq: orch2.board.head,
     })
 
     await root2.tools.get('post_message')!.execute({ text: '[done] All tests green.' }, execRoot2)
-    const doneWithoutSuggestion = readFoldedProjection(root2, mock2)
-    expect(doneWithoutSuggestion?.finished).toBe(true)
-    expect(doneWithoutSuggestion?.prompt_suggestion).toBeUndefined()
+    const doneWithoutSuggestion = orch2.board.projectionSummary()
+    expect(readFoldedProjection(root2, mock2)).toBeNull()
+    expect(doneWithoutSuggestion.finished).toBe(true)
+    expect(doneWithoutSuggestion.prompt_suggestion).toBeUndefined()
   })
 
   it('unloads coordinator tools/prompts on [done], restores them on reopen, and blocks external resume for finished and killed members live and after restart', async () => {

@@ -20,8 +20,12 @@ import {
 } from '@client/domain/suggestions'
 import { SwarmPromptFillButton } from '@client/features/session/SwarmPromptFillButton'
 import { useBoardSync } from '@client/hooks/useBoardSync'
-import type { BoardSyncState, BoardSyncStore } from '@client/state/board-sync'
-import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
+import {
+  isSettledSwarmSnapshot,
+  type BoardSyncState,
+  type BoardSyncStore,
+} from '@client/state/board-sync'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
 import {
   findComposerCardFromAnchor,
   focusComposerInputFromAnchor,
@@ -67,10 +71,11 @@ export function usePromptSuggestionSlotData(
   useSessions: SessionsHook,
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   t?: Translate<SwarmLocaleKey>,
   enabled = true,
 ) {
-  const snapshot = useSessionSwarmProjection(useSessions, sessionId)
+  const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions, enabled)
   const getDismissal = useCallback(
     () => dismissalStore.getSession(sessionId),
     [dismissalStore, sessionId],
@@ -78,7 +83,7 @@ export function usePromptSuggestionSlotData(
   const dismissal = useSyncExternalStore(dismissalStore.subscribe, getDismissal)
   const syncState = useBoardSync(
     syncStore,
-    enabled && snapshot !== null && !snapshot.finished ? snapshot.swarmId : null,
+    enabled && snapshot !== null && !isSettledSwarmSnapshot(snapshot) ? snapshot.swarmId : null,
   )
   const context = useMemo<ResolvePromptSuggestionContext>(
     () => promptSuggestionContextFromSync(syncState, t),
@@ -148,6 +153,7 @@ function useComposerSuggestionState(
   useInput: InputHook,
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   t?: Translate<SwarmLocaleKey>,
   enabled = true,
 ) {
@@ -156,6 +162,7 @@ function useComposerSuggestionState(
     useSessions,
     dismissalStore,
     syncStore,
+    liveStore,
     t,
     enabled,
   )
@@ -192,6 +199,7 @@ interface BoundComposerSlotProps {
   readonly t?: Translate<SwarmLocaleKey>
   readonly dismissalStore: PromptSuggestionDismissalStore
   readonly syncStore: BoardSyncStore
+  readonly liveStore: SwarmLiveStore
   readonly mountedComposers?: MountedComposerRegistry
 }
 
@@ -203,6 +211,7 @@ function BoundComposerSuggestion({
   t,
   dismissalStore,
   syncStore,
+  liveStore,
   mountedComposers,
 }: BoundComposerSlotProps) {
   const { anchorRef: anchor, attachAnchor, isRoot: isRootComposer } = useComposerAnchor()
@@ -212,6 +221,7 @@ function BoundComposerSuggestion({
     useInput,
     dismissalStore,
     syncStore,
+    liveStore,
     t,
     isRootComposer,
   )
@@ -296,6 +306,7 @@ function BoundPromptFill({
   t,
   dismissalStore,
   syncStore,
+  liveStore,
 }: BoundComposerSlotProps) {
   const { anchorRef: anchor, attachAnchor, isRoot: isRootComposer } = useComposerAnchor()
   const { snapshot, dismissal, context, canAccept } = useComposerSuggestionState(
@@ -304,6 +315,7 @@ function BoundPromptFill({
     useInput,
     dismissalStore,
     syncStore,
+    liveStore,
     t,
     isRootComposer,
   )
@@ -333,6 +345,7 @@ function createBoundComposerSlot<P extends OverlaySlotProps | LeftSlotProps>(
   Component: ComponentType<BoundComposerSlotProps>,
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   mountedComposers?: MountedComposerRegistry,
 ) {
   return withSlotErrorBoundary(
@@ -347,6 +360,7 @@ function createBoundComposerSlot<P extends OverlaySlotProps | LeftSlotProps>(
           {...(typeof props.t === 'function' ? { t: props.t } : {})}
           dismissalStore={dismissalStore}
           syncStore={syncStore}
+          liveStore={liveStore}
           {...(mountedComposers !== undefined ? { mountedComposers } : {})}
         />
       )
@@ -358,12 +372,14 @@ function createBoundComposerSlot<P extends OverlaySlotProps | LeftSlotProps>(
 export function createComposerSuggestionOverlaySlot(
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   mountedComposers?: MountedComposerRegistry,
 ) {
   return createBoundComposerSlot<OverlaySlotProps>(
     BoundComposerSuggestion,
     dismissalStore,
     syncStore,
+    liveStore,
     mountedComposers,
   )
 }
@@ -371,6 +387,12 @@ export function createComposerSuggestionOverlaySlot(
 export function createPromptFillSlot(
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
 ) {
-  return createBoundComposerSlot<LeftSlotProps>(BoundPromptFill, dismissalStore, syncStore)
+  return createBoundComposerSlot<LeftSlotProps>(
+    BoundPromptFill,
+    dismissalStore,
+    syncStore,
+    liveStore,
+  )
 }

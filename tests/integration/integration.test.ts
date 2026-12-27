@@ -598,6 +598,7 @@ describe('dsh-swarmbeat end-to-end integration', () => {
       .snapshotEvents()
       .map(pluginRecordOf)
       .filter((r) => r?.type === 'plugin:agy-swarm/state')
-    expect(pluginRecords.length).toBeGreaterThan(0)
+    expect(pluginRecords).toEqual([])
+    expect(ctx.agySwarm.getSwarm('e2e-root')?.board.projectionSummary().swarmId).toBe('e2e-root')
   })
 })

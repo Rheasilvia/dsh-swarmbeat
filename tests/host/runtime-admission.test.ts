@@ -488,7 +488,7 @@ describe('host runtime admission, provider selection, and scoped lifecycle', () 
     expect(ctx.get('agySwarm')).toBeDefined()
     expect(services.commands.size).toBe(initialCommandCount)
     expect(services.routes.size).toBe(initialRouteCount)
-    expect(services.projections.size).toBe(1)
+    expect(services.projections.size).toBe(2)
 
     const activateSecond = await services.commands.get('swarmit')!.handler({
       commandId: 'cmd-2' as never,

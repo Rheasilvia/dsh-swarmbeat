@@ -168,20 +168,51 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       head: activeSnapshot.head,
       artifacts: [previewArtifact],
     }
+    const historicalSnapshot = {
+      ...activeSnapshot,
+      swarmId: 'historical-swarm',
+      finished: true,
+      counts: { ...activeSnapshot.counts, working: 0 },
+    }
+    const finishedActiveSnapshot = {
+      ...activeSnapshot,
+      finished: true,
+      counts: { ...activeSnapshot.counts, working: 0 },
+    }
+    let currentLiveSnapshot = activeSnapshot
+    const sseControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+    const encoder = new TextEncoder()
     const sessions = createReactiveSessionList({
       projectionsBySession: {
         [activeSnapshot.swarmId]: { values: { agySwarm: activeSnapshot } },
         'sub-session': { values: { agySwarm: activeSnapshot } },
         'historical-session': {
-          values: { agySwarm: { ...activeSnapshot, swarmId: 'historical-swarm', finished: true } },
+          values: { agySwarm: historicalSnapshot },
         },
       },
     })
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/events')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            sseControllers.push(controller)
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
       if (url.includes('/snapshot')) {
-        return new Response(JSON.stringify(activeSnapshot), { status: 200 })
+        const requestedId = parsed.searchParams.get('swarmId')
+        const snap =
+          requestedId === 'historical-session' || requestedId === 'historical-swarm'
+            ? historicalSnapshot
+            : currentLiveSnapshot
+        return new Response(JSON.stringify(snap), { status: 200 })
       }
       if (url.includes('/messages')) {
         return new Response(
@@ -329,17 +360,29 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       expect(getStagePanes(container)).toHaveLength(1)
 
       act(() => {
+        currentLiveSnapshot = finishedActiveSnapshot
+        for (const ctrl of sseControllers) {
+          try {
+            ctrl.enqueue(
+              encoder.encode(
+                `event: snapshot\ndata: ${JSON.stringify({ swarmId: activeSnapshot.swarmId, data: finishedActiveSnapshot })}\n\n`,
+              ),
+            )
+          } catch {
+            continue
+          }
+        }
         sessions.setSnapshot({
           projectionsBySession: {
             [activeSnapshot.swarmId]: {
-              values: { agySwarm: { ...activeSnapshot, finished: true } },
+              values: { agySwarm: finishedActiveSnapshot },
             },
             'sub-session': {
-              values: { agySwarm: { ...activeSnapshot, finished: true } },
+              values: { agySwarm: finishedActiveSnapshot },
             },
             'historical-session': {
               values: {
-                agySwarm: { ...activeSnapshot, swarmId: 'historical-swarm', finished: true },
+                agySwarm: historicalSnapshot,
               },
             },
           },

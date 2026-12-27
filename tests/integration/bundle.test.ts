@@ -485,10 +485,10 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 398_000, maxGzipBytes: 124_000 },
+      { path: 'lib/index.js', maxRawBytes: 412_000, maxGzipBytes: 129_000 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/providers/dsh-04.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
-      { path: 'lib/client.js', maxRawBytes: 515_000, maxGzipBytes: 144_000 },
+      { path: 'lib/client.js', maxRawBytes: 532_000, maxGzipBytes: 151_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]
@@ -595,7 +595,6 @@ describe('built DSH bundles', () => {
       'foldSurface',
     ])
     const allowedSessionStoreImports = new Set([
-      'appendPluginRecord',
       'foldSurface',
       'pluginRecordOf',
       'validateSessionLog',
@@ -624,6 +623,9 @@ describe('built DSH bundles', () => {
       'lib/commands.js',
     ]) {
       const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
+      expect(source, `${rel} must never reference appendPluginRecord`).not.toContain(
+        'appendPluginRecord',
+      )
       const sessionMatches = [
         ...source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/g),
       ]

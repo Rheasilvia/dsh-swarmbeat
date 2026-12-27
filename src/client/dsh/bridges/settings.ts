@@ -83,7 +83,10 @@ function parseDshFormSnapshot(raw: unknown): SwarmSettingsFormSnapshot {
   }
 }
 
-export function createSwarmSettingsController(ctx: ClientContext): SwarmSettingsController {
+export function createSwarmSettingsController(
+  ctx: ClientContext,
+  onActivationExecuted?: (sessionId: string) => void,
+): SwarmSettingsController {
   const listeners = new Set<() => void>()
   let activeForm: DshConfigFormHandle | null = null
   let unsubscribeForm: (() => void) | null = null
@@ -164,9 +167,12 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
       !sessionId ||
       name !== SWARM_PRIMARY_COMMAND ||
       !isRecord(result) ||
-      result['kind'] !== 'success' ||
-      result['text'] !== SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE
+      result['kind'] !== 'success'
     ) {
+      return
+    }
+    if (result['text'] !== SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE) {
+      onActivationExecuted?.(sessionId)
       return
     }
     const sameOpen = state.openSessionId === sessionId

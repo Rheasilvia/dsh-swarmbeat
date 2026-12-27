@@ -8,6 +8,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayState } from '@client/domain/members'
 import { deriveWorkerSurfaceSummary, resolveSwarmDisplayTitle } from '@client/domain/surface'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
+import type { SwarmLiveStore } from '@client/dsh/bridges/live'
 import {
   isRecord,
   readSessionList,
@@ -18,6 +19,7 @@ import { withSlotErrorBoundary } from './registry.ts'
 
 export interface RegisterActivitySourceOptions {
   readonly ctx: ClientContext
+  readonly liveStore: SwarmLiveStore
   readonly t: Translate<SwarmLocaleKey>
   readonly openBoard: (swarmId: string) => void
 }
@@ -141,7 +143,12 @@ const SwarmActivityIcon = withSlotErrorBoundary(
   },
 )
 
-export function registerActivitySource({ ctx, t, openBoard }: RegisterActivitySourceOptions): void {
+export function registerActivitySource({
+  ctx,
+  liveStore,
+  t,
+  openBoard,
+}: RegisterActivitySourceOptions): void {
   ctx.slots.inject('conversation.session.panel.activity.icon', () =>
     ctx.slots.register(
       {
@@ -170,29 +177,29 @@ export function registerActivitySource({ ctx, t, openBoard }: RegisterActivitySo
         order: 150,
         uncounted: true,
         observe(sessionId: SessionId) {
-          let cachedList: unknown = UNINITIALIZED
+          let cachedSnapshot: SwarmProjectionSnapshot | null | typeof UNINITIALIZED = UNINITIALIZED
           let cachedLocaleRevision: number | undefined
           let cached: readonly SessionPanelActivityItem[] = EMPTY_ITEMS
           return {
             getSnapshot() {
               const list = sessions.getSnapshot()
+              const legacy = readSwarmProjection(sessionProjections(list), sessionId)
+              const snapshot = liveStore.getSnapshot(sessionId, legacy)
               const localeRevision = readLocaleRevision()
-              if (list !== cachedList || localeRevision !== cachedLocaleRevision) {
-                cachedList = list
+              if (snapshot !== cachedSnapshot || localeRevision !== cachedLocaleRevision) {
+                cachedSnapshot = snapshot
                 cachedLocaleRevision = localeRevision
-                cached = buildSwarmActivityItems(
-                  readSwarmProjection(sessionProjections(list), sessionId),
-                  t,
-                  openBoard,
-                )
+                cached = buildSwarmActivityItems(snapshot, t, openBoard)
               }
               return cached
             },
             subscribe: (listener: () => void) => {
+              const unsubLive = liveStore.subscribe(sessionId, listener)
               const unsubSessions = sessions.subscribe(listener)
               const unsubLocale =
                 typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : undefined
               return () => {
+                unsubLive()
                 unsubSessions()
                 unsubLocale?.()
               }

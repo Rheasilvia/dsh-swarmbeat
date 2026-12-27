@@ -3056,14 +3056,10 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       .snapshotEvents()
       .map((ev) => pluginRecordOf(ev))
       .filter((record) => record?.type === 'plugin:agy-swarm/state')
-    expect(projectionsAfterPartial.length).toBeGreaterThan(projectionsBeforeZero)
-    const latestProjData = projectionsAfterPartial[projectionsAfterPartial.length - 1]?.data as {
-      readonly members?: ReadonlyArray<{ readonly name: string }>
-    }
-    expect(latestProjData.members?.map((m) => m.name).sort()).toEqual([
-      'coldbatch-1',
-      'coordinator',
-    ])
+    expect(projectionsAfterPartial.length).toBe(projectionsBeforeZero)
+    expect(projectionsAfterPartial.length).toBe(0)
+    const latestProjData = orchestrator.board.projectionSummary()
+    expect(latestProjData.members.map((m) => m.name).sort()).toEqual(['coldbatch-1', 'coordinator'])
 
     expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
     expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
@@ -3583,7 +3579,13 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         .snapshotEvents()
         .map((ev) => pluginRecordOf(ev))
         .filter((record) => record?.type === 'plugin:agy-swarm/state').length,
-    ).toBeGreaterThan(projectionsBeforeSingle)
+    ).toBe(0)
+    expect(
+      orchestrator.board
+        .projectionSummary()
+        .members.map((m) => m.name)
+        .sort(),
+    ).toEqual(['coordinator', 'mismatch-1'])
   })
 
   it('clears forked child inbox queues during setup before ordered handoff while preserving source and resumed inboxes', async () => {

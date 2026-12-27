@@ -1,14 +1,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { SessionEventLike } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type {
-  ConversationNodeContext,
-  ConversationNodeDefinition,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useCallback, useSyncExternalStore } from 'react'
-import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
+import { createElement, useCallback, useMemo, useSyncExternalStore } from 'react'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import {
   createPromptSuggestionDismissalStore,
@@ -19,11 +12,21 @@ import { deriveWorkerSurfaceSummary, type SwarmTurnPhaseMetadata } from '@client
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
-import { createBoardSyncStore, type BoardSyncStore } from '@client/state/board-sync'
+import { isSettledSwarmSnapshot, type BoardSyncStore } from '@client/state/board-sync'
 import {
   createMountedComposerRegistry,
   type MountedComposerRegistry,
 } from '@client/dsh/bridges/composer'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
+import {
+  collectVisibleClosedTurns,
+  readTurnProcessIdentity,
+  SWARM_TURN_STATE_NODE_KIND,
+  swarmTurnStateConversationDefinition,
+  useTurnIndexEntry,
+  type SwarmTurnIndexStore,
+  type TurnIndexLookupKey,
+} from '@client/dsh/bridges/turns'
 import {
   createComposerSuggestionOverlaySlot,
   createPromptFillSlot,
@@ -34,17 +37,8 @@ import {
   readSessionList,
   readSwarmProjection,
   sessionProjections,
-  useSessionSwarmProjection,
 } from '@client/dsh/bridges/projection'
 import { withSlotErrorBoundary } from './registry.ts'
-
-const SWARM_TURN_STATE_NODE_KIND = 'agy-swarm-turn-state' as const
-
-declare module '@deepseek-ai/dsh-client-ui-chat/client' {
-  interface ChatNodeDataMap {
-    'agy-swarm-turn-state': SwarmTurnPhaseMetadata
-  }
-}
 
 type SwarmTurnProcessSlotProps = PropsRuntime<'conversation.chat.node', 'turn-process'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
@@ -56,103 +50,98 @@ type SwarmInputPlaceholderSlotProps = PropsRuntime<'conversation.input.placehold
   readonly matched: { readonly active: true }
 } & PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
-function readStateSnapshot(event: SessionEventLike): SwarmProjectionSnapshot | null {
-  const parsed = SwarmStateEventRecordSchema.safeParse(event)
-  return parsed.success ? parsed.data.data : null
-}
-
-const swarmTurnStateConversationDefinition: ConversationNodeDefinition<SwarmTurnPhaseMetadata> = {
-  kind: SWARM_TURN_STATE_NODE_KIND,
-  target: 'chat',
-  match(event) {
-    if (readStateSnapshot(event) === null) return null
-    return { id: String(event.seq), role: 'start' }
-  },
-  start(_context, match) {
-    const snapshot = readStateSnapshot(match.event)
-    if (snapshot === null) {
-      throw new Error('agy-swarm-turn-state start requires plugin:agy-swarm/state')
-    }
-    const summary = deriveWorkerSurfaceSummary(snapshot)
-    return {
-      finished: snapshot.finished,
-      hasWorkers: summary.counts.total > 0,
-    }
-  },
-  update(context) {
-    return context.state
-  },
-  buildViewNode(
-    context: ConversationNodeContext<SwarmTurnPhaseMetadata>,
-  ): ChatConversationViewNode | null {
-    if (context.start === undefined || context.state === undefined) return null
-    const loc = context.start.location
-    if (loc.kind !== 'turn' && loc.kind !== 'step') return null
-    return {
-      key: context.key,
-      kind: SWARM_TURN_STATE_NODE_KIND,
-      id: context.id,
-      target: 'chat',
-      anchorSeq: context.start.event.seq,
-      location: loc,
-      visibility: 'hidden',
-      data: context.state,
-    }
-  },
-}
-
 const EMPTY_TURN_SWARM: readonly SwarmTurnPhaseMetadata[] = Object.freeze([])
+const EMPTY_TURN_LOOKUPS: readonly TurnIndexLookupKey[] = Object.freeze([])
 
 const EMPTY_TURN_SWARM_SOURCE: ObservableSnapshot<readonly SwarmTurnPhaseMetadata[]> = {
   getSnapshot: () => EMPTY_TURN_SWARM,
   subscribe: () => () => {},
 }
 
-const SwarmTurnProcessSlot = withSlotErrorBoundary(
-  function SwarmTurnProcessSlot({ node, turnProcess, useChat, t }: SwarmTurnProcessSlotProps) {
-    const source = useChat(
-      (chat) =>
-        chat?.nodes?.turnDataSource?.(node.data.turn, SWARM_TURN_STATE_NODE_KIND) ??
-        EMPTY_TURN_SWARM_SOURCE,
-    )
-    const subscribe = useCallback((listener: () => void) => source.subscribe(listener), [source])
-    const getSnapshot = useCallback(() => source.getSnapshot(), [source])
-    const entries = useSyncExternalStore(subscribe, getSnapshot)
-    const turnSwarm = entries[entries.length - 1]
-    return createElement(SwarmTurnProcessView, {
+function createTurnProcessSlot(turnIndexStore: SwarmTurnIndexStore) {
+  return withSlotErrorBoundary(
+    function SwarmTurnProcessSlot({
+      sessionId,
       node,
       turnProcess,
-      turnSwarm,
+      useChat,
       t,
-    })
-  },
-  { getResetKeys: (props) => [props.sessionId, props.node] },
-)
+    }: SwarmTurnProcessSlotProps) {
+      const source = useChat(
+        (chat) =>
+          chat?.nodes?.turnDataSource?.(node.data.turn, SWARM_TURN_STATE_NODE_KIND) ??
+          EMPTY_TURN_SWARM_SOURCE,
+      )
+      const subscribe = useCallback((listener: () => void) => source.subscribe(listener), [source])
+      const getSnapshot = useCallback(() => source.getSnapshot(), [source])
+      const entries = useSyncExternalStore(subscribe, getSnapshot)
+      const legacyTurnSwarm = entries[entries.length - 1]
+      const timelineTurns = useChat((chat) => chat?.timeline?.turns)
+      const chatNodes = useChat((chat) => chat?.nodes)
+      const identity = useMemo(() => readTurnProcessIdentity(node), [node])
+      const visibleTurns = useMemo(
+        () =>
+          legacyTurnSwarm === undefined
+            ? collectVisibleClosedTurns(
+                timelineTurns,
+                chatNodes,
+                SWARM_TURN_STATE_NODE_KIND,
+                identity,
+              )
+            : EMPTY_TURN_LOOKUPS,
+        [chatNodes, identity, legacyTurnSwarm, timelineTurns],
+      )
+      const indexedTurnSwarm = useTurnIndexEntry(
+        turnIndexStore,
+        sessionId,
+        identity,
+        visibleTurns,
+        legacyTurnSwarm === undefined,
+      )
+      return createElement(SwarmTurnProcessView, {
+        node,
+        turnProcess,
+        turnSwarm: legacyTurnSwarm ?? indexedTurnSwarm,
+        t,
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId, props.node] },
+  )
+}
 
-const SwarmTurnTailSlot = withSlotErrorBoundary(
-  function SwarmTurnTailSlot({ sessionId, turn, useSessions, useChat, t }: SwarmTurnTailSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    const latestTurn = useChat(
-      (chat) => chat?.timeline?.turnOrder?.[chat.timeline.turnOrder.length - 1],
-    )
-    const sessionRunning = useChat(
-      (chat) =>
-        latestTurn !== undefined && chat?.timeline?.turns?.get(latestTurn)?.status === 'open',
-    )
-    return createElement(SwarmTurnTailWaiting, {
-      snapshot,
-      isLatestTurn: latestTurn === turn.turn,
-      sessionRunning,
-      waitingSince: turn.status === 'closed' ? turn.end?.time : undefined,
+function createTurnTailSlot(liveStore: SwarmLiveStore) {
+  return withSlotErrorBoundary(
+    function SwarmTurnTailSlot({
+      sessionId,
+      turn,
+      useSessions,
+      useChat,
       t,
-    })
-  },
-  { getResetKeys: (props) => [props.sessionId, props.turn.turn, props.seq] },
-)
+    }: SwarmTurnTailSlotProps) {
+      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      const latestTurn = useChat(
+        (chat) => chat?.timeline?.turnOrder?.[chat.timeline.turnOrder.length - 1],
+      )
+      const sessionRunning = useChat(
+        (chat) =>
+          latestTurn !== undefined && chat?.timeline?.turns?.get(latestTurn)?.status === 'open',
+      )
+      return createElement(SwarmTurnTailWaiting, {
+        snapshot,
+        isLatestTurn: latestTurn === turn.turn,
+        sessionRunning,
+        waitingSince: turn.status === 'closed' ? turn.end?.time : undefined,
+        t,
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId, props.turn.turn, props.seq] },
+  )
+}
 
 function createInputPlaceholderSlot(
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
 ) {
   return withSlotErrorBoundary(
     function SwarmInputPlaceholderSlot({
@@ -165,6 +154,7 @@ function createInputPlaceholderSlot(
         useSessions,
         dismissalStore,
         syncStore,
+        liveStore,
         t,
       )
       return createElement(SwarmInputPlaceholder, {
@@ -182,16 +172,22 @@ function collectPlaceholderSyncState(
   list: unknown,
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   mountedComposers: MountedComposerRegistry,
   t: Translate<SwarmLocaleKey>,
 ): { readonly activeIds: Set<string>; readonly activeSwarmIds: Set<string> } {
   const activeIds = new Set<string>()
   const activeSwarmIds = new Set<string>()
   const projections = sessionProjections(list)
-  if (!projections || typeof projections !== 'object') return { activeIds, activeSwarmIds }
-  for (const sessionId of Object.keys(projections)) {
-    const snapshot = readSwarmProjection(projections, sessionId)
-    const active = snapshot !== null && !snapshot.finished && mountedComposers.has(sessionId)
+  const candidateIds = new Set<string>(liveStore.trackedSessionIds())
+  if (projections && typeof projections === 'object') {
+    for (const sessionId of Object.keys(projections)) candidateIds.add(sessionId)
+  }
+  for (const sessionId of candidateIds) {
+    const legacy = readSwarmProjection(projections, sessionId)
+    const snapshot = liveStore.getSnapshot(sessionId, legacy)
+    const active =
+      snapshot !== null && !isSettledSwarmSnapshot(snapshot) && mountedComposers.has(sessionId)
     if (active) activeSwarmIds.add(snapshot.swarmId)
     const syncState = active ? syncStore.getSnapshot(snapshot.swarmId) : null
     const context = syncState !== null ? promptSuggestionContextFromSync(syncState, t) : { t }
@@ -208,22 +204,32 @@ function collectPlaceholderSyncState(
 const sameStringSet = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
   left.size === right.size && [...left].every((value) => right.has(value))
 
-export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore): void {
-  const activeSyncStore = syncStore ?? createBoardSyncStore()
-  if (syncStore === undefined) {
-    ctx.effect(() => () => activeSyncStore.dispose())
-  }
+export interface RegisterTurnSlotsOptions {
+  readonly ctx: ClientContext
+  readonly syncStore: BoardSyncStore
+  readonly liveStore: SwarmLiveStore
+  readonly turnIndexStore: SwarmTurnIndexStore
+}
 
+export function registerTurnSlots(options: RegisterTurnSlotsOptions): void {
+  const { ctx, syncStore: activeSyncStore, liveStore: activeLiveStore, turnIndexStore } = options
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
   const mountedComposers = createMountedComposerRegistry()
   const dismissalStore = createPromptSuggestionDismissalStore()
-  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(dismissalStore, activeSyncStore)
+  const SwarmTurnProcessSlot = createTurnProcessSlot(turnIndexStore)
+  const SwarmTurnTailSlot = createTurnTailSlot(activeLiveStore)
+  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(
+    dismissalStore,
+    activeSyncStore,
+    activeLiveStore,
+  )
   const SwarmComposerSuggestionOverlaySlot = createComposerSuggestionOverlaySlot(
     dismissalStore,
     activeSyncStore,
+    activeLiveStore,
     mountedComposers,
   )
-  const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore)
+  const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore, activeLiveStore)
 
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(() => scope.uiConversation.events.register(swarmTurnStateConversationDefinition))
@@ -240,7 +246,6 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
       SwarmTurnProcessSlot,
     ),
   )
-
   ctx.slots.inject('conversation.chat.turnTail', () =>
     ctx.slots.register(
       {
@@ -252,7 +257,6 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
       SwarmTurnTailSlot,
     ),
   )
-
   ctx.slots.inject('conversation.input.overlay', () =>
     ctx.slots.register(
       {
@@ -263,7 +267,6 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
       SwarmComposerSuggestionOverlaySlot,
     ),
   )
-
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -299,6 +302,7 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
             snapshotList,
             dismissalStore,
             activeSyncStore,
+            activeLiveStore,
             mountedComposers,
             t,
           )
@@ -341,6 +345,7 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
 
     syncPlaceholderRegistration()
     const unsubscribeSessions = clientSessions.subscribe(syncPlaceholderRegistration)
+    const unsubscribeLive = activeLiveStore.subscribeAny(syncPlaceholderRegistration)
     const unsubscribeDismissal = dismissalStore.subscribe(syncPlaceholderRegistration)
     const unsubscribeMounted = mountedComposers.subscribe(syncPlaceholderRegistration)
     const unsubscribeLocale =
@@ -349,6 +354,7 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
         : () => {}
     scope.effect(() => () => {
       unsubscribeSessions()
+      unsubscribeLive()
       unsubscribeDismissal()
       unsubscribeMounted()
       unsubscribeLocale()

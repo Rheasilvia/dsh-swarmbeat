@@ -25,6 +25,7 @@ import {
 } from './board/reader.ts'
 import { isSqliteStorageError } from './core/diagnostics.ts'
 import { EXECUTOR_SQLITE_SCHEMA } from './sqlite/executor.ts'
+import { TURN_INDEX_SQLITE_SCHEMA } from './sqlite/turns.ts'
 import { resolveHostIo, type HostIo, type SqliteEnsureOptions } from './sqlite/io.ts'
 import type {
   SqliteComponentSchema,
@@ -103,6 +104,7 @@ export function createStorageMigration(ctx: Context, io: HostIo): StorageMigrati
   let compatibleVersions = new Set<number>(DEFAULT_BOARD_FORMAT_VERSIONS)
   const sqliteComponents = new Map<string, SqliteComponentSchema>([
     [EXECUTOR_SQLITE_SCHEMA.component, EXECUTOR_SQLITE_SCHEMA],
+    [TURN_INDEX_SQLITE_SCHEMA.component, TURN_INDEX_SQLITE_SCHEMA],
   ])
   const invalidationListeners = new Set<(dir: string) => void>()
   let disposed = false

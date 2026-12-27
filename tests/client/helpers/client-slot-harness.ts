@@ -59,6 +59,7 @@ export interface FakeConfigFormsService {
 
 export interface ApplyClientPluginOptions {
   readonly getSessionList?: () => SessionListSnapshot
+  readonly getBinding?: (sessionId: string) => unknown
   readonly refreshProjections?: (sessionId: string) => Promise<void>
   readonly omitSessions?: boolean
   readonly configForms?: FakeConfigFormsService
@@ -244,6 +245,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
               ...(options.refreshProjections !== undefined
                 ? { refreshProjections: options.refreshProjections }
                 : {}),
+              ...(options.getBinding !== undefined ? { binding: options.getBinding } : {}),
             }
       const sessionPanelActivities = {
         register: (source: RegisteredActivitySource) => {

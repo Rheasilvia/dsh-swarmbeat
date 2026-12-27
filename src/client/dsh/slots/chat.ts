@@ -24,7 +24,8 @@ import type { ComposerBridge } from '@client/dsh/bridges/composer'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
-import { isRecord, useSessionSwarmProjection } from '@client/dsh/bridges/projection'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
+import { isRecord } from '@client/dsh/bridges/projection'
 import type { SwarmSettingsController } from '@client/dsh/bridges/settings'
 import {
   readOptionalLocaleString,
@@ -109,6 +110,7 @@ export interface RegisterChatSlotsOptions {
   readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
   readonly settingsController: SwarmSettingsController
   readonly syncStore: BoardSyncStore
+  readonly liveStore: SwarmLiveStore
   readonly uiPrefsStore: UiPreferencesStore
   readonly composerBridge: ComposerBridge
   readonly fallbackT: Translate<SwarmLocaleKey>
@@ -146,66 +148,72 @@ function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
   )
 }
 
-const SwarmCommandPillSlot = withSlotErrorBoundary(
-  function SwarmCommandPillSlot({
-    sessionId,
-    raw,
-    interactive,
-    useSessions,
-    openBoard,
-    t,
-  }: SwarmCommandPillSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmCommandPill, {
+function createCommandPillSlot(liveStore: SwarmLiveStore) {
+  return withSlotErrorBoundary(
+    function SwarmCommandPillSlot({
+      sessionId,
       raw,
       interactive,
+      useSessions,
+      openBoard,
       t,
-      onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
-    })
-  },
-  { getResetKeys: (props) => [props.sessionId, props.raw] },
-)
+    }: SwarmCommandPillSlotProps) {
+      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      return createElement(SwarmCommandPill, {
+        raw,
+        interactive,
+        t,
+        onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId, props.raw] },
+  )
+}
 
-const SwarmLegacyWakeSlot = withSlotErrorBoundary(
-  function SwarmLegacyWakeSlot({
-    sessionId,
-    raw,
-    interactive,
-    useSessions,
-    openBoard,
-    t,
-  }: SwarmLegacyWakeSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmLegacyWakeBubble, {
+function createLegacyWakeSlot(liveStore: SwarmLiveStore) {
+  return withSlotErrorBoundary(
+    function SwarmLegacyWakeSlot({
+      sessionId,
       raw,
       interactive,
+      useSessions,
+      openBoard,
       t,
-      onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
-    })
-  },
-  { getResetKeys: (props) => [props.sessionId, props.raw] },
-)
+    }: SwarmLegacyWakeSlotProps) {
+      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      return createElement(SwarmLegacyWakeBubble, {
+        raw,
+        interactive,
+        t,
+        onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId, props.raw] },
+  )
+}
 
-const SwarmTurnTriggerSlot = withSlotErrorBoundary(
-  function SwarmTurnTriggerSlot({
-    sessionId,
-    node,
-    useSessions,
-    openBoard,
-    t,
-  }: SwarmTurnTriggerSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmTurnTriggerView, {
+function createTurnTriggerSlot(liveStore: SwarmLiveStore) {
+  return withSlotErrorBoundary(
+    function SwarmTurnTriggerSlot({
+      sessionId,
       node,
+      useSessions,
+      openBoard,
       t,
-      ...(snapshot !== null ? { onOpenBoard: () => openBoard(snapshot.swarmId) } : {}),
-    })
-  },
-  {
-    fallback: (props) => renderTurnTriggerPlainFallback(props),
-    getResetKeys: (props) => [props.sessionId, props.node],
-  },
-)
+    }: SwarmTurnTriggerSlotProps) {
+      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      return createElement(SwarmTurnTriggerView, {
+        node,
+        t,
+        ...(snapshot !== null ? { onOpenBoard: () => openBoard(snapshot.swarmId) } : {}),
+      })
+    },
+    {
+      fallback: (props) => renderTurnTriggerPlainFallback(props),
+      getResetKeys: (props) => [props.sessionId, props.node],
+    },
+  )
+}
 
 const SwarmCommandSlot = withSlotErrorBoundary<SwarmCommandSlotProps>(SwarmCommandCard, {
   getResetKeys: (props) => [props.sessionId, props.node],
@@ -221,19 +229,24 @@ export function registerChatSlots({
   injectOpenSurface,
   settingsController,
   syncStore,
+  liveStore,
   uiPrefsStore,
   composerBridge,
   fallbackT,
   onOpenBoardStage,
 }: RegisterChatSlotsOptions): void {
-  const SwarmDockSlot = createDockSlot(syncStore, uiPrefsStore)
+  const SwarmDockSlot = createDockSlot(syncStore, liveStore, uiPrefsStore)
   const StagePipSlot = createStagePipSlot(
     syncStore,
+    liveStore,
     uiPrefsStore,
     composerBridge,
     fallbackT,
     onOpenBoardStage,
   )
+  const SwarmCommandPillSlot = createCommandPillSlot(liveStore)
+  const SwarmLegacyWakeSlot = createLegacyWakeSlot(liveStore)
+  const SwarmTurnTriggerSlot = createTurnTriggerSlot(liveStore)
   const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
     function SwarmSettingsOverlaySlot({ sessionId, t }: SwarmSettingsOverlaySlotProps) {
       const state = useSyncExternalStore(

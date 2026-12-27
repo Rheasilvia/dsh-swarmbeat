@@ -15,6 +15,7 @@ export interface SessionsHandle {
   readonly token: object
   readonly list: SessionList
   readonly refreshProjections?: (sessionId: string) => Promise<void>
+  readonly readMinOwnSeq?: (sessionId: string) => number
 }
 
 export interface SessionsHolder {
@@ -100,6 +101,44 @@ function snapshotsEqual(a: SessionTokenUsageSnapshot, b: SessionTokenUsageSnapsh
   )
 }
 
+function readSessionMinOwnSeqFromService(
+  service: Record<string, unknown>,
+  sessionId: string,
+): number {
+  const bindingFn = service['binding']
+  if (typeof bindingFn !== 'function') return 0
+  const binding: unknown = (bindingFn as (id: string) => unknown).call(service, sessionId)
+  if (!isRecord(binding)) return 0
+  let minOwnSeq = 0
+  const session = binding['session']
+  if (isRecord(session) && typeof session['inheritedEventCount'] === 'number') {
+    const count = session['inheritedEventCount']
+    if (Number.isSafeInteger(count) && count > minOwnSeq) minOwnSeq = count
+  }
+  const eventSource = binding['eventSource']
+  if (!isRecord(eventSource) || typeof eventSource['getSnapshot'] !== 'function') return minOwnSeq
+  const snapshot: unknown = (eventSource['getSnapshot'] as () => unknown).call(eventSource)
+  if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) return minOwnSeq
+  for (const item of snapshot['entries']) {
+    if (!isRecord(item) || item['type'] !== 'event') continue
+    const ev = item['event']
+    if (!isRecord(ev) || ev['type'] !== 'session/end-seed') continue
+    const data = ev['data']
+    const seq = ev['seq']
+    if (
+      isRecord(data) &&
+      data['inherited'] === true &&
+      typeof seq === 'number' &&
+      Number.isSafeInteger(seq) &&
+      seq >= 0 &&
+      seq + 1 > minOwnSeq
+    ) {
+      minOwnSeq = seq + 1
+    }
+  }
+  return minOwnSeq
+}
+
 export function createSessionsHolder(ctx: ClientContext): SessionsHolder {
   const listeners = new Set<() => void>()
   const refreshedByService = new WeakMap<object, Set<string>>()
@@ -121,6 +160,7 @@ export function createSessionsHolder(ctx: ClientContext): SessionsHolder {
       token: rawService,
       list,
       ...(refreshProjections !== undefined ? { refreshProjections } : {}),
+      readMinOwnSeq: (sessionId) => readSessionMinOwnSeqFromService(rawService, sessionId),
     }
     notify()
     scope.effect(() => () => {

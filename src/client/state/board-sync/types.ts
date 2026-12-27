@@ -146,6 +146,7 @@ export interface BoardSyncStoreOptions {
   readonly debounceMs?: number
   readonly leaseMs?: number
   readonly heartbeatMs?: number
+  readonly onSnapshot?: (swarmId: string, snapshot: SwarmProjectionSnapshot) => void
 }
 
 export interface BoardSyncStore {
@@ -256,6 +257,50 @@ export function computeMaxSeq(
 
 export function createEmptyStageSnapshot(swarmId: string, head = 0): StageSnapshot {
   return { swarmId, head, artifacts: [] }
+}
+
+function isLiveNarrator(raw: unknown): raw is Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null) return false
+  const m = raw as Record<string, unknown>
+  return m['role'] === 'narrator' && m['killed'] !== true && m['retired'] !== true
+}
+
+function isSettledMembers(members: unknown, working: number): boolean {
+  if (!Array.isArray(members)) return working === 0
+  let hasLiveNarrator = false
+  for (const raw of members) {
+    if (!isLiveNarrator(raw)) continue
+    hasLiveNarrator = true
+    if (raw['state'] === 'working') return false
+  }
+  return hasLiveNarrator ? working === 0 : true
+}
+
+export function isSettledSwarmSnapshot(snapshot: {
+  readonly finished: boolean
+  readonly counts: { readonly working: number }
+  readonly members?: readonly {
+    readonly role?: string
+    readonly state?: string
+    readonly killed?: boolean
+    readonly retired?: boolean
+  }[]
+}): boolean {
+  if (!snapshot.finished) return false
+  return isSettledMembers(snapshot.members, snapshot.counts.working)
+}
+
+export function readSnapshotSettled(payload: unknown): boolean | null {
+  if (typeof payload !== 'object' || payload === null) return null
+  const record = payload as Record<string, unknown>
+  const counts = record['counts']
+  if (typeof record['finished'] !== 'boolean' || typeof counts !== 'object' || counts === null) {
+    return null
+  }
+  const working = (counts as Record<string, unknown>)['working']
+  if (typeof working !== 'number') return null
+  if (!record['finished']) return false
+  return isSettledMembers(record['members'], working)
 }
 
 export function createStaticBoardSyncState(input: StaticBoardSyncInput): BoardSyncState {
