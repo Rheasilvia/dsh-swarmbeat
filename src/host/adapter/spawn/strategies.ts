@@ -31,6 +31,7 @@ export interface DshSpawnContext {
   readonly registry: DshSessionRegistry
   readonly onChildRegistered: ((sessionId: string) => void) | undefined
   readonly onChildUnregistered?: ((sessionId: string) => void) | undefined
+  readonly signal?: AbortSignal
 }
 
 export async function spawnDshMember(
@@ -68,6 +69,7 @@ export async function spawnDshMember(
       spec,
       seed,
       initialTurnViaSubagent,
+      ...(spawnCtx.signal !== undefined ? { signal: spawnCtx.signal } : {}),
     })
     if (created.sessionId !== childId) {
       spawnCtx.onChildRegistered?.(created.sessionId)

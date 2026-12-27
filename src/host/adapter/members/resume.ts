@@ -217,9 +217,10 @@ export async function resumeDshMember(
     readonly provider: DshRuntimeProvider
     readonly member: SwarmMemberRecord
     readonly knownId: SessionId
+    readonly signal?: AbortSignal
   },
 ): Promise<Agent | null> {
-  const { ctx, rootAgent, provider, knownId, ...attachDeps } = deps
+  const { ctx, rootAgent, provider, knownId, signal, ...attachDeps } = deps
   const referenceParent =
     attachDeps.registry.resolveAgentByName(ctx, attachDeps.member.added_by) ?? rootAgent
   const resumed = await provider.resumeMemberSession({
@@ -228,6 +229,7 @@ export async function resumeDshMember(
     referenceParent,
     member: attachDeps.member,
     sessionId: knownId,
+    ...(signal !== undefined ? { signal } : {}),
   })
   return attachLiveDshMember({
     ...attachDeps,

@@ -355,8 +355,8 @@ describe('host runtime admission, provider selection, and scoped lifecycle', () 
     }
   })
 
-  it('selects the 0.4 provider slot for admitted 0.4 releases and stays inactive on load failure without falling back to 0.3', async () => {
-    for (const version of ['0.4.0-rc.1', '0.4.0'] as const) {
+  it('admits DSH 0.4 releases via the 0.4 provider slot without loading 0.3', async () => {
+    for (const version of ['0.4.0-rc.1', '0.4.0', '0.4.2'] as const) {
       const root = mkdtempSync(join(tmpdir(), 'swarmbeat-04-slot-'))
       const ws = join(root, 'ws')
       mkdirSync(ws, { recursive: true })
@@ -370,22 +370,18 @@ describe('host runtime admission, provider selection, and scoped lifecycle', () 
         { name: '@deepseek-ai/dsh-app-boot', scope: 'installation', version },
       ])
 
-      const warnings: string[] = []
-      vi.spyOn(ctx.logger, 'warn').mockImplementation((message: unknown) => {
-        warnings.push(String(message))
-      })
-
       await ctx.plugin(commandsPlugin)
       await ctx.plugin(toolsPlugin)
       await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
 
-      expect(ctx.get('agySwarm') === undefined, version).toBe(true)
-      expect(ctx.get('agySwarmIo') === undefined, version).toBe(true)
-      expect(ctx.get('agySwarmRuntime') === undefined, version).toBe(true)
-      expect(services.commands.size, version).toBe(0)
-      expect(services.routes.size, version).toBe(0)
-      expect(services.projections.size, version).toBe(0)
-      expect(warnings.some((msg) => /0\.4/.test(msg) && /provider|implement/i.test(msg))).toBe(true)
+      expect(ctx.get('agySwarm'), version).toBeDefined()
+      expect(ctx.get('agySwarmIo'), version).toBeDefined()
+      const runtimeSvc = ctx.get('agySwarmRuntime') as
+        { readonly provider: { readonly line: string } } | undefined
+      expect(runtimeSvc?.provider.line, version).toBe('0.4')
+      expect(services.commands.has('swarmit'), version).toBe(true)
+      expect(services.routes.has('/api/agy-swarm/snapshot'), version).toBe(true)
+      expect(services.projections.has('agySwarm'), version).toBe(true)
     }
   })
 

@@ -9,7 +9,7 @@ import type {
 } from '@host/adapter'
 import type { CreateMemberSpec } from '@host/swarm'
 import { captureDelegatedBoundary } from '../shared/permissions.ts'
-import { createConfiguredSeededChild } from '../shared/setup.ts'
+import { canActivateMemberViaSubagent, createConfiguredSeededChild } from '../shared/setup.ts'
 
 export function canActivateDsh03ViaSubagent(
   toolkit: DshProviderToolkit,
@@ -17,18 +17,7 @@ export function canActivateDsh03ViaSubagent(
   spec: CreateMemberSpec,
   parentAgent: Agent,
 ): boolean {
-  if (spec.forkFrom !== null) return false
-  const subagents = toolkit.lookupOptionalService(ctx, 'subagents')
-  if (subagents === undefined) return false
-  if (typeof subagents.rootOf === 'function') {
-    try {
-      subagents.rootOf(parentAgent)
-      return true
-    } catch {
-      return false
-    }
-  }
-  return parentAgent.session.header.isSeeded !== true
+  return canActivateMemberViaSubagent(toolkit, ctx, spec, parentAgent)
 }
 
 async function createSubagentActivationSession(

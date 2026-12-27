@@ -69,6 +69,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly #fork: ForkCompat
   readonly #attachBaseDeps: MemberAttachBaseDeps
   readonly tracksHandoffAdmission = true
+  readonly #lifecycle = new AbortController()
   #rt: DshAdapterRuntime | null = null
   #disposed = false
 
@@ -141,6 +142,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         registry: this.#reg,
         onChildRegistered: this.#opts.onChildRegistered,
         onChildUnregistered: this.#opts.onChildUnregistered,
+        signal: this.#lifecycle.signal,
       },
       spec,
     )
@@ -307,6 +309,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   dispose(): void {
     this.#disposed = true
+    this.#lifecycle.abort(new Error('DshAgentAdapter disposed'))
     this.#composer.detachCoordinatorSurface()
     this.#reg.disposeAll()
   }
@@ -364,6 +367,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         provider: this.#provider,
         member,
         knownId,
+        signal: this.#lifecycle.signal,
       }),
     )
   }

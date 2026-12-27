@@ -198,8 +198,8 @@ export function createTurnIndexService(
         return
       }
       if (!isPlainRecord(boundary)) return
-      const openingSeq = boundary.openTurnStartSeq
-      const turnNumber = boundary.lastTurn
+      const openingSeq = boundary['openTurnStartSeq']
+      const turnNumber = boundary['lastTurn'] ?? boundary['turn']
       if (!isNonNegativeInt(openingSeq) || !isPositiveInt(turnNumber)) return
       const minOwnSeq = resolveSessionMinOwnSeqSync(rootAgent.session, header.isSeeded)
       if (minOwnSeq === null || openingSeq < minOwnSeq) return
