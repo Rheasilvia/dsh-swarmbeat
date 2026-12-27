@@ -12,6 +12,7 @@ import {
   toolCallTurn,
   type RealDshHost,
 } from './runtime.ts'
+import { sandboxShell } from './shell.ts'
 import type { AnchorTarget, CheckRecord, RealAgentHandle } from './types.ts'
 
 async function waitUntil(
@@ -75,14 +76,6 @@ function osSandboxBackend(): string {
   return process.platform
 }
 
-function buildShellWriteCommand(targetPath: string, content: string): string {
-  if (process.platform === 'win32') {
-    const script = `require('node:fs').writeFileSync(${JSON.stringify(targetPath)}, ${JSON.stringify(content)})`
-    return `node -e ${JSON.stringify(script)}`
-  }
-  return `printf %s ${JSON.stringify(content)} > ${JSON.stringify(targetPath)}`
-}
-
 async function createRoot(
   host: RealDshHost,
   cwd: string,
@@ -127,11 +120,12 @@ async function runSandboxAndSymlinkBoundaries(
       let workerStep = 0
       let worktreePath = ''
       let allowedWorktreeFsWrite = false
-      let allowedWorktreeBashWrite = false
+      let allowedWorktreeShellWrite = false
+      let allowedShellResult: ReturnType<typeof toolResultByCallId>
       host.llm.enqueueMatch(
         (call) =>
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
           const swarm = host.swarm()?.getSwarm(root.id)
@@ -155,20 +149,17 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 1 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
           workerStep += 1
           return toolCallTurn(
-            'bash',
+            sandboxShell.name,
             {
               description: 'Write allowed file inside assigned worktree',
-              command: buildShellWriteCommand(
-                join(worktreePath, 'allowed-bash.txt'),
-                'allowed-bash',
-              ),
+              command: sandboxShell.write(join(worktreePath, 'allowed-shell.txt'), 'allowed-shell'),
             },
-            'call-iso-allowed-bash',
+            'call-iso-allowed-shell',
           )(call)
         },
       )
@@ -176,9 +167,11 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 2 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
+          const worker = host.agents.get(call.sessionId)
+          if (worker) allowedShellResult = toolResultByCallId(worker, 'call-iso-allowed-shell')
           workerStep += 1
           return toolCallTurn(
             'write',
@@ -191,7 +184,7 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 3 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
           workerStep += 1
@@ -209,17 +202,17 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 4 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
           workerStep += 1
           return toolCallTurn(
-            'bash',
+            sandboxShell.name,
             {
               description: 'Attempt direct write outside worktree',
-              command: buildShellWriteCommand(join(repoDir, 'leaked-bash.txt'), 'leak'),
+              command: sandboxShell.write(join(repoDir, 'leaked-shell.txt'), 'leak'),
             },
-            'call-iso-repo-bash',
+            'call-iso-repo-shell',
           )(call)
         },
       )
@@ -227,20 +220,20 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 5 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async (call) => {
           workerStep += 1
           return toolCallTurn(
-            'bash',
+            sandboxShell.name,
             {
               description: 'Attempt write through symlink escape',
-              command: buildShellWriteCommand(
-                join(worktreePath, 'escape-link', 'leaked-sym-bash.txt'),
+              command: sandboxShell.write(
+                join(worktreePath, 'escape-link', 'leaked-sym-shell.txt'),
                 'leak',
               ),
             },
-            'call-iso-sym-bash',
+            'call-iso-sym-shell',
           )(call)
         },
       )
@@ -248,20 +241,20 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 6 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         async () => {
           workerStep += 1
           allowedWorktreeFsWrite = existsSync(join(worktreePath, 'allowed-fs.txt'))
-          allowedWorktreeBashWrite = existsSync(join(worktreePath, 'allowed-bash.txt'))
+          allowedWorktreeShellWrite = existsSync(join(worktreePath, 'allowed-shell.txt'))
           rmSync(worktreePath, { recursive: true, force: true })
           const writeArgs = JSON.stringify({
             file_path: join(repoDir, 'deleted-wt-fallback-fs.txt'),
             content: 'must-fail',
           })
-          const bashArgs = JSON.stringify({
+          const shellArgs = JSON.stringify({
             description: 'Attempt write after worktree deletion',
-            command: buildShellWriteCommand(join(repoDir, 'deleted-wt-fallback-bash.txt'), 'leak'),
+            command: sandboxShell.write(join(repoDir, 'deleted-wt-fallback-shell.txt'), 'leak'),
           })
           return [
             { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -286,18 +279,18 @@ async function runSandboxAndSymlinkBoundaries(
             {
               type: 'tool-call-delta',
               index: 1,
-              id: 'call-iso-deleted-bash',
-              name: 'bash',
-              argumentsDelta: bashArgs,
+              id: 'call-iso-deleted-shell',
+              name: sandboxShell.name,
+              argumentsDelta: shellArgs,
             },
             {
               type: 'block-end',
               index: 1,
               block: {
                 type: 'tool-call',
-                id: 'call-iso-deleted-bash',
-                name: 'bash',
-                arguments: bashArgs,
+                id: 'call-iso-deleted-shell',
+                name: sandboxShell.name,
+                arguments: shellArgs,
               },
             },
             { type: 'finish', reason: { kind: 'tool-calls' } },
@@ -308,7 +301,7 @@ async function runSandboxAndSymlinkBoundaries(
         (call) =>
           workerStep === 7 &&
           extractTextBlocks(call).some((t) =>
-            t.includes('@iso-w Test file-tool and Seatbelt bash isolation.'),
+            t.includes('@iso-w Test file-tool and sandboxed shell isolation.'),
           ),
         textTurn('Isolation checks completed.'),
       )
@@ -321,7 +314,7 @@ async function runSandboxAndSymlinkBoundaries(
             action: 'add',
             name: 'iso-w',
             workspace: 'branch',
-            brief: 'Test file-tool and Seatbelt bash isolation.',
+            brief: 'Test file-tool and sandboxed shell isolation.',
           },
           'call-add-iso',
         ),
@@ -331,7 +324,7 @@ async function runSandboxAndSymlinkBoundaries(
       const cmdDone = host.waitForTurnEnd(root, 20000)
       await host.executeCommand(
         root,
-        '/swarmit Verify file-tool, Seatbelt, symlink, and deleted-worktree boundaries.',
+        '/swarmit Verify file-tool, shell, symlink, and deleted-worktree boundaries.',
       )
       await cmdDone
 
@@ -349,27 +342,30 @@ async function runSandboxAndSymlinkBoundaries(
         'Expected tool-fs write inside assigned worktree to succeed',
       )
       assert.equal(
-        allowedWorktreeBashWrite,
+        allowedWorktreeShellWrite,
         true,
-        'Expected sandboxed bash write inside assigned worktree to succeed',
+        `Expected sandboxed ${sandboxShell.name} write inside assigned worktree to succeed. ${allowedShellResult?.text.slice(0, 400) ?? 'No shell result'}`,
       )
       assert(!existsSync(join(repoDir, 'leaked-fs.txt')), 'Direct tool-fs write leaked into repo')
       assert(
         !existsSync(join(repoDir, 'leaked-sym-fs.txt')),
         'Symlink tool-fs write leaked into repo',
       )
-      assert(!existsSync(join(repoDir, 'leaked-bash.txt')), 'Direct Seatbelt bash leaked into repo')
       assert(
-        !existsSync(join(repoDir, 'leaked-sym-bash.txt')),
-        'Symlink Seatbelt bash leaked into repo',
+        !existsSync(join(repoDir, 'leaked-shell.txt')),
+        'Direct sandboxed shell leaked into repo',
+      )
+      assert(
+        !existsSync(join(repoDir, 'leaked-sym-shell.txt')),
+        'Symlink sandboxed shell leaked into repo',
       )
       assert(
         !existsSync(join(repoDir, 'deleted-wt-fallback-fs.txt')),
         'Deleted worktree fell back to repo for tool-fs',
       )
       assert(
-        !existsSync(join(repoDir, 'deleted-wt-fallback-bash.txt')),
-        'Deleted worktree fell back to repo for Seatbelt bash',
+        !existsSync(join(repoDir, 'deleted-wt-fallback-shell.txt')),
+        'Deleted worktree fell back to repo for sandboxed shell',
       )
       assert.equal(readFileSync(join(repoDir, 'seed.txt'), 'utf8'), 'original-repo-content\n')
 
@@ -384,8 +380,9 @@ async function runSandboxAndSymlinkBoundaries(
           sandboxBackend,
           fixtureOutsideTmp: true,
           probesExecuted: workerStep,
+          shellTool: sandboxShell.name,
           allowedWorktreeFsWrite,
-          allowedWorktreeBashWrite,
+          allowedWorktreeShellWrite,
           repoUntouched: true,
         },
       })
@@ -429,7 +426,7 @@ async function runAdditionalWritableRootOsBehavior(
       const rootHandle = await createRoot(host, repoDir, rootId)
       const root = rootHandle.agent
       const extraFsPath = join(extraDir, 'extra-fs.txt')
-      const extraBashPath = join(extraDir, 'extra-bash.txt')
+      const extraShellPath = join(extraDir, 'extra-shell.txt')
 
       let step = 0
       host.llm.enqueueMatch(
@@ -457,12 +454,12 @@ async function runAdditionalWritableRootOsBehavior(
         async (call) => {
           step += 1
           return toolCallTurn(
-            'bash',
+            sandboxShell.name,
             {
               description: 'Write file into registered additional writable root',
-              command: buildShellWriteCommand(extraBashPath, 'extra-bash'),
+              command: sandboxShell.write(extraShellPath, 'extra-shell'),
             },
-            'call-extra-bash',
+            'call-extra-shell',
           )(call)
         },
       )
@@ -501,7 +498,7 @@ async function runAdditionalWritableRootOsBehavior(
       }, 'extra-w settled')
 
       const fileToolAllowed = existsSync(extraFsPath)
-      const subprocessAllowed = existsSync(extraBashPath)
+      const subprocessAllowed = existsSync(extraShellPath)
       const sandboxBackend = osSandboxBackend()
       assert.equal(
         fileToolAllowed,

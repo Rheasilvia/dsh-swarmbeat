@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { extractPluginArchive } from '../archive.ts'
+import { sandboxShell } from './shell.ts'
 import type {
   AnchorLine,
   CapturedLlmCall,
@@ -318,12 +319,12 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     fsSandboxMod,
     subprocessLocalMod,
     shellEnvMod,
-    bashSandboxMod,
+    shellSandboxMod,
     permPresetsMod,
     approvalMod,
     execHostMod,
     toolFsMod,
-    toolBashMod,
+    shellToolMod,
   ] = await Promise.all([
     loadPkg('@deepseek-ai/cordis'),
     loadPkg('@deepseek-ai/dsh-llm'),
@@ -347,12 +348,12 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     loadPkg('@deepseek-ai/dsh-fs-sandbox'),
     loadPkg('@deepseek-ai/dsh-subprocess-local'),
     loadPkg('@deepseek-ai/dsh-shell-env'),
-    loadPkg('@deepseek-ai/dsh-bash-sandbox'),
+    loadPkg(`@deepseek-ai/dsh-${sandboxShell.name}-sandbox`),
     loadPkg('@deepseek-ai/dsh-permission-presets'),
     loadPkg('@deepseek-ai/dsh-user-approval'),
     loadPkg('@deepseek-ai/dsh-exec-host'),
     loadPkg('@deepseek-ai/dsh-tool-fs'),
-    loadPkg('@deepseek-ai/dsh-tool-bash'),
+    loadPkg(`@deepseek-ai/dsh-tool-${sandboxShell.name}`),
   ])
 
   const execHostPolicyMod =
@@ -533,7 +534,7 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
   await ctx.plugin(workingDirMod['WorkingDirectoryService'], { defaultDirectory: options.baseDir })
   await ctx.plugin(subprocessLocalMod['LocalSubprocessRuntime'])
   await ctx.plugin(shellEnvMod)
-  await ctx.plugin(bashSandboxMod['SandboxBashExecutor'], { cwd: options.baseDir })
+  await ctx.plugin(shellSandboxMod[sandboxShell.executor], { cwd: options.baseDir })
   await ctx.plugin(approvalMod['ApprovalService'], { defaultPolicy: 'never' })
   await ctx.plugin(permPresetsMod['PermissionPresetService'], {
     defaultPreset: initialSandboxMode,
@@ -562,7 +563,7 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     await ctx.plugin(execHostPolicyMod, { style: 'switch' })
   }
   await ctx.plugin(toolFsMod)
-  await ctx.plugin(toolBashMod)
+  await ctx.plugin(shellToolMod)
   await ctx.plugin(agentLoopMod['AgentLoop'])
   await ctx.plugin(subagentMod['SubagentRuntime'])
   await ctx.plugin(subagentSpawnMod)

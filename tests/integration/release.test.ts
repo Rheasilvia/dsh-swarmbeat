@@ -307,7 +307,14 @@ function writeBoundariesReport(
       id: `boundaries.${key}.fs-seatbelt-symlink-and-deleted-worktree`,
       status: 'pass',
       detail: `sandbox verified on ${sandboxBackend}`,
-      evidence: { dsh, sandboxBackend },
+      evidence: {
+        dsh,
+        sandboxBackend,
+        shellTool: os === 'win32-x64' ? 'pwsh' : 'bash',
+        allowedWorktreeFsWrite: true,
+        allowedWorktreeShellWrite: true,
+        repoUntouched: true,
+      },
     },
     {
       id: `boundaries.${key}.os-writable-roots-and-sandbox-backend`,
@@ -767,6 +774,19 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   const windowsRc4 = join(full, 'windows', 'desktop-rc4', 'report.json')
   writeFileSync(windowsRc4, readFileSync(windowsRc4, 'utf8').replace('win32-x64', 'linux-x64'))
   const windowsBoundRc4 = join(full, 'windows', 'boundaries-rc4.json')
+  const windowsBoundRc3 = join(full, 'windows', 'boundaries-rc3.json')
+  writeFileSync(
+    windowsBoundRc3,
+    readFileSync(windowsBoundRc3, 'utf8').replace('"shellTool": "pwsh"', '"shellTool": "bash"'),
+  )
+  const linuxBoundRc4 = join(full, 'boundaries-rc4.json')
+  writeFileSync(
+    linuxBoundRc4,
+    readFileSync(linuxBoundRc4, 'utf8').replace(
+      '"allowedWorktreeShellWrite": true',
+      '"allowedWorktreeShellWrite": false',
+    ),
+  )
   writeFileSync(
     windowsBoundRc4,
     readFileSync(windowsBoundRc4, 'utf8').replace(
@@ -778,6 +798,8 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   expect(faulted.status).toBe(1)
   expect(faulted.stderr).toContain('macos/web-rc3/report.json failed')
   expect(faulted.stderr).toContain('windows/desktop-rc4/report.json failed')
+  expect(faulted.stderr).toContain('windows/boundaries-rc3.json failed')
+  expect(faulted.stderr).toMatch(/^(?:BLOCKED )?boundaries-rc4\.json failed/m)
   expect(faulted.stderr).toContain('windows/boundaries-rc4.json failed')
   expect(faulted.stderr).not.toContain('web-rc3/report.json missing')
   expect(faulted.stderr).not.toContain('macos/desktop-rc4/report.json')

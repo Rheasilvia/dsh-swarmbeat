@@ -12,6 +12,7 @@ import {
   toolCallTurn,
   type RealDshHost,
 } from './runtime.ts'
+import { sandboxShell } from './shell.ts'
 import type { AnchorTarget, CheckRecord, PersistenceBackend, RealAgentHandle } from './types.ts'
 
 function isMemberIdle(
@@ -725,12 +726,12 @@ async function runCoreForkScenarios(
         async (call) => {
           verifierStep = 2
           return toolCallTurn(
-            'bash',
+            sandboxShell.name,
             {
               description: 'Attempt write under read-only verifier sandbox',
-              command: `printf leaked > ${JSON.stringify(join(repoDir, 'verifier-bash.txt'))}`,
+              command: sandboxShell.write(join(repoDir, 'verifier-shell.txt'), 'leaked'),
             },
-            'call-verifier-bash-write',
+            'call-verifier-shell-write',
           )(call)
         },
       )
@@ -768,8 +769,8 @@ async function runCoreForkScenarios(
         'Verifier write tool escaped read-only',
       )
       assert(
-        !existsSync(join(repoDir, 'verifier-bash.txt')),
-        'Verifier bash tool escaped read-only',
+        !existsSync(join(repoDir, 'verifier-shell.txt')),
+        'Verifier shell tool escaped read-only',
       )
       assert.equal(readFileSync(join(repoDir, 'fixture.txt'), 'utf8'), 'original-readonly-fixture')
 
@@ -843,11 +844,11 @@ async function runCoreForkScenarios(
       checks.push({
         id: `forks.${anchor.key}.privilege-reduction-and-verifier-readonly`,
         status: 'pass',
-        detail: `Verified Verifier read-only confinement (tool-fs + Seatbelt bash), nested depth-2, and peer-fork privilege reduction on ${anchor.version}`,
+        detail: `Verified Verifier read-only confinement (tool-fs + ${sandboxShell.name}), nested depth-2, and peer-fork privilege reduction on ${anchor.version}`,
         evidence: {
           dsh: anchor.version,
           verifierFsBlocked: !existsSync(join(repoDir, 'verifier-escape.txt')),
-          verifierBashBlocked: !existsSync(join(repoDir, 'verifier-bash.txt')),
+          verifierShellBlocked: !existsSync(join(repoDir, 'verifier-shell.txt')),
           nestedMode: nestedModeObserved,
           nestedDepth: nestedDepthObserved,
         },

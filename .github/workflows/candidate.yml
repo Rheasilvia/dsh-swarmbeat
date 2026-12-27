@@ -203,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, xcode-27, windows-2025]
         host: ${{ fromJSON(needs.pack.outputs.hosts) }}
     runs-on: ${{ matrix.os }}
     name: desktop / ${{ matrix.os }} / DSH ${{ matrix.host.version }}
@@ -265,7 +265,7 @@ jobs:
         name: Select Xcode for the native Desktop host
         if: runner.os == 'macOS'
         env:
-          XCODE_VERSION: '26.3'
+          XCODE_VERSION: '27.3'
         run: |
           export DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
           xcodebuild -version

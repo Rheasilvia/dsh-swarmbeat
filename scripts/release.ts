@@ -419,11 +419,16 @@ function verifyEvidence(
         assert(extraCheck !== undefined, `Missing ${expectedExtraId}`)
         assert.equal(extraCheck.evidence?.['extraRootFileToolAllowed'], true)
         assert.equal(extraCheck.evidence?.['extraRootSubprocessAllowed'], expectSubprocessExtraRoot)
-        assert(
-          parsed.checks.some(
-            (item) => item.id === `boundaries.${key}.fs-seatbelt-symlink-and-deleted-worktree`,
-          ),
+        const worktree = parsed.checks.find(
+          (item) => item.id === `boundaries.${key}.fs-seatbelt-symlink-and-deleted-worktree`,
         )
+        assert.equal(
+          worktree?.evidence?.['shellTool'],
+          parsed.sandboxBackend === 'windows-acl' ? 'pwsh' : 'bash',
+        )
+        assert.equal(worktree?.evidence?.['allowedWorktreeFsWrite'], true)
+        assert.equal(worktree?.evidence?.['allowedWorktreeShellWrite'], true)
+        assert.equal(worktree?.evidence?.['repoUntouched'], true)
         assert(
           parsed.checks.some(
             (item) => item.id === `boundaries.${key}.quota-cancel-and-finish-reopen`,

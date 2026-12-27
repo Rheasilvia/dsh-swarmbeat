@@ -225,7 +225,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(cache).toBeGreaterThan(selection)
     const toolchain = desktop.slice(selection, cache)
     expect(toolchain).toContain("if: runner.os == 'macOS'")
-    expect(toolchain).toContain("XCODE_VERSION: '26.3'")
+    expect(toolchain).toContain("XCODE_VERSION: '27.3'")
     expect(toolchain).toContain(
       'DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"',
     )
@@ -323,7 +323,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const desktop = block(source, 2, 'desktop')
     expect(desktop).toContain('    needs: pack')
     expect(desktop).toContain('      fail-fast: false')
-    expect(desktop).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(desktop).toContain('        os: [ubuntu-24.04, xcode-27, windows-2025]')
     expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
