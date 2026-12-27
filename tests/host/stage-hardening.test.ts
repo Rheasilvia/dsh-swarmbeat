@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as hostPlugin from '@host'
 import * as toolsPlugin from '@host/tools'
@@ -36,6 +37,7 @@ interface MockAgentHandle {
 }
 
 function createHarness(ctx: Context, workspaceDir: string) {
+  provideDsh03Runtime(ctx)
   const routes = new Map<string, ConnectionFetchRoute>()
   const commands = new Map<string, CommandDefinition>()
   const agents = new Map<string, MockAgentHandle>()

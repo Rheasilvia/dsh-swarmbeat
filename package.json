@@ -80,6 +80,8 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "lib/index.js",
+    "lib/providers/dsh-03.js",
+    "lib/providers/dsh-04.js",
     "lib/prompts.br",
     "lib/tools.js",
     "lib/commands.js",

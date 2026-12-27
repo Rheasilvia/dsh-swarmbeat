@@ -51,6 +51,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { createDsh03RuntimeProvider } from '@host/providers'
+import { provideDsh03Runtime, provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import { mockLlm } from '@fixtures/llm'
 import {
@@ -268,6 +270,7 @@ function createMockHarness(
     }) => Promise<void> | void
   } = {},
 ) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, MockAgentHandle>()
   const persistedHeaders = new Map<string, CreateAgentOptions['meta']>()
   const createdListeners: Array<
@@ -1149,6 +1152,7 @@ describe('host package', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const fork = await ctx.plugin(hostPlugin, plainResolved)
     expect(fork.state).toBe(FIBER_STATE_ACTIVE)
     await fork.dispose()
@@ -1159,6 +1163,7 @@ describe('host package', () => {
     const directCtx = new Context()
     contexts.push(directCtx)
     const directMock = createMockHarness(directCtx, directRoot)
+    provideDsh03RuntimeProvider(directCtx)
     const directService = new hostPlugin.AgySwarmService(directCtx, {
       enabled: true,
       dataDir: join(directRoot, 'data'),
@@ -5594,6 +5599,7 @@ describe('host package', () => {
     rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     const liveEndSeq = Number(rootSession.agent.session.seq)
 
+    provideDsh03RuntimeProvider(ctx)
     const adapter = new DshAgentAdapter(ctx, rootSession.agent)
     const binding = await adapter.createMember({
       name: 'child-from-invalid-payload',
@@ -5716,6 +5722,7 @@ describe('host package', () => {
       phase: 'running',
       added_by: 'coordinator',
     })
+    provideDsh03RuntimeProvider(ctx)
     const adapter = new DshAgentAdapter(ctx, rootSession.agent)
     const coordRecord = board.member('coordinator')!
     const cursor = adapter.captureForkCursor(coordRecord)
@@ -6597,6 +6604,7 @@ describe('host package', () => {
     const ctx = new Context()
     contexts.push(ctx)
     const agent = createMockHarness(ctx, dir).createMockAgent('root').agent
+    provideDsh03RuntimeProvider(ctx)
     const adapter = new DshAgentAdapter(ctx, agent)
     ctx.provide('sessionPersistence', {
       open: async () => ({
@@ -8517,6 +8525,7 @@ describe('host package', () => {
     } as unknown as Context
 
     commandsPlugin.apply(getOnlyCtx)
+    await Promise.resolve()
     const beatCmd = registeredGetOnlyCommands.get('beat')!
     expect(beatCmd).toBeDefined()
 
@@ -8605,6 +8614,7 @@ describe('host package', () => {
       },
     } as unknown as Context
     commandsPlugin.apply(reflectOnlyCtx)
+    await Promise.resolve()
     const reflectBeat = await registeredReflectOnlyCommands.get('beat')!.handler({
       commandId: 'cmd-reflect-only' as never,
       agent: rootSession.agent,
@@ -8627,6 +8637,7 @@ describe('host package', () => {
     contexts.push(ctx)
     const mock = createMockHarness(ctx, ws)
     const rootSession = mock.createMockAgent('root-fork-fallback')
+    provideDsh03RuntimeProvider(ctx)
     const baseAdapter = new DshAgentAdapter(ctx, rootSession.agent)
     const adapter: SwarmAgentAdapter = {
       createCoordinator: (spec) => baseAdapter.createCoordinator(spec),
@@ -9187,7 +9198,9 @@ describe('host package', () => {
     const standaloneRoot = mock.createMockAgent('standalone-stop')
     standaloneRoot.agent.session.append('turn/start', { turn: 1 })
     standaloneRoot.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    const standaloneAdapter = new DshAgentAdapter(ctx, standaloneRoot.agent)
+    const standaloneAdapter = new DshAgentAdapter(ctx, standaloneRoot.agent, {
+      provider: createDsh03RuntimeProvider(),
+    })
     expect('attachOrchestrator' in standaloneAdapter).toBe(false)
     await expect(
       standaloneAdapter.stopMember({
@@ -10242,6 +10255,10 @@ describe('host package', () => {
         })
       }
       await caseCtx.plugin(commandsPlugin)
+      if (!scenario.mountHost) {
+        expect(caseMock.commands.size).toBe(0)
+        continue
+      }
       const session = caseMock.createMockAgent(scenario.sessionId)
       for (const commandName of ['swarmit', 'beat'] as const) {
         const res = await caseMock.commands.get(commandName)!.handler({
@@ -10254,9 +10271,7 @@ describe('host package', () => {
         expect(res.kind).toBe('error')
         expect(res.text).toMatch(scenario.errorPattern)
         expect(session.followups).toHaveLength(0)
-        if (scenario.mountHost) {
-          expect(caseCtx.agySwarm.getSwarm(scenario.sessionId)).toBeNull()
-        }
+        expect(caseCtx.agySwarm.getSwarm(scenario.sessionId)).toBeNull()
       }
     }
   })
@@ -10847,17 +10862,8 @@ describe('host package', () => {
     contexts.push(inactiveCtx)
     const inactiveMock = createMockHarness(inactiveCtx, ws)
     await inactiveCtx.plugin(commandsPlugin)
-    const inactiveSession = inactiveMock.createMockAgent('sess-inactive-settings')
-    const inactiveRes = await inactiveMock.commands.get('swarmit')!.handler({
-      commandId: 'cmd-inactive-settings' as never,
-      agent: inactiveSession.agent,
-      rawInput: 'settings',
-      attachments: [],
-      signal: new AbortController().signal,
-    } as CommandInvocation)
-    expect(inactiveRes.kind).toBe('error')
-    expect(inactiveRes.text).toMatch(/not active/i)
-    expect(inactiveSession.followups).toHaveLength(0)
+    expect(inactiveMock.commands.get('swarmit')).toBeUndefined()
+    expect(inactiveMock.commands.get('beat')).toBeUndefined()
   })
 
   it('verifies explicit forks under symlinked workspace roots using canonical equivalence while preserving WorkspaceDescriptor spelling', async () => {
@@ -11578,7 +11584,7 @@ describe('host package', () => {
     expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toBeUndefined()
 
     await vi.waitFor(() => {
-      expect(mock2.agents.get(workerId)).toBeDefined()
+      expect(mock2.agents.get(workerId)?.tools.get('read_board')).toBeDefined()
     })
     const worker2 = mock2.agents.get(workerId)!
     await worker2.tools.get('read_board')!.execute({ since: 0 }, {

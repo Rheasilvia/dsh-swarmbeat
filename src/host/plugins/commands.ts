@@ -37,47 +37,53 @@ const COMMAND_COPY: Readonly<
 }
 
 export function apply(ctx: Context): void {
-  const unregisters = SWARM_REGISTERED_COMMANDS.map((commandName) => {
-    const copy = COMMAND_COPY[commandName]
-    return ctx.commands.register({
-      name: commandName,
-      description: copy.description,
-      input: { hint: copy.hint },
-      handler: async ({ agent, rawInput }) => {
-        const service = lookupOptionalService<Context['agySwarm']>(ctx, 'agySwarm')
-        if (service === undefined) {
-          return {
-            kind: 'error',
-            text: 'SwarmBeat core service is not active on this host.',
-          }
-        }
-        try {
-          if (isSwarmSettingsInvocation(commandName, rawInput)) {
-            service.assertRootSessionForSettings(agent)
+  const fiber = ctx.inject(['agySwarm'], (scope) => {
+    const unregisters = SWARM_REGISTERED_COMMANDS.map((commandName) => {
+      const copy = COMMAND_COPY[commandName]
+      return ctx.commands.register({
+        name: commandName,
+        description: copy.description,
+        input: { hint: copy.hint },
+        handler: async ({ agent, rawInput }) => {
+          const service = lookupOptionalService<Context['agySwarm']>(scope, 'agySwarm', ctx)
+          if (service === undefined) {
             return {
-              kind: 'success',
-              text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+              kind: 'error',
+              text: 'SwarmBeat core service is not active on this host.',
             }
           }
-          const { swarmId } = await service.activateForAgent(agent, rawInput, commandName)
-          return {
-            kind: 'success',
-            text:
-              rawInput.trim().length === 0
-                ? copy.bareMessage
-                : `Swarm session "${swarmId}" activated.`,
+          try {
+            if (isSwarmSettingsInvocation(commandName, rawInput)) {
+              service.assertRootSessionForSettings(agent)
+              return {
+                kind: 'success',
+                text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+              }
+            }
+            const { swarmId } = await service.activateForAgent(agent, rawInput, commandName)
+            return {
+              kind: 'success',
+              text:
+                rawInput.trim().length === 0
+                  ? copy.bareMessage
+                  : `Swarm session "${swarmId}" activated.`,
+            }
+          } catch (error) {
+            return {
+              kind: 'error',
+              text: error instanceof Error ? error.message : String(error),
+            }
           }
-        } catch (error) {
-          return {
-            kind: 'error',
-            text: error instanceof Error ? error.message : String(error),
-          }
-        }
-      },
+        },
+      })
+    })
+
+    scope.effect(() => () => {
+      for (const unregister of unregisters) unregister()
     })
   })
 
   ctx.effect(() => () => {
-    for (const unregister of unregisters) unregister()
+    void fiber.dispose()
   })
 }

@@ -65,6 +65,7 @@ export interface ApplyClientPluginOptions {
   readonly connection?: Record<string, unknown>
   readonly omitOn?: boolean
   readonly locale?: ClientTestLocale
+  readonly runtimeVersion?: string | null
 }
 
 export interface ClientSlotHarness {
@@ -124,7 +125,22 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     },
   }
 
+  const modulesService =
+    options.runtimeVersion === null
+      ? undefined
+      : {
+          version: 'client' as const,
+          manifest: {
+            rev: 'test-rev',
+            release: { version: options.runtimeVersion ?? '0.3.0-rc.5' },
+            modules: [],
+            plugins: [],
+          },
+        }
+
   const mockCtx = {
+    ...(modulesService !== undefined ? { modules: modulesService } : {}),
+    get: (name: string) => (name === 'modules' ? modulesService : undefined),
     effect: collectEffect,
     ...(options.omitOn === true
       ? {}

@@ -43,6 +43,7 @@ import {
 } from './spawn/catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './sessions.ts'
+import { requireDshRuntimeProvider, type DshRuntimeProvider } from './provider.ts'
 import { createDshForkCompat, spawnDshMember } from './spawn/strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake.ts'
 
@@ -52,6 +53,7 @@ export interface DshAgentAdapterOptions {
   readonly channels?: boolean
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
+  readonly provider?: DshRuntimeProvider
   readonly runtime?: DshAdapterRuntime
 }
 
@@ -59,6 +61,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly #ctx: Context
   readonly #root: Agent
   readonly #opts: DshAgentAdapterOptions
+  readonly #provider: DshRuntimeProvider
   readonly #stopping = new Map<string, Promise<void>>()
   readonly #attaching = new Map<string, Promise<Agent | null>>()
   readonly #reg = new DshSessionRegistry()
@@ -73,9 +76,11 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.#ctx = ctx
     this.#root = rootAgent
     this.#opts = options
+    this.#provider = options.provider ?? requireDshRuntimeProvider(ctx)
     this.#fork = createDshForkCompat(ctx, rootAgent)
     this.#composer = new DshAgentComposer({
       ctx,
+      provider: this.#provider,
       registry: this.#reg,
       requireRuntime: () => this.#requireRt(),
       ...(options.channels !== undefined ? { channels: options.channels } : {}),
@@ -132,6 +137,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       {
         ctx: this.#ctx,
         rootAgent: this.#root,
+        provider: this.#provider,
         registry: this.#reg,
         onChildRegistered: this.#opts.onChildRegistered,
         onChildUnregistered: this.#opts.onChildUnregistered,
@@ -356,6 +362,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         ...this.#attachBaseDeps,
         ctx: this.#ctx,
         rootAgent: this.#root,
+        provider: this.#provider,
         member,
         knownId,
       }),

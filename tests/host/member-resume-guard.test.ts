@@ -5,6 +5,7 @@ import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { provideDsh03Runtime, provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as hostPlugin from '@host'
 import {
@@ -174,6 +175,7 @@ async function expectNotResumable(promise: Promise<unknown>, pattern: RegExp): P
 }
 
 function makeCreatedHarness(ctx: Context, cwd: string) {
+  provideDsh03Runtime(ctx)
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void
   > = []
@@ -294,6 +296,7 @@ describe('member resume guard SubagentError', () => {
       },
     }
 
+    provideDsh03RuntimeProvider(ctx)
     const adapter = new DshAgentAdapter(ctx, rootAgent, { runtime })
     try {
       await expectNotResumable(

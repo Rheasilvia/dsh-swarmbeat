@@ -10,6 +10,7 @@ import {
 import {
   createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
+  requireDshRuntimeProvider,
   type DshAdapterRuntime,
 } from '@host/adapter'
 import { inspectPersistedSwarmMemberBySession } from '@host/persistence'
@@ -289,7 +290,9 @@ export async function mountSwarmEntry(deps: {
   const rootDir = resolveSwarmRootDir(currentConfig, deps.rootAgent.id)
   const workspaceRoot = resolveWorkspaceRoot(deps.ctx, deps.rootAgent)
   const swarmId = deps.rootAgent.id
+  const provider = requireDshRuntimeProvider(deps.ctx)
   const adapter = new DshAgentAdapter(deps.ctx, deps.rootAgent, {
+    provider,
     channels: currentConfig.channels,
     onChildRegistered: deps.onChildRegistered,
     onChildUnregistered: deps.onChildUnregistered,

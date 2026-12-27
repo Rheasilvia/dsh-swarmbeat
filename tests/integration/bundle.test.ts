@@ -1,10 +1,22 @@
-import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  globSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
+import { Context } from '@deepseek-ai/cordis'
 import { transform } from 'lightningcss'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as zod from 'zod'
 
 interface LoadedModuleRegistration {
@@ -231,8 +243,11 @@ describe('built DSH bundles', () => {
 
     const cleanups: Array<() => void> = []
     const injectedDeps: string[][] = []
+    const registeredSlots: string[] = []
     const applyFn = exportsObject['apply'] as (ctx: unknown) => void
-    const mockCtx = {
+    const createClientMockCtx = (modules?: unknown) => ({
+      ...(modules !== undefined ? { modules } : {}),
+      get: (key: string) => (key === 'modules' ? modules : undefined),
       effect(fn: () => (() => void) | void) {
         const dispose = fn()
         if (typeof dispose === 'function') cleanups.push(dispose)
@@ -243,36 +258,197 @@ describe('built DSH bundles', () => {
       },
       slots: {
         inject: (_name: string, fn: () => () => void) => fn(),
-        register: () => () => undefined,
+        register: (descriptor: { readonly name: string }) => {
+          registeredSlots.push(descriptor.name)
+          return () => undefined
+        },
       },
       inject(deps: readonly string[], _fn: (scope: unknown) => void) {
         injectedDeps.push([...deps])
         return () => undefined
       },
-    }
-    applyFn(mockCtx)
+    })
+    applyFn(
+      createClientMockCtx({
+        version: 'client',
+        manifest: { rev: '1', release: { version: '0.3.0-rc.5' }, modules: [], plugins: [] },
+      }),
+    )
+    expect(registeredSlots.length).toBeGreaterThan(0)
+    expect(injectedDeps.length).toBeGreaterThan(0)
     expect(injectedDeps.flat()).not.toContain('modules')
     expect(appendedStyles).toHaveLength(0)
-    for (const cleanup of cleanups) cleanup()
+    for (const cleanup of cleanups.splice(0)) cleanup()
+
+    registeredSlots.length = 0
+    injectedDeps.length = 0
+    applyFn(
+      createClientMockCtx({
+        version: 'client',
+        manifest: { rev: '1', release: { version: '0.4.1-rc.1' }, modules: [], plugins: [] },
+      }),
+    )
+    applyFn(createClientMockCtx())
+    expect(registeredSlots).toEqual([])
+    expect(injectedDeps).toEqual([])
   })
 
-  it('builds non-empty host ESM bundles for index, tools, and commands', () => {
+  it('builds non-empty host ESM bundles for index, lazy providers, tools, and commands', () => {
     expect(readdirSync(resolve(process.cwd(), 'lib')).sort()).toEqual([
       'client.js',
       'commands.js',
       'index.js',
       'prompts.br',
+      'providers',
       'tools.js',
       'types',
+    ])
+    expect(readdirSync(resolve(process.cwd(), 'lib/providers')).sort()).toEqual([
+      'dsh-03.js',
+      'dsh-04.js',
     ])
     const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
     expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
     expect(commandsSource).not.toContain('as_of_seq')
 
-    for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
+    const indexSource = readFileSync(resolve(process.cwd(), 'lib/index.js'), 'utf8')
+    const dsh03Source = readFileSync(resolve(process.cwd(), 'lib/providers/dsh-03.js'), 'utf8')
+    expect(indexSource).toMatch(/import\(["'`]\.\/providers\/dsh-03\.js["'`]\)/)
+    expect(indexSource).toMatch(/import\(["'`]\.\/providers\/dsh-04\.js["'`]\)/)
+    expect(indexSource).not.toContain('agent/request-error')
+    expect(dsh03Source).toContain('agent/request-error')
+
+    for (const rel of [
+      'lib/index.js',
+      'lib/providers/dsh-03.js',
+      'lib/providers/dsh-04.js',
+      'lib/tools.js',
+      'lib/commands.js',
+    ]) {
       const fullPath = resolve(process.cwd(), rel)
       expect(existsSync(fullPath)).toBe(true)
-      expect(statSync(fullPath).size).toBeGreaterThan(100)
+      expect(statSync(fullPath).size).toBeGreaterThan(50)
+    }
+  })
+
+  it('lazily loads only the selected built provider chunk and never falls back after load failure', async () => {
+    const stageRoot = mkdtempSync(join(tmpdir(), 'swarmbeat-bundle-lazy-'))
+    try {
+      const stageLib = join(stageRoot, 'lib')
+      cpSync(resolve(process.cwd(), 'lib'), stageLib, { recursive: true })
+      const loadedLines: string[] = []
+      const markerKey = '__SWARMBEAT_BUNDLE_PROVIDER_PROBE__'
+      const globalRecord = globalThis as Record<string, unknown>
+      globalRecord[markerKey] = (line: string) => {
+        loadedLines.push(line)
+      }
+      const probe03Src = readFileSync(join(stageLib, 'providers/dsh-03.js'), 'utf8')
+      const probe04Src = readFileSync(join(stageLib, 'providers/dsh-04.js'), 'utf8')
+      writeFileSync(
+        join(stageLib, 'providers/dsh-03.js'),
+        `globalThis[${JSON.stringify(markerKey)}]('0.3');\n${probe03Src}`,
+        'utf8',
+      )
+      writeFileSync(
+        join(stageLib, 'providers/dsh-04.js'),
+        `globalThis[${JSON.stringify(markerKey)}]('0.4');\n${probe04Src}`,
+        'utf8',
+      )
+
+      try {
+        const loaded = (await import(
+          `${pathToFileURL(join(stageLib, 'index.js')).href}?case=initial`
+        )) as {
+          readonly apply: (ctx: Context, config: unknown) => Promise<void>
+        }
+        expect(loadedLines).toEqual([])
+
+        const unsupportedCtx = new Context()
+        vi.spyOn(unsupportedCtx.logger, 'warn').mockImplementation(() => undefined)
+        unsupportedCtx.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.1-rc.1' })
+        await unsupportedCtx.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd0') })
+        expect(unsupportedCtx.get('agySwarm') === undefined).toBe(true)
+        expect(loadedLines).toEqual([])
+        await unsupportedCtx.fiber.dispose()
+
+        const ctx04 = new Context()
+        vi.spyOn(ctx04.logger, 'warn').mockImplementation(() => undefined)
+        ctx04.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.0-rc.1' })
+        await ctx04.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd4') })
+        expect(ctx04.get('agySwarm') === undefined).toBe(true)
+        expect(loadedLines).toEqual(['0.4'])
+        await ctx04.fiber.dispose()
+
+        loadedLines.length = 0
+        const ctx03 = new Context()
+        ctx03.provide('profileContext', { home: stageRoot })
+        ctx03.provide('pluginPackages', {
+          resolution: {
+            entries: [
+              {
+                name: '@deepseek-ai/dsh-app-boot',
+                scope: 'installation',
+                version: '0.3.0-rc.5',
+                packageDir: '/fake',
+                declarer: '@deepseek-ai/dsh',
+              },
+            ],
+          },
+        })
+        await ctx03.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd3') })
+        expect(ctx03.get('agySwarm') !== undefined).toBe(true)
+        expect(loadedLines).toEqual(['0.3'])
+        await ctx03.fiber.dispose()
+
+        const stageFail03 = join(stageRoot, 'lib-fail-03')
+        cpSync(resolve(process.cwd(), 'lib'), stageFail03, { recursive: true })
+        loadedLines.length = 0
+        writeFileSync(
+          join(stageFail03, 'providers/dsh-03.js'),
+          `globalThis[${JSON.stringify(markerKey)}]('0.3-fail'); throw new Error('simulated 0.3 load failure');`,
+          'utf8',
+        )
+        writeFileSync(
+          join(stageFail03, 'providers/dsh-04.js'),
+          `globalThis[${JSON.stringify(markerKey)}]('0.4-unexpected'); export const createProviderPlugin = () => () => {};`,
+          'utf8',
+        )
+        const loadedFail03 = (await import(
+          `${pathToFileURL(join(stageFail03, 'index.js')).href}?case=fail03`
+        )) as {
+          readonly apply: (ctx: Context, config: unknown) => Promise<void>
+        }
+        const fail03Ctx = new Context()
+        const warnings: string[] = []
+        vi.spyOn(fail03Ctx.logger, 'warn').mockImplementation((message: unknown) => {
+          warnings.push(String(message))
+        })
+        fail03Ctx.provide('profileContext', { home: stageRoot })
+        fail03Ctx.provide('pluginPackages', {
+          resolution: {
+            entries: [
+              {
+                name: '@deepseek-ai/dsh-app-boot',
+                scope: 'installation',
+                version: '0.3.0-rc.5',
+                packageDir: '/fake',
+                declarer: '@deepseek-ai/dsh',
+              },
+            ],
+          },
+        })
+        await fail03Ctx.plugin(loadedFail03, { enabled: true, dataDir: join(stageRoot, 'df') })
+        expect(fail03Ctx.get('agySwarm') === undefined).toBe(true)
+        expect(fail03Ctx.get('agySwarmIo') === undefined).toBe(true)
+        expect(fail03Ctx.get('agySwarmRuntime') === undefined).toBe(true)
+        expect(loadedLines).toEqual(['0.3-fail'])
+        expect(warnings.some((msg) => msg.includes('simulated 0.3 load failure'))).toBe(true)
+        await fail03Ctx.fiber.dispose()
+      } finally {
+        delete globalRecord[markerKey]
+      }
+    } finally {
+      rmSync(stageRoot, { recursive: true, force: true })
     }
   })
 
@@ -307,6 +483,8 @@ describe('built DSH bundles', () => {
       readonly maxGzipBytes: number
     }> = [
       { path: 'lib/index.js', maxRawBytes: 368_000, maxGzipBytes: 113_000 },
+      { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
+      { path: 'lib/providers/dsh-04.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/client.js', maxRawBytes: 515_000, maxGzipBytes: 144_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
@@ -393,6 +571,9 @@ describe('built DSH bundles', () => {
       for (const token of forbiddenAliasTokens) {
         expect(content, `${filePath} should not contain ${token}`).not.toContain(token)
       }
+      expect(content, `${filePath} should not expose private provider modules`).not.toMatch(
+        /\b(?:dsh-03|dsh-04|Dsh03RuntimeProviderService|Dsh04RuntimeProviderService)\b/,
+      )
     }
   })
 
@@ -432,7 +613,13 @@ describe('built DSH bundles', () => {
         )
         .filter((token) => token.length > 0)
 
-    for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
+    for (const rel of [
+      'lib/index.js',
+      'lib/providers/dsh-03.js',
+      'lib/providers/dsh-04.js',
+      'lib/tools.js',
+      'lib/commands.js',
+    ]) {
       const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
       const sessionMatches = [
         ...source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/g),

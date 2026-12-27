@@ -7,6 +7,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { buildSessionHeader, type Session, type SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { DshAgentAdapter } from '@host/adapter'
 import { Board } from '@host/board'
 import { WakeEngine } from '@host/wake'
@@ -43,6 +44,7 @@ function hasLoneSurrogate(text: string): boolean {
 
 function makeFakeDshHarness(workspaceRoot: string) {
   const ctx = new Context()
+  provideDsh03RuntimeProvider(ctx)
   const followups: UserMessage[] = []
   const tools = new Map<string, ToolDefinition>()
   const session = {

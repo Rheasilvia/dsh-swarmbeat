@@ -1,8 +1,10 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { getRoleCapabilities } from '@shared'
 import { isQuotaError, type PreStepContext } from '@host/swarm'
+import type { DshRuntimeProvider } from './provider.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './sessions.ts'
 import { recordTurnBoundary, restoreTurnBoundary } from './members/control.ts'
@@ -41,6 +43,8 @@ function insertBeforeSnapshots(
 }
 
 export function wireDshAgentLifecycle(
+  ctx: Context,
+  provider: DshRuntimeProvider,
   registry: DshSessionRegistry,
   runtime: DshAdapterRuntime,
   agent: Agent,
@@ -192,6 +196,18 @@ export function wireDshAgentLifecycle(
         if (awaitingInitialTurnStart) return next()
         const decision = await next()
         if (decision.kind === 'reject' || signal.aborted) return decision
+        if (provider.verifyPreStepBoundary !== undefined) {
+          const check = await provider.verifyPreStepBoundary({
+            ctx,
+            agent,
+            memberName,
+            step,
+            signal,
+          })
+          if (!check.ok) {
+            return { kind: 'reject', reason: check.reason } as PreStepDecision
+          }
+        }
         if (runtime.resolveMember(memberName)?.manual_pause) return { kind: 'reject' }
         const allowHeadHook = step === 1 && decision.messages.length > 0
         let preStepMessages: PreStepContext['messages'] = allowHeadHook ? messages : []
@@ -259,21 +275,21 @@ export function wireDshAgentLifecycle(
         warnedSeq = read?.seq
       })
     }),
-    agent.ctx.on('agent/request-error', async (payload, next) => {
-      if (awaitingInitialTurnStart) return next()
-      if (isQuotaError(payload.failure)) {
+    provider.registerRequestFailureHook(agent, async ({ turn, failure }) => {
+      if (awaitingInitialTurnStart) return 'delegate'
+      if (isQuotaError(failure)) {
         const member = runtime.resolveMember(memberName)
         if (
           runtime.isFinished?.() === true &&
           (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
         ) {
-          return next()
+          return 'delegate'
         }
-        quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
-        await runtime.onTurnError(memberName, payload.failure)
-        return undefined
+        quotaHandledTurn = turn ?? null
+        await runtime.onTurnError(memberName, failure)
+        return 'handled'
       }
-      return next()
+      return 'delegate'
     }),
   ]
   if (memberName === 'coordinator') registry.registerDisposer(...disposers)

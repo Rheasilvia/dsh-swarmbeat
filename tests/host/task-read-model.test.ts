@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
+import { createDsh03RuntimeProvider } from '@host/providers'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -89,6 +90,7 @@ async function captureRoleTools(spec: {
   } as unknown as Agent
   const composer = new DshAgentComposer({
     ctx: {} as Context,
+    provider: createDsh03RuntimeProvider(),
     registry: new DshSessionRegistry(),
     requireRuntime: () => ({
       channelsEnabled: true,

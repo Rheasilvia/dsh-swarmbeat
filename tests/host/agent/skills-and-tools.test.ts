@@ -21,6 +21,7 @@ import {
 import { assembleSystemPrompt, skillsForPublicRole, TOOL_JSON_SCHEMAS } from '@host/agent'
 import { buildSwarmToolsForMember } from '@host'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
+import { createDsh03RuntimeProvider } from '@host/providers'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from '../swarm/scripted/adapter.ts'
 
@@ -338,6 +339,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     const registry = new DshSessionRegistry()
     const composer = new DshAgentComposer({
       ctx: {} as never,
+      provider: createDsh03RuntimeProvider(),
       registry,
       channels: true,
       requireRuntime: () =>

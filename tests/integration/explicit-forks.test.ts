@@ -1,3 +1,4 @@
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -163,6 +164,7 @@ async function createDualHostHarness(
   wsDir: string,
   hooks: DualHostHarnessHooks = {},
 ) {
+  provideDsh03Runtime(ctx, profile.hostVersion)
   await ctx.plugin(SessionStore)
   const sessionStore = ctx.reflect.get('sessions') as SessionStore
 

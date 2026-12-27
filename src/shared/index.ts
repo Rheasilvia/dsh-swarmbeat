@@ -280,3 +280,17 @@ export {
   type ReconstructedBoardCut,
   type ReplayedMemberSummary,
 } from './replay.ts'
+export {
+  compareParsedSemver,
+  evaluateDshRuntimeSources,
+  evaluateDshRuntimeVersion,
+  isDsh03RuntimeVersion,
+  isDsh04RuntimeVersion,
+  parseStrictSemver,
+  selectDshRuntimeLine,
+  type DshRuntimeCompatibilityResult,
+  type DshRuntimeLine,
+  type DshRuntimeRejectionReason,
+  type DshRuntimeVersionSource,
+  type ParsedDshSemver,
+} from './runtime-compatibility.ts'

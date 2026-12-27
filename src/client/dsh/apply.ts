@@ -1,20 +1,45 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import { evaluateDshRuntimeVersion } from '@shared'
 import { en, SWARM_LOCALE_NAMESPACE, zh } from '@client/domain/locales'
 import { createBoardSyncStore } from '@client/state/board-sync'
 import { createUiPreferencesStore } from '@client/state/preferences'
 import { createComposerBridge } from '@client/dsh/bridges/composer'
 import { installConnectionBridge } from '@client/dsh/bridges/connection'
 import { createSwarmNavigation } from '@client/dsh/bridges/navigation'
+import { isRecord, readOptionalService } from '@client/dsh/bridges/projection'
+import { createSwarmSettingsController } from '@client/dsh/bridges/settings'
 import { registerActivitySource } from '@client/dsh/slots/activity'
 import { registerChatSlots } from '@client/dsh/slots/chat'
 import { registerSidebarSlots } from '@client/dsh/slots/sidebar'
 import { registerTurnSlots } from '@client/dsh/slots/turn'
-import { createSwarmSettingsController } from '@client/dsh/bridges/settings'
 import type {} from '@client/dsh/slots/registry'
 
 export const clientInject = ['slots', 'locale'] as const
 
+function readClientReleaseVersion(ctx: ClientContext): unknown {
+  const modules = readOptionalService(ctx, 'modules')
+  if (!isRecord(modules)) return undefined
+  const manifest = modules['manifest']
+  if (!isRecord(manifest)) return undefined
+  const release = manifest['release']
+  if (!isRecord(release) || !Object.hasOwn(release, 'version')) return undefined
+  return release['version']
+}
+
+function warnClientAdmission(ctx: ClientContext, message: string): void {
+  const logger = isRecord(ctx) ? ctx['logger'] : undefined
+  if (isRecord(logger) && typeof logger['warn'] === 'function') {
+    ;(logger['warn'] as (text: string) => void).call(logger, message)
+  }
+}
+
 export function registerSwarmClientUi(ctx: ClientContext): void {
+  const admission = evaluateDshRuntimeVersion(readClientReleaseVersion(ctx))
+  if (!admission.compatible) {
+    warnClientAdmission(ctx, `SwarmBeat client inactive: ${admission.detail}`)
+    return
+  }
+
   ctx.effect(() => ctx.locale.register(SWARM_LOCALE_NAMESPACE, { en, zh }))
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
 

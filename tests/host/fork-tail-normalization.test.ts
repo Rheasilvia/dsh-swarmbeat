@@ -21,6 +21,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import { Session, validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import { describe, expect, it } from 'vitest'
+import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { SwarmMemberRecord } from '@shared'
 import { DshAgentAdapter, type DshAgentAdapterOptions } from '@host/adapter'
 import type { ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
@@ -173,6 +174,7 @@ async function prepareForkViaAdapter(input: {
   readonly memberOverrides?: Partial<SwarmMemberRecord>
 }): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
   const ctx = new Context()
+  provideDsh03RuntimeProvider(ctx)
   const mutableEvents = [...input.events]
   const rootAgent = makeLiveAgent(input.sourceSessionId, mutableEvents)
   if (input.persisted === true) {

@@ -1,3 +1,4 @@
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -95,6 +96,7 @@ interface E2EAgent {
 }
 
 function setupE2EHarness(ctx: Context, wsDir: string) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, E2EAgent>()
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void

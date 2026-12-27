@@ -1,3 +1,4 @@
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -123,6 +124,7 @@ function createMemorySession(id: string, cwd: string): Session {
 }
 
 function setupHookHarness(ctx: Context, workspaceDir: string) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, HookAgentHandle>()
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void

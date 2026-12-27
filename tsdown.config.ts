@@ -284,6 +284,7 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     sourcemap: emitSourcemap,
     minify: !isDev,
     outputOptions: {
+      ...(entryName === 'index' ? { chunkFileNames: 'providers/[name].js' } : {}),
       ...(!isDev ? { comments: false } : {}),
     },
     clean: false,

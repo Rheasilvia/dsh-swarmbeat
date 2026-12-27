@@ -312,7 +312,10 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       }
     }
 
-    if (this.sessionExecutor !== null) await this.sessionExecutor.prepareRoot(rootAgent)
+    if (this.sessionExecutor !== null) {
+      await this.sessionExecutor.prepareRoot(rootAgent)
+      if (this.isInactive(rootAgent)) return null
+    }
     const entry = await mountSwarmEntry({
       ctx: this.ctx,
       pluginConfig: this.cfg,

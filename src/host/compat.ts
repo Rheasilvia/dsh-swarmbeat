@@ -1,6 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId, SessionMessageProjection } from '@deepseek-ai/dsh-session'
+import {
+  evaluateDshRuntimeSources,
+  type DshRuntimeCompatibilityResult,
+  type DshRuntimeVersionSource,
+} from '@shared'
 
 export interface DshAgentPresetsService {
   readonly composedPreset?: (ctx: Context) => string | undefined
@@ -77,6 +82,21 @@ export interface DshJobsService {
 export interface DshProfileContextService {
   readonly home: string
   readonly dir?: string
+  readonly runtimeVersion?: unknown
+}
+
+export interface DshPluginPackageResolutionEntry {
+  readonly name?: unknown
+  readonly version?: unknown
+  readonly scope?: unknown
+  readonly packageDir?: unknown
+  readonly declarer?: unknown
+}
+
+export interface DshPluginPackagesService {
+  readonly resolution?: {
+    readonly entries?: readonly DshPluginPackageResolutionEntry[]
+  }
 }
 
 export interface DshSkillRegistration {
@@ -109,6 +129,7 @@ export interface DshOptionalServiceMap {
   readonly systemPrompt: DshSystemPromptService
   readonly jobs: DshJobsService
   readonly profileContext: DshProfileContextService
+  readonly pluginPackages: DshPluginPackagesService
   readonly skills: DshSkillsService
   readonly tools: unknown
 }
@@ -212,4 +233,69 @@ export async function flushSessionPersistence(ctx: Context): Promise<void> {
   if (persistence !== undefined && typeof persistence.flush === 'function') {
     await persistence.flush().catch(() => undefined)
   }
+}
+
+const DSH_APP_BOOT_PACKAGE = '@deepseek-ai/dsh-app-boot'
+
+export function evaluateHostRuntimeCompatibility(ctx: Context): DshRuntimeCompatibilityResult {
+  const profileContext = lookupOptionalService(ctx, 'profileContext')
+  const pluginPackages = lookupOptionalService(ctx, 'pluginPackages')
+  const sources: DshRuntimeVersionSource[] = []
+
+  if (
+    typeof profileContext === 'object' &&
+    profileContext !== null &&
+    'runtimeVersion' in profileContext &&
+    profileContext.runtimeVersion !== undefined
+  ) {
+    sources.push({
+      source: 'profileContext.runtimeVersion',
+      version: profileContext.runtimeVersion,
+    })
+  }
+
+  const resolution =
+    typeof pluginPackages === 'object' && pluginPackages !== null
+      ? pluginPackages.resolution
+      : undefined
+  if (typeof resolution === 'object' && resolution !== null && 'entries' in resolution) {
+    const rawEntries: unknown = resolution.entries
+    if (rawEntries !== undefined && !Array.isArray(rawEntries)) {
+      return {
+        compatible: false,
+        reason: 'malformed',
+        detail: 'DSH pluginPackages.resolution.entries is malformed.',
+      }
+    }
+    if (Array.isArray(rawEntries)) {
+      const appBootEntries: DshPluginPackageResolutionEntry[] = []
+      for (const candidate of rawEntries) {
+        if (typeof candidate !== 'object' || candidate === null) continue
+        const entry = candidate as DshPluginPackageResolutionEntry
+        if (entry.name === DSH_APP_BOOT_PACKAGE && entry.scope === 'installation') {
+          appBootEntries.push(entry)
+        }
+      }
+      if (appBootEntries.length > 1) {
+        return {
+          compatible: false,
+          reason: 'conflicting',
+          detail: `Multiple installation-scope ${DSH_APP_BOOT_PACKAGE} entries found in pluginPackages.resolution.entries.`,
+        }
+      }
+      const uniqueEntry = appBootEntries[0]
+      if (
+        uniqueEntry !== undefined &&
+        'version' in uniqueEntry &&
+        uniqueEntry.version !== undefined
+      ) {
+        sources.push({
+          source: `pluginPackages(${DSH_APP_BOOT_PACKAGE})`,
+          version: uniqueEntry.version,
+        })
+      }
+    }
+  }
+
+  return evaluateDshRuntimeSources(sources)
 }
