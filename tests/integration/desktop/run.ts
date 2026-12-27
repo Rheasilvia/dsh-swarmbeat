@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { arch, platform } from 'node:os'
 import { join, resolve } from 'node:path'
-import { checkArchiveSource, createProfileHome } from '../environment.ts'
+import { checkArchiveSource, createProfileHome, detectDshStorageBackend } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { z } from 'zod'
 import { verifyFeedback } from '../web/feedback.ts'
@@ -276,6 +276,7 @@ try {
     report['result'] = 'fail'
     process.exitCode = 1
   } finally {
+    report['storageBackend'] = detectDshStorageBackend(join(home, '.dsh'))
     rmSync(home, { recursive: true, force: true, maxRetries: 6 })
     writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   }

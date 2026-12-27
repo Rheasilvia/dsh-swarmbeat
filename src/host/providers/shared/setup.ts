@@ -5,6 +5,23 @@ import type { CreateMemberSpec } from '@host/swarm'
 import type { MemberConfinementState } from '@shared'
 import { readSandboxMode, type DelegatedBoundary } from './permissions.ts'
 
+export function isVerifierSpec(toolkit: DshProviderToolkit, spec: CreateMemberSpec): boolean {
+  return toolkit.isVerifierMember({
+    role: spec.role,
+    ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+    ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+  })
+}
+
+export function isNarratorSpec(toolkit: DshProviderToolkit, spec: CreateMemberSpec): boolean {
+  return toolkit.isNarratorMember({
+    name: spec.name,
+    role: spec.role,
+    ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+    ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+  })
+}
+
 export function canActivateMemberViaSubagent(
   toolkit: DshProviderToolkit,
   ctx: Context,

@@ -23,7 +23,13 @@ export type SessionExecutorOutcome =
   | { readonly ok: false; readonly status: 404 | 409 | 422 | 503 }
 
 export type SessionExecutorStoreState =
-  'unavailable_capability' | 'absent' | 'ready' | 'unsupported_version' | 'damaged'
+  | 'unavailable_capability'
+  | 'absent'
+  | 'ready'
+  | 'needs_migration'
+  | 'busy'
+  | 'unsupported_version'
+  | 'damaged'
 
 export interface SessionExecutorPort {
   readonly available: boolean
@@ -43,8 +49,23 @@ export interface TurnIndexLookupItem {
   readonly openingSeq: number
 }
 
+export interface TurnIndexRecordKey extends TurnIndexLookupItem {
+  readonly rootSessionId: string
+  readonly sessionCreatedAt: number
+}
+
 export interface TurnIndexLookupResult {
   readonly turns: Readonly<Record<string, SwarmTurnIndexEntry>>
+}
+
+export interface TurnIndexRepositoryPort {
+  upsert(key: TurnIndexRecordKey, value: SwarmTurnIndexEntry, signal?: AbortSignal): Promise<void>
+  readBatch(
+    rootSessionId: string,
+    sessionCreatedAt: number,
+    items: readonly TurnIndexLookupItem[],
+    signal?: AbortSignal,
+  ): Promise<Readonly<Record<string, SwarmTurnIndexEntry>>>
 }
 
 export interface TurnIndexPort {

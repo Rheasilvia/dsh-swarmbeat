@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { z } from 'zod'
 import { removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError } from '../core/diagnostics.ts'
-import { isPlainObject, nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
+import { nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
 import {
   BOARD_MIGRATION_DIR,
   BOARD_MIGRATION_LATEST_BACKUP_REL,
@@ -61,20 +62,23 @@ export function unlinkIfExists(filePath: string, rootDir: string): void {
   }
 }
 
+const LatestBoardBackupPointerSchema = z.object({
+  schemaVersion: z.literal(1),
+  migrationId: z.string().min(1),
+  fromVersion: z.number().int().min(0),
+  toVersion: z.number().int().min(1),
+  completedAt: z.string().min(1),
+  backupPath: z.string().min(1),
+})
+
 export function readLatestBoardBackupPointer(dir: string): LatestBoardBackupPointer | null {
   const ptrPath = join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL)
   if (!existsSync(ptrPath)) return null
   try {
-    const parsed: unknown = JSON.parse(readFileSync(ptrPath, 'utf8'))
-    if (
-      !isPlainObject(parsed) ||
-      parsed['schemaVersion'] !== 1 ||
-      typeof parsed['migrationId'] !== 'string' ||
-      typeof parsed['backupPath'] !== 'string'
-    ) {
-      return null
-    }
-    return parsed as unknown as LatestBoardBackupPointer
+    const parsed = LatestBoardBackupPointerSchema.safeParse(
+      JSON.parse(readFileSync(ptrPath, 'utf8')),
+    )
+    return parsed.success ? parsed.data : null
   } catch {
     return null
   }

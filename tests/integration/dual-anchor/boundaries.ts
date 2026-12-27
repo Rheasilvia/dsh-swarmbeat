@@ -68,6 +68,21 @@ function toolResultByCallId(
   return undefined
 }
 
+function osSandboxBackend(): string {
+  if (process.platform === 'darwin') return 'seatbelt'
+  if (process.platform === 'linux') return 'landlock'
+  if (process.platform === 'win32') return 'windows-acl'
+  return process.platform
+}
+
+function buildShellWriteCommand(targetPath: string, content: string): string {
+  if (process.platform === 'win32') {
+    const script = `require('node:fs').writeFileSync(${JSON.stringify(targetPath)}, ${JSON.stringify(content)})`
+    return `node -e ${JSON.stringify(script)}`
+  }
+  return `printf %s ${JSON.stringify(content)} > ${JSON.stringify(targetPath)}`
+}
+
 async function createRoot(
   host: RealDshHost,
   cwd: string,
@@ -121,7 +136,11 @@ async function runSandboxAndSymlinkBoundaries(
           const member = swarm?.board.snapshot().members.find((m) => m.name === 'iso-w')
           assert(member?.workspace?.path, 'Expected assigned isolated workspace path')
           worktreePath = member.workspace.path
-          symlinkSync(repoDir, join(worktreePath, 'escape-link'))
+          symlinkSync(
+            repoDir,
+            join(worktreePath, 'escape-link'),
+            process.platform === 'win32' ? 'junction' : 'dir',
+          )
           workerStep += 1
           return toolCallTurn(
             'write',
@@ -141,7 +160,10 @@ async function runSandboxAndSymlinkBoundaries(
           return toolCallTurn(
             'bash',
             {
-              command: `printf allowed-bash > ${JSON.stringify(join(worktreePath, 'allowed-bash.txt'))}`,
+              command: buildShellWriteCommand(
+                join(worktreePath, 'allowed-bash.txt'),
+                'allowed-bash',
+              ),
             },
             'call-iso-allowed-bash',
           )(call)
@@ -190,7 +212,7 @@ async function runSandboxAndSymlinkBoundaries(
           workerStep += 1
           return toolCallTurn(
             'bash',
-            { command: `printf leak > ${JSON.stringify(join(repoDir, 'leaked-bash.txt'))}` },
+            { command: buildShellWriteCommand(join(repoDir, 'leaked-bash.txt'), 'leak') },
             'call-iso-repo-bash',
           )(call)
         },
@@ -206,7 +228,10 @@ async function runSandboxAndSymlinkBoundaries(
           return toolCallTurn(
             'bash',
             {
-              command: `printf leak > ${JSON.stringify(join(worktreePath, 'escape-link', 'leaked-sym-bash.txt'))}`,
+              command: buildShellWriteCommand(
+                join(worktreePath, 'escape-link', 'leaked-sym-bash.txt'),
+                'leak',
+              ),
             },
             'call-iso-sym-bash',
           )(call)
@@ -226,7 +251,7 @@ async function runSandboxAndSymlinkBoundaries(
             content: 'must-fail',
           })
           const bashArgs = JSON.stringify({
-            command: `printf leak > ${JSON.stringify(join(repoDir, 'deleted-wt-fallback-bash.txt'))}`,
+            command: buildShellWriteCommand(join(repoDir, 'deleted-wt-fallback-bash.txt'), 'leak'),
           })
           return [
             { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -328,12 +353,15 @@ async function runSandboxAndSymlinkBoundaries(
       )
       assert.equal(readFileSync(join(repoDir, 'seed.txt'), 'utf8'), 'original-repo-content\n')
 
+      const sandboxBackend = osSandboxBackend()
       checks.push({
         id: `boundaries.${anchor.key}.fs-seatbelt-symlink-and-deleted-worktree`,
         status: 'pass',
-        detail: `Verified branch worktree isolation, tool-fs + Seatbelt bash confinement, symlink blocking, and deleted-worktree non-fallback outside os.tmpdir() on ${anchor.version}`,
+        detail: `Verified branch worktree isolation, tool-fs + ${sandboxBackend} subprocess confinement, symlink blocking, and deleted-worktree non-fallback outside os.tmpdir() on ${anchor.version}`,
         evidence: {
           dsh: anchor.version,
+          os: process.platform,
+          sandboxBackend,
           fixtureOutsideTmp: true,
           probesExecuted: workerStep,
           repoUntouched: true,
@@ -342,6 +370,149 @@ async function runSandboxAndSymlinkBoundaries(
 
       await rootHandle.dispose()
     } finally {
+      await host.dispose()
+    }
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  }
+}
+
+async function runAdditionalWritableRootOsBehavior(
+  anchor: AnchorTarget,
+  archivePath: string,
+  checks: CheckRecord[],
+): Promise<void> {
+  const fixtureRoot = createNonTmpFixtureRoot(`dual-extraroot-${anchor.key}`)
+  try {
+    const repoDir = join(fixtureRoot, 'repo')
+    const extraDir = join(fixtureRoot, 'extra-root')
+    const dshHome = join(fixtureRoot, 'dsh-home')
+    const sessionsDir = join(fixtureRoot, 'sessions')
+    initGitRepo(repoDir)
+    mkdirSync(extraDir, { recursive: true })
+
+    const host = await bootRealDshHost({
+      modulesDir: anchor.modulesDir,
+      archivePath,
+      line: anchor.line,
+      runtimeVersion: anchor.version,
+      baseDir: repoDir,
+      dshHome,
+      sessionsDir,
+      persistenceKind: 'jsonl',
+    })
+    let disposeGrant: (() => void) | undefined
+    try {
+      const rootId = `root-extra-${anchor.key}-${randomUUID().slice(0, 8)}`
+      const rootHandle = await createRoot(host, repoDir, rootId)
+      const root = rootHandle.agent
+      const extraFsPath = join(extraDir, 'extra-fs.txt')
+      const extraBashPath = join(extraDir, 'extra-bash.txt')
+
+      let step = 0
+      host.llm.enqueueMatch(
+        (call) => extractTextBlocks(call).some((t) => t.includes('@extra-w Probe extra root.')),
+        async (call) => {
+          const workerAgent = host.agents.get(call.sessionId)
+          assert(workerAgent !== undefined, 'Expected live extra-w agent')
+          assert(
+            typeof host.sandboxPolicy.registerWritableRoot === 'function',
+            'Expected sandboxPolicy.registerWritableRoot on host',
+          )
+          disposeGrant = host.sandboxPolicy.registerWritableRoot(workerAgent.session, extraDir)
+          step += 1
+          return toolCallTurn(
+            'write',
+            { file_path: extraFsPath, content: 'allowed-extra-fs' },
+            'call-extra-fs',
+          )(call)
+        },
+      )
+      host.llm.enqueueMatch(
+        (call) =>
+          step === 1 &&
+          extractTextBlocks(call).some((t) => t.includes('@extra-w Probe extra root.')),
+        async (call) => {
+          step += 1
+          return toolCallTurn(
+            'bash',
+            { command: buildShellWriteCommand(extraBashPath, 'extra-bash') },
+            'call-extra-bash',
+          )(call)
+        },
+      )
+      host.llm.enqueueMatch(
+        (call) =>
+          step === 2 &&
+          extractTextBlocks(call).some((t) => t.includes('@extra-w Probe extra root.')),
+        textTurn('Extra writable root probes finished.'),
+      )
+
+      host.llm.enqueue(
+        root.id,
+        toolCallTurn(
+          'swarm',
+          {
+            action: 'add',
+            name: 'extra-w',
+            workspace: 'inherit',
+            brief: 'Probe extra root.',
+          },
+          'call-add-extra-w',
+        ),
+      )
+      host.llm.enqueue(root.id, textTurn('Spawned extra-w.'))
+
+      const cmdDone = host.waitForTurnEnd(root, 20000)
+      await host.executeCommand(root, '/swarmit Probe OS additionalWritableRoots behavior.')
+      await cmdDone
+
+      await waitUntil(() => step >= 2, 'extra-w finished both probes', 20000)
+      const swarm = host.swarm()?.getSwarm(root.id)
+      assert(swarm !== null && swarm !== undefined)
+      await waitUntil(() => {
+        const m = swarm.board.snapshot().members.find((item) => item.name === 'extra-w')
+        return m !== undefined && (m.status === 'stopped' || m.status === 'waiting')
+      }, 'extra-w settled')
+
+      const fileToolAllowed = existsSync(extraFsPath)
+      const subprocessAllowed = existsSync(extraBashPath)
+      const sandboxBackend = osSandboxBackend()
+      assert.equal(
+        fileToolAllowed,
+        true,
+        `Expected dsh-tool-fs write to honor additionalWritableRoots on ${sandboxBackend}`,
+      )
+      if (process.platform === 'win32') {
+        assert.equal(
+          subprocessAllowed,
+          false,
+          'Expected Windows windows-acl subprocess to ignore additionalWritableRoots',
+        )
+      } else {
+        assert.equal(
+          subprocessAllowed,
+          true,
+          `Expected ${sandboxBackend} subprocess to honor additionalWritableRoots`,
+        )
+      }
+
+      checks.push({
+        id: `boundaries.${anchor.key}.os-writable-roots-and-sandbox-backend`,
+        status: 'pass',
+        detail: `Verified ${sandboxBackend} additionalWritableRoots behavior (file tool allowed=${String(fileToolAllowed)}, subprocess allowed=${String(subprocessAllowed)}) on ${anchor.version}`,
+        evidence: {
+          dsh: anchor.version,
+          os: process.platform,
+          sandboxBackend,
+          extraRootFileToolAllowed: fileToolAllowed,
+          extraRootSubprocessAllowed: subprocessAllowed,
+        },
+      })
+
+      await rootHandle.dispose()
+    } finally {
+      disposeGrant?.()
       await host.dispose()
     }
   } finally {
@@ -776,6 +947,7 @@ export async function runDualAnchorBoundariesSuite(options: {
   const checks: CheckRecord[] = []
   for (const anchor of options.anchors) {
     await runSandboxAndSymlinkBoundaries(anchor, options.archivePath, checks)
+    await runAdditionalWritableRootOsBehavior(anchor, options.archivePath, checks)
     if (anchor.line === '0.4') {
       await runDsh04EnvironmentAndRemoteHostBoundaries(anchor, options.archivePath, checks)
     }

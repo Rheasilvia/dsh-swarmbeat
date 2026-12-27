@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {
   DshRuntimeLine,
+  isNarratorMember,
   isVerifierMember,
   MemberConfinementState,
   memberWorkspacesOf,
@@ -17,6 +18,7 @@ import {
   type requireDshSubagents,
 } from '@host/compat'
 import type { canonicalizePath, errorMessage, isPathWithin, isSamePath } from '@host/platform'
+import type { drainDisposers } from './sessions.ts'
 import type { applyDshModelSelection, toDshSelection } from './spawn/catalog.ts'
 
 export const DSH_RUNTIME_PROVIDER_SERVICE = 'agySwarmRuntime' as const
@@ -34,7 +36,6 @@ export interface DshCreateMemberSessionInput {
   readonly ctx: Context
   readonly rootAgent: Agent
   readonly parentAgent: Agent
-  readonly delegatingParent: Agent
   readonly childId: SessionId
   readonly dshSubagentName: string
   readonly spec: CreateMemberSpec
@@ -118,8 +119,10 @@ export interface DshProviderToolkit {
   readonly errorMessage: typeof errorMessage
   readonly isPathWithin: typeof isPathWithin
   readonly isSamePath: typeof isSamePath
+  readonly isNarratorMember: typeof isNarratorMember
   readonly isVerifierMember: typeof isVerifierMember
   readonly memberWorkspacesOf: typeof memberWorkspacesOf
+  readonly drainDisposers: typeof drainDisposers
   readonly createForkBoundaryError: (message: string, cause?: unknown) => Error
   readonly createInvalidRequestError: (message: string, cause?: unknown) => Error
   readonly assertValidMemberSeed: (seed: DshMemberSeedInput) => void

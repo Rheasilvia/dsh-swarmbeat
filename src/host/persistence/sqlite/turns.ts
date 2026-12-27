@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { SwarmTurnIndexEntry } from '@shared'
+import { formatTurnIndexKey, type SwarmTurnIndexEntry } from '@shared'
 import { SqliteStorageError } from '../core/diagnostics.ts'
 import type { HostIo } from './io.ts'
 import type { SqliteComponentSchema } from './migrate.ts'
@@ -40,10 +40,6 @@ export const TURN_INDEX_SQLITE_SCHEMA: SqliteComponentSchema = {
       'CREATE TABLE turn_index(root_session_id TEXT NOT NULL,session_created_at INTEGER NOT NULL,turn_number INTEGER NOT NULL,opening_seq INTEGER NOT NULL,finished INTEGER NOT NULL CHECK(finished IN (0,1)),has_workers INTEGER NOT NULL CHECK(has_workers IN (0,1)),PRIMARY KEY(root_session_id,session_created_at,turn_number,opening_seq)) STRICT',
     )
   },
-}
-
-export function formatTurnIndexFieldKey(turnNumber: number, openingSeq: number): string {
-  return `${String(turnNumber)}:${String(openingSeq)}`
 }
 
 function isFlag(value: unknown): value is 0 | 1 {
@@ -107,7 +103,7 @@ export function createSqliteTurnIndexRepository(
       })
       if (ensured.status === 'uninitialized') return {}
       const wanted = new Set(
-        items.map((item) => formatTurnIndexFieldKey(item.turnNumber, item.openingSeq)),
+        items.map((item) => formatTurnIndexKey(item.turnNumber, item.openingSeq)),
       )
       return io.readSqlite(
         (db) => {
@@ -134,7 +130,7 @@ export function createSqliteTurnIndexRepository(
                 'Turn index row is unreadable or damaged.',
               )
             }
-            const fieldKey = formatTurnIndexFieldKey(row.turn_number, row.opening_seq)
+            const fieldKey = formatTurnIndexKey(row.turn_number, row.opening_seq)
             if (!wanted.has(fieldKey)) continue
             result[fieldKey] = {
               finished: row.finished === 1,

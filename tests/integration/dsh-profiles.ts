@@ -1,5 +1,5 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
@@ -16,6 +16,7 @@ import { createRequire } from 'node:module'
 import { arch, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
+import { detectDshStorageBackend } from './environment.ts'
 
 const require = createRequire(import.meta.url)
 const semver = z
@@ -54,11 +55,19 @@ const templates = {
 }
 type Profile = keyof typeof templates
 const packageName = 'dsh-swarmbeat'
-const [, , executable, tarball] = process.argv
+const [, , executable, tarball, revisionArg, hostRevisionArg] = process.argv
 if (!executable || !tarball)
-  throw new Error('Usage: tsx tests/integration/dsh-profiles.ts CLI ARCHIVE')
+  throw new Error(
+    'Usage: tsx tests/integration/dsh-profiles.ts CLI ARCHIVE [REVISION] [HOST_REVISION]',
+  )
 const cli = resolve(executable)
 const archive = resolve(tarball)
+const revision =
+  revisionArg ??
+  (existsSync('.git')
+    ? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    : 'unspecified')
+const hostRevision = hostRevisionArg ?? process.env['DSH_HOST_REVISION'] ?? 'unspecified'
 const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex')
 const root = mkdtempSync(join(tmpdir(), 'swarmbeat-profiles-'))
 
@@ -203,12 +212,14 @@ async function inspect(profile: Profile) {
   }
   const pluginVersion = verifyProfile(cwd, profile, true)
   const loaded = await launch(cwd, profile, true)
+  const storageBackend = detectDshStorageBackend(join(cwd, '.dsh'))
   const remove = await run(cwd, [...plugin, 'remove', packageName])
   if (remove.code !== 0) {
     process.exitCode = 1
     return {
       install: true,
       pluginVersion,
+      storageBackend,
       loaded,
       remove: false,
       diagnostics: remove.stderr.trim(),
@@ -216,7 +227,7 @@ async function inspect(profile: Profile) {
   }
   verifyProfile(cwd, profile, false)
   const restored = await launch(cwd, profile, false)
-  return { install: true, pluginVersion, loaded, remove: true, restored }
+  return { install: true, pluginVersion, storageBackend, loaded, remove: true, restored }
 }
 
 try {
@@ -235,6 +246,9 @@ try {
   for (const profile of profiles) {
     const metadata = {
       version,
+      revision,
+      hostRevision,
+      storageBackend: 'jsonl' as const,
       profile,
       sha256,
       platform: platform(),

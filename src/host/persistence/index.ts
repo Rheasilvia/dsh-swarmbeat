@@ -74,7 +74,6 @@ export {
 export {
   createSqliteTurnIndexRepository,
   createTurnIndexRepository,
-  formatTurnIndexFieldKey,
   TURN_INDEX_SQLITE_SCHEMA,
   type TurnIndexItemQuery,
   type TurnIndexKey,
@@ -82,12 +81,14 @@ export {
 } from './turns.ts'
 export {
   ensureSqliteComponentOnConnection,
+  inspectSqliteComponentOnConnection,
   inspectSqliteComponentVersion,
   SQLITE_MIGRATION_DIR,
   SQLITE_MIGRATION_LATEST_BACKUP_REL,
   type SqliteComponentSchema,
   type SqliteEnsureMode,
   type SqliteEnsureResult,
+  type SqliteInspectResult,
   type SqliteMigrationFaultHooks,
   type SqliteSchemaStep,
 } from './sqlite/migrate.ts'

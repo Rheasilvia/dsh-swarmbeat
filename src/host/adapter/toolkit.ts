@@ -1,4 +1,4 @@
-import { isVerifierMember, memberWorkspacesOf } from '@shared'
+import { isNarratorMember, isVerifierMember, memberWorkspacesOf } from '@shared'
 import {
   lookupOptionalService,
   readAgentWorkingDirectory,
@@ -9,6 +9,7 @@ import { canonicalizePath, errorMessage, isPathWithin, isSamePath } from '@host/
 import { SwarmAddCodedError } from '@host/swarm'
 import { assertValidMemberSeed } from './fork/seed.ts'
 import { DSH_RUNTIME_PROVIDER_SERVICE, type DshProviderToolkit } from './provider.ts'
+import { drainDisposers } from './sessions.ts'
 import { applyDshModelSelection, toDshSelection } from './spawn/catalog.ts'
 
 export function createDshProviderToolkit(): DshProviderToolkit {
@@ -22,8 +23,10 @@ export function createDshProviderToolkit(): DshProviderToolkit {
     errorMessage,
     isPathWithin,
     isSamePath,
+    isNarratorMember,
     isVerifierMember,
     memberWorkspacesOf,
+    drainDisposers,
     createForkBoundaryError: (message, cause) =>
       cause === undefined
         ? new SwarmAddCodedError('fork_boundary_unsupported', message)

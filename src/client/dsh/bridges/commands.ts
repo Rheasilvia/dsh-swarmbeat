@@ -5,16 +5,19 @@ import type {
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { useCallback, useSyncExternalStore } from 'react'
-import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
+import {
+  isCoordinatorMember,
+  isSafeSwarmId,
+  SwarmStateEventRecordSchema,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import { isNonRootSessionSummary, isRecord, readSwarmProjection } from './projection.ts'
-import type { SessionsHolder } from './usage.ts'
+import { extractInheritedSeedCutFromEntries, type SessionsHolder } from './usage.ts'
 
 export const SWARM_HISTORICAL_COMMAND_NODE_KIND = 'agy-swarm-historical-command' as const
 
 const HISTORICAL_BEAT_COMMAND = 'beat' as const
 const EXPLICIT_ACTIVATED_PATTERN = /^Swarm session "([^"]+)" activated\.$/u
-const SAFE_BOARD_ID_PATTERN = /^[a-zA-Z0-9._-]+$/
-const WINDOWS_RESERVED_BOARD_ID_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
 const BARE_BEAT_SUCCESS_TEXTS = new Set<string>([
   'SwarmBeat activated. /beat is deprecated; send /swarmit [goal] to start work.',
   'SwarmBeat activated. Send /beat [goal] to start work.',
@@ -80,15 +83,6 @@ function isNonNegativeSafeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export function isValidBoardId(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  const trimmed = value.trim()
-  if (trimmed.length === 0 || trimmed !== value) return false
-  if (trimmed === '.' || trimmed === '..' || trimmed.endsWith('.')) return false
-  if (!SAFE_BOARD_ID_PATTERN.test(trimmed)) return false
-  return !WINDOWS_RESERVED_BOARD_ID_PATTERN.test(trimmed)
-}
-
 export function parseHistoricalBeatResultEvidence(
   args: string | null,
   doneText: string | undefined,
@@ -97,7 +91,7 @@ export function parseHistoricalBeatResultEvidence(
   const explicit = EXPLICIT_ACTIVATED_PATTERN.exec(doneText)
   if (explicit !== null) {
     const swarmId = explicit[1]
-    return isValidBoardId(swarmId) ? { kind: 'explicit', swarmId } : null
+    return isSafeSwarmId(swarmId) ? { kind: 'explicit', swarmId } : null
   }
   if ((args ?? '').trim().length === 0 && BARE_BEAT_SUCCESS_TEXTS.has(doneText)) {
     return { kind: 'bare' }
@@ -106,8 +100,8 @@ export function parseHistoricalBeatResultEvidence(
 }
 
 export function resolveLegacyRecordIdentity(snapshot: SwarmProjectionSnapshot): string | null {
-  if (!isValidBoardId(snapshot.swarmId)) return null
-  const coordinators = snapshot.members.filter((member) => member.role === 'coordinator')
+  if (!isSafeSwarmId(snapshot.swarmId)) return null
+  const coordinators = snapshot.members.filter((member) => isCoordinatorMember(member))
   if (coordinators.length !== 1) return null
   const coordinator = coordinators[0]
   if (coordinator === undefined) return null
@@ -293,28 +287,22 @@ function readWindowHistoricalEvidence(
   sessionId: string,
 ): WindowHistoricalEvidence {
   const handle = sessionsHolder.get()
-  let minOwnSeq = handle?.readInheritedEventCount?.(sessionId) ?? 0
+  const baseMinOwnSeq = handle?.readInheritedEventCount?.(sessionId) ?? 0
   const eventSource = handle?.getEventSource?.(sessionId) ?? null
   if (eventSource === null) {
-    return { minOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
+    return { minOwnSeq: baseMinOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
   }
   const snapshot = eventSource.getSnapshot()
   if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) {
-    return { minOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
+    return { minOwnSeq: baseMinOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
   }
+  const minOwnSeq = extractInheritedSeedCutFromEntries(snapshot['entries'], baseMinOwnSeq)
   const legacyRecords: HistoricalLegacyStateRecord[] = []
   const malformedLegacySeqs: number[] = []
   for (const item of snapshot['entries']) {
     if (!isRecord(item) || item['type'] !== 'event') continue
     const ev = item['event']
     if (!isRecord(ev) || !isNonNegativeSafeInt(ev['seq'])) continue
-    if (ev['type'] === 'session/end-seed') {
-      const data = ev['data']
-      if (isRecord(data) && data['inherited'] === true && ev['seq'] + 1 > minOwnSeq) {
-        minOwnSeq = ev['seq'] + 1
-      }
-      continue
-    }
     if (ev['type'] === 'plugin:agy-swarm/state') {
       if (Object.hasOwn(ev, 'ignorable') && ev['ignorable'] !== true) {
         malformedLegacySeqs.push(ev['seq'])

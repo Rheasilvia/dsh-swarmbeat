@@ -1,9 +1,11 @@
-import type {
-  DecoratedBoardMessage,
-  StageSnapshot,
-  SwarmGraphSnapshot,
-  SwarmOverviewView,
-  SwarmProjectionSnapshot,
+import {
+  getRoleCapabilities,
+  isSwarmMemberRole,
+  type DecoratedBoardMessage,
+  type StageSnapshot,
+  type SwarmGraphSnapshot,
+  type SwarmOverviewView,
+  type SwarmProjectionSnapshot,
 } from '@shared'
 
 export const SWARM_BOARD_VIEW_TABS = ['overview', 'board', 'stage', 'graph', 'members'] as const
@@ -259,27 +261,31 @@ export function createEmptyStageSnapshot(swarmId: string, head = 0): StageSnapsh
   return { swarmId, head, artifacts: [] }
 }
 
-function isLiveNarrator(raw: unknown): raw is Record<string, unknown> {
+function isLivePostFinishMember(raw: unknown): raw is Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null) return false
   const m = raw as Record<string, unknown>
-  return m['role'] === 'narrator' && m['killed'] !== true && m['retired'] !== true
+  if (m['killed'] === true || m['retired'] === true) return false
+  const role = isSwarmMemberRole(m['role']) ? m['role'] : undefined
+  const name = typeof m['name'] === 'string' ? m['name'] : ''
+  if (role === undefined && name.length === 0) return false
+  return getRoleCapabilities({ name, ...(role !== undefined ? { role } : {}) }).wakeableAfterFinish
 }
 
 function isSettledMembers(members: unknown, working: number): boolean {
-  if (!Array.isArray(members)) return working === 0
-  let hasLiveNarrator = false
+  if (working !== 0) return false
+  if (!Array.isArray(members)) return true
   for (const raw of members) {
-    if (!isLiveNarrator(raw)) continue
-    hasLiveNarrator = true
+    if (!isLivePostFinishMember(raw)) continue
     if (raw['state'] === 'working') return false
   }
-  return hasLiveNarrator ? working === 0 : true
+  return true
 }
 
 export function isSettledSwarmSnapshot(snapshot: {
   readonly finished: boolean
   readonly counts: { readonly working: number }
   readonly members?: readonly {
+    readonly name?: string
     readonly role?: string
     readonly state?: string
     readonly killed?: boolean

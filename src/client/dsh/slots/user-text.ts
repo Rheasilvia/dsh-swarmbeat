@@ -4,14 +4,13 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, type ReactNode } from 'react'
-import { SWARM_DISPLAY_COMMANDS, type SwarmDisplayCommand } from '@shared'
+import { isSafeSwarmId, SWARM_DISPLAY_COMMANDS, type SwarmDisplayCommand } from '@shared'
 import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/messages'
 import type { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
 import { SwarmHistoricalCommandRow } from '@client/features/chat/SwarmHistoricalCommandRow'
 import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
 import {
-  isValidBoardId,
   useHistoricalBeatBoardId,
   type SWARM_HISTORICAL_COMMAND_NODE_KIND,
 } from '@client/dsh/bridges/commands'
@@ -145,7 +144,7 @@ export function createCommandPillSlot(liveStore: SwarmLiveStore) {
       const candidateBoardId = isLegacyAgySwarm
         ? (legacySnapshot?.swarmId ?? liveSnapshot?.swarmId ?? null)
         : (liveSnapshot?.swarmId ?? null)
-      const targetBoardId = isValidBoardId(candidateBoardId) ? candidateBoardId : null
+      const targetBoardId = isSafeSwarmId(candidateBoardId) ? candidateBoardId : null
       return createElement(SwarmCommandPill, {
         raw,
         interactive,
@@ -195,7 +194,7 @@ export function createLegacyWakeSlot(liveStore: SwarmLiveStore) {
     }: SwarmLegacyWakeSlotProps) {
       const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
       const targetBoardId =
-        snapshot !== null && isValidBoardId(snapshot.swarmId) ? snapshot.swarmId : null
+        snapshot !== null && isSafeSwarmId(snapshot.swarmId) ? snapshot.swarmId : null
       return createElement(SwarmLegacyWakeBubble, {
         raw,
         interactive,

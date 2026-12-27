@@ -115,12 +115,11 @@ function isSameOrWithinAny(
   toolkit: DshProviderToolkit,
   assigned: readonly PinnedWorkspace[],
   candidatePhysical: string,
-  allowSubdirectory: boolean,
 ): boolean {
   return assigned.some(
     (ws) =>
       toolkit.isSamePath(ws.physicalPath, candidatePhysical) ||
-      (allowSubdirectory && toolkit.isPathWithin(ws.physicalPath, candidatePhysical)),
+      toolkit.isPathWithin(ws.physicalPath, candidatePhysical),
   )
 }
 
@@ -165,7 +164,7 @@ export function verifyIsolatedBoundary(
   const cwd = wd.get(session)
   const cwdCheck = inspectPhysicalDirectory(cwd, 'working directory')
   if (!cwdCheck.ok) return cwdCheck
-  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, cwdCheck.physicalPath, false)) {
+  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, cwdCheck.physicalPath)) {
     return {
       ok: false,
       code: 'workspace_root_mismatch',
@@ -202,7 +201,7 @@ export function verifyIsolatedBoundary(
   }
   const rootCheck = inspectPhysicalDirectory(resolved.workspaceRoot, 'sandbox workspaceRoot')
   if (!rootCheck.ok) return rootCheck
-  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, rootCheck.physicalPath, false)) {
+  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, rootCheck.physicalPath)) {
     return {
       ok: false,
       code: 'workspace_root_mismatch',
@@ -219,7 +218,7 @@ export function verifyIsolatedBoundary(
         reason: extraCheck.reason,
       }
     }
-    if (!isSameOrWithinAny(toolkit, assignedWorkspaces, extraCheck.physicalPath, true)) {
+    if (!isSameOrWithinAny(toolkit, assignedWorkspaces, extraCheck.physicalPath)) {
       return {
         ok: false,
         code: 'unauthorized_extra_root',
@@ -266,7 +265,7 @@ export function installWorkingDirectoryAccessGuard(
       const currentCheck = inspectPhysicalDirectory(current, 'assigned isolated workspace')
       if (
         !currentCheck.ok ||
-        !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, currentCheck.physicalPath, false)
+        !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, currentCheck.physicalPath)
       ) {
         throw new Error(
           `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(current)} is unavailable for @${boundary.memberName}; refusing fallback to ${JSON.stringify(agent.session.header.cwd ?? 'default directory')}`,
@@ -291,7 +290,7 @@ export function installWorkingDirectoryAccessGuard(
     const targetCheck = inspectPhysicalDirectory(candidate, 'requested working directory')
     if (
       !targetCheck.ok ||
-      !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, targetCheck.physicalPath, false)
+      !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, targetCheck.physicalPath)
     ) {
       throw new Error(
         `SwarmBeat isolation guard: refusing working directory move to ${JSON.stringify(request.path)} outside assigned workspaces for @${boundary.memberName}`,

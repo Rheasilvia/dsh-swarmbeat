@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { SqliteStorageError } from '../core/diagnostics.ts'
-import { isPlainObject, nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
+import { nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
 
 export const SQLITE_MIGRATION_DIR = '.migration'
 export const SQLITE_MIGRATION_LATEST_BACKUP_REL = '.migration/latest-backup.json'
@@ -47,20 +48,26 @@ export function inspectSqliteComponentVersion(db: DatabaseSync, component: strin
   return ver
 }
 
+const LatestSqliteBackupPointerSchema = z.object({
+  schemaVersion: z.literal(1),
+  migrationId: z.string().min(1),
+  component: z.string().min(1),
+  fromVersion: z.number().int().min(0),
+  toVersion: z.number().int().min(1),
+  completedAt: z.string().min(1),
+  backupPath: z.string().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  size: z.number().int().min(0),
+})
+
 function readLatestSqliteBackupPointer(dbDir: string): LatestSqliteBackupPointer | null {
   const ptrPath = join(dbDir, SQLITE_MIGRATION_LATEST_BACKUP_REL)
   if (!existsSync(ptrPath)) return null
   try {
-    const parsed: unknown = JSON.parse(readFileSync(ptrPath, 'utf8'))
-    if (
-      !isPlainObject(parsed) ||
-      parsed['schemaVersion'] !== 1 ||
-      typeof parsed['migrationId'] !== 'string' ||
-      typeof parsed['backupPath'] !== 'string'
-    ) {
-      return null
-    }
-    return parsed as unknown as LatestSqliteBackupPointer
+    const parsed = LatestSqliteBackupPointerSchema.safeParse(
+      JSON.parse(readFileSync(ptrPath, 'utf8')),
+    )
+    return parsed.success ? parsed.data : null
   } catch {
     return null
   }

@@ -15,12 +15,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   createHostIo,
   createSessionExecutorRepository,
+  createStorageMigration,
   EXECUTOR_SQLITE_SCHEMA,
   isSqliteStorageError,
   SQLITE_MIGRATION_DIR,
   SQLITE_MIGRATION_LATEST_BACKUP_REL,
   type SqliteComponentSchema,
 } from '@host/persistence'
+import { isSqliteBusyError } from '@host/platform'
 
 const dirs: string[] = []
 const contexts: Context[] = []
@@ -326,6 +328,130 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
         externalUpdater.close()
       }
     } finally {
+      await io.dispose()
+    }
+  })
+
+  it('never triggers disk migrations on synchronous status/read paths and handles SQLITE_BUSY cleanly without misclassifying healthy storage as damaged', async () => {
+    const { home, profileDir } = makeHome('swarmbeat-sql-sync-ro-')
+    const swarmbeatDir = join(home, 'swarmbeat')
+    mkdirSync(swarmbeatDir, { recursive: true })
+    const dbPath = join(swarmbeatDir, 'swarmbeat.sqlite')
+
+    const rawVal = JSON.stringify({ provider: 'prov-s', model: 'model-s', effort: 'medium' })
+    const seed = new DatabaseSync(dbPath)
+    seed.exec(
+      "CREATE TABLE swarmbeat_schema(component TEXT PRIMARY KEY, version INTEGER NOT NULL) STRICT; CREATE TABLE executor_root_preferences(id TEXT PRIMARY KEY, rev INTEGER NOT NULL, value TEXT NOT NULL) STRICT; CREATE TABLE executor_home_defaults(scope TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT; INSERT INTO swarmbeat_schema VALUES('executor', 1);",
+    )
+    seed
+      .prepare('INSERT INTO executor_root_preferences VALUES(?, 1, ?)')
+      .run('["r-sync",1]', rawVal)
+    seed.prepare("INSERT INTO executor_home_defaults VALUES('default', ?)").run(rawVal)
+    seed.close()
+    const bytesBefore = readFileSync(dbPath)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir: profileDir })
+    const io = createHostIo(ctx)
+    let stepCalls = 0
+    const executorV2: SqliteComponentSchema = {
+      ...EXECUTOR_SQLITE_SCHEMA,
+      targetVersion: 2,
+      steps: [
+        {
+          fromVersion: 1,
+          toVersion: 2,
+          migrate: (db) => {
+            stepCalls += 1
+            db.exec('CREATE TABLE executor_v2_marker(id INTEGER PRIMARY KEY) STRICT')
+          },
+        },
+      ],
+    }
+    const migration = createStorageMigration(ctx, io)
+    migration.registerSqliteComponent(executorV2)
+    const repo = createSessionExecutorRepository(io, () => executorV2)
+
+    try {
+      const statusBefore = migration.getSqliteComponentStatus('executor')
+      expect(statusBefore).toEqual({
+        component: 'executor',
+        state: 'needs_migration',
+        version: 1,
+      })
+      expect(stepCalls).toBe(0)
+      expect(existsSync(join(swarmbeatDir, SQLITE_MIGRATION_DIR))).toBe(false)
+      expect(readFileSync(dbPath).equals(bytesBefore)).toBe(true)
+
+      let homeErr: unknown
+      try {
+        repo.readHomeDefaultSync()
+      } catch (error) {
+        homeErr = error
+      }
+      expect(isSqliteStorageError(homeErr)).toBe(true)
+      expect(isSqliteStorageError(homeErr) && homeErr.diagnostic.code).toBe('migration_required')
+
+      let rootErr: unknown
+      try {
+        repo.readRootSync('["r-sync",1]')
+      } catch (error) {
+        rootErr = error
+      }
+      expect(isSqliteStorageError(rootErr)).toBe(true)
+      expect(isSqliteStorageError(rootErr) && rootErr.diagnostic.code).toBe('migration_required')
+
+      expect(stepCalls).toBe(0)
+      expect(existsSync(join(swarmbeatDir, SQLITE_MIGRATION_DIR))).toBe(false)
+      expect(readFileSync(dbPath).equals(bytesBefore)).toBe(true)
+
+      const migrated = await io.ensureSqliteComponent(executorV2, 'write')
+      expect(migrated.status).toBe('migrated')
+      expect(stepCalls).toBe(1)
+      expect(migration.getSqliteComponentStatus('executor')).toEqual({
+        component: 'executor',
+        state: 'ready',
+        version: 2,
+      })
+      expect(repo.readHomeDefaultSync()).toBe(rawVal)
+      expect(repo.readRootSync('["r-sync",1]')).toEqual({
+        rev: 1,
+        provider: 'prov-s',
+        model: 'model-s',
+        effort: 'medium',
+      })
+
+      const locker = new DatabaseSync(dbPath)
+      locker.exec('BEGIN EXCLUSIVE')
+      try {
+        const busyStatus = migration.getSqliteComponentStatus('executor')
+        expect(busyStatus.state).toBe('busy')
+
+        let syncBusyErr: unknown
+        try {
+          repo.readRootSync('["r-sync",1]')
+        } catch (error) {
+          syncBusyErr = error
+        }
+        expect(isSqliteBusyError(syncBusyErr)).toBe(true)
+
+        const asyncReadPromise = repo.readRoot('["r-sync",1]')
+        setTimeout(() => {
+          locker.exec('ROLLBACK')
+        }, 10)
+        await expect(asyncReadPromise).resolves.toEqual({
+          rev: 1,
+          provider: 'prov-s',
+          model: 'model-s',
+          effort: 'medium',
+        })
+      } finally {
+        if (locker.isTransaction) locker.exec('ROLLBACK')
+        locker.close()
+      }
+    } finally {
+      migration.dispose()
       await io.dispose()
     }
   })

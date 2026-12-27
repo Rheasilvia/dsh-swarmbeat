@@ -7,12 +7,11 @@ import { composeResumedAgentPreset } from '../shared/presets.ts'
 import {
   pinAssignedWorkspaces,
   resolveIsolatedMemberWorkspaces,
-  verifyIsolatedBoundary,
   type Dsh04BoundaryRegistry,
   type PinnedWorkspace,
   type TrackedMemberBoundary,
 } from './boundary.ts'
-import { lockSessionLocalExecHost, verifyLocalExecHostBoundary } from './exec-host.ts'
+import { lockSessionLocalExecHost } from './exec-host.ts'
 import type { Dsh04AgentRegistry } from './sdk.ts'
 import { registerOwnedExtraWritableRoots } from './workspace.ts'
 
@@ -23,7 +22,7 @@ export async function resumeDsh04MemberSession(
 ): Promise<DshResumedMemberSession> {
   const { ctx, referenceParent, member, sessionId, signal } = input
   const verifier = toolkit.isVerifierMember(member)
-  const narrator = member.role === 'narrator'
+  const narrator = toolkit.isNarratorMember(member)
   const isolatedDescriptors = resolveIsolatedMemberWorkspaces(toolkit, {
     workspace: member.workspace,
     ...(member.workspaces !== undefined ? { workspaces: member.workspaces } : {}),
@@ -84,27 +83,12 @@ export async function resumeDsh04MemberSession(
     }
     extraDisposers.push(boundaries.bind(toolkit, ctx, resumed.agent, boundary))
 
-    const check = isIsolated
-      ? verifyIsolatedBoundary(toolkit, ctx, resumed.agent.session, pinnedIsolated)
-      : verifyLocalExecHostBoundary(toolkit, ctx, resumed.agent.session, {
-          requireLockedLocalOnly: true,
-        })
-    if (!check.ok) {
-      throw fail(check.reason)
-    }
-
     const trackedCheck = boundaries.verify(toolkit, ctx, resumed.agent.session)
     if (!trackedCheck.ok) {
       throw fail(trackedCheck.reason)
     }
   } catch (error) {
-    for (const dispose of extraDisposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
+    toolkit.drainDisposers(extraDisposers)
     await resumed.dispose().catch(() => undefined)
     throw error
   }
@@ -112,13 +96,7 @@ export async function resumeDsh04MemberSession(
   return {
     agent: resumed.agent,
     dispose: async () => {
-      for (const dispose of extraDisposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          continue
-        }
-      }
+      toolkit.drainDisposers(extraDisposers)
       await resumed.dispose()
     },
   }

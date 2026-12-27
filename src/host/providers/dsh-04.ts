@@ -4,10 +4,11 @@ import type {
   DshRuntimeProvider,
   DshRuntimeProviderService,
 } from '@host/adapter'
+import { canActivateMemberViaSubagent } from './shared/setup.ts'
 import { Dsh04BoundaryRegistry } from './v04/boundary.ts'
 import { registerDsh04RequestFailureHook } from './v04/hooks.ts'
 import { resumeDsh04MemberSession } from './v04/resume.ts'
-import { canActivateDsh04ViaSubagent, createDsh04MemberSession } from './v04/spawn.ts'
+import { createDsh04MemberSession } from './v04/spawn.ts'
 import { bindDsh04MemberWorkspaces, resolveDsh04VerifierConfinement } from './v04/workspace.ts'
 
 export function createDsh04RuntimeProviderWithToolkit(
@@ -17,7 +18,7 @@ export function createDsh04RuntimeProviderWithToolkit(
   return {
     line: '0.4',
     canActivateViaSubagent: (ctx, spec, parentAgent) =>
-      canActivateDsh04ViaSubagent(toolkit, ctx, spec, parentAgent),
+      canActivateMemberViaSubagent(toolkit, ctx, spec, parentAgent),
     createMemberSession: (input) => createDsh04MemberSession(toolkit, boundaries, input),
     resumeMemberSession: (input) => resumeDsh04MemberSession(toolkit, boundaries, input),
     resolveVerifierConfinement: (ctx, session) =>

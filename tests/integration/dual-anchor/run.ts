@@ -79,14 +79,6 @@ async function main(): Promise<void> {
   const archivePath = resolve(requireArg(args, 'archive'))
   const outputDir = resolve(requireArg(args, 'out'))
   const revision = requireArg(args, 'revision')
-  const rc3ModulesDir = resolve(requireArg(args, 'rc3-modules'))
-  const rc3CliBin = resolve(requireArg(args, 'rc3-cli'))
-  const rc3SourceDir = resolve(requireArg(args, 'rc3-source'))
-  const rc4ModulesDir = resolve(requireArg(args, 'rc4-modules'))
-  const rc4CliBin = resolve(requireArg(args, 'rc4-cli'))
-  const rc4SourceDir = resolve(requireArg(args, 'rc4-source'))
-  const rc1ModulesDir = resolve(requireArg(args, 'rc1-modules'))
-  const legacyV032ArchivePath = resolve(requireArg(args, 'legacy-v032-archive'))
   const requestedSuites = (args.get('suites') ?? 'loader,forks,boundaries,upgrade')
     .split(',')
     .map((s) => s.trim())
@@ -98,6 +90,65 @@ async function main(): Promise<void> {
 
   mkdirSync(outputDir, { recursive: true })
   const sha256 = createHash('sha256').update(readFileSync(archivePath)).digest('hex')
+  const sandboxBackend =
+    platform() === 'darwin'
+      ? 'seatbelt'
+      : platform() === 'linux'
+        ? 'landlock'
+        : platform() === 'win32'
+          ? 'windows-acl'
+          : platform()
+
+  const singleKey = args.get('anchor-key')
+  if (singleKey !== undefined) {
+    assert(singleKey === 'rc3' || singleKey === 'rc4', `Unsupported anchor key: ${singleKey}`)
+    assert.deepEqual(requestedSuites, ['boundaries'], 'Single-anchor mode supports boundaries only')
+    const singleModulesDir = resolve(requireArg(args, 'anchor-modules'))
+    const singleLine = requireArg(args, 'anchor-line')
+    assert(singleLine === '0.3' || singleLine === '0.4', `Unsupported anchor line: ${singleLine}`)
+    const singleRevision = requireArg(args, 'anchor-revision')
+    const anchor: AnchorTarget = {
+      key: singleKey,
+      line: singleLine,
+      version: readPackageVersion(singleModulesDir),
+      revision: singleRevision,
+      modulesDir: singleModulesDir,
+      cliBin: '',
+      sourceDir: '',
+    }
+    const checks = await runDualAnchorBoundariesSuite({ archivePath, anchors: [anchor] })
+    writeSuiteReport(
+      outputDir,
+      `boundaries-${singleKey}.json`,
+      {
+        os: `${platform()}-${arch()}`,
+        node: process.version,
+        revision,
+        hostRevision: anchor.revision,
+        dsh: anchor.version,
+        storageBackend: 'jsonl',
+        sandboxBackend,
+        sha256,
+        suite: 'boundaries',
+      },
+      checks,
+    )
+    const failedCount = checks.filter((check) => check.status !== 'pass').length
+    console.log(
+      `PASS boundaries (${singleKey} / ${sandboxBackend}: ${String(checks.length - failedCount)}/${String(checks.length)} passed)`,
+    )
+    if (failedCount > 0) process.exitCode = 1
+    return
+  }
+
+  const rc3ModulesDir = resolve(requireArg(args, 'rc3-modules'))
+  const rc3CliBin = resolve(requireArg(args, 'rc3-cli'))
+  const rc3SourceDir = resolve(requireArg(args, 'rc3-source'))
+  const rc4ModulesDir = resolve(requireArg(args, 'rc4-modules'))
+  const rc4CliBin = resolve(requireArg(args, 'rc4-cli'))
+  const rc4SourceDir = resolve(requireArg(args, 'rc4-source'))
+  const rc1ModulesDir = resolve(requireArg(args, 'rc1-modules'))
+  const legacyV032ArchivePath = resolve(requireArg(args, 'legacy-v032-archive'))
 
   const rc3: AnchorTarget = {
     key: 'rc3',
@@ -128,6 +179,7 @@ async function main(): Promise<void> {
     node: process.version,
     revision,
     sha256,
+    sandboxBackend,
     anchors: {
       lowerBound: { version: lowerBound.version, revision: lowerBound.revision },
       rc3: { version: rc3.version, revision: rc3.revision },

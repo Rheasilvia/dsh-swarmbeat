@@ -19,11 +19,24 @@ import {
   type BoardManagedFileName,
 } from './format.ts'
 import { readSeqFloorState } from './lock.ts'
-import { validateMembersFileShape, validateRuntimeFileShape } from './metadata.ts'
+import {
+  assertValidV2MemberExtensions,
+  validateMembersFileShape,
+  validateRuntimeFileShape,
+} from './metadata.ts'
 import { isControlRecord, parseBoardLogFile } from './parser.ts'
 
 const NATIVE_KEY_SET = new Set<string>(NATIVE_MEMBER_KEYS)
-const CUT_PHASE_SET = new Set<string>(BOARD_EVENT_CUT_PHASES)
+const BoardEventRecordSchema = z.object({
+  event_seq: z.number().int().positive(),
+  board_seq: z.number().int().min(0),
+  cut_phase: z.enum(BOARD_EVENT_CUT_PHASES),
+  time: z.string().min(1),
+  actor: z.string().min(1),
+  type: z.string().min(1),
+  object_id: z.string().optional(),
+  data: z.record(z.string(), z.unknown()),
+})
 const RECEIPT_TYPE_SET = new Set(
   'targets outcome warnings pending dispatched notified read omitted'.split(' '),
 )
@@ -89,38 +102,32 @@ function validateEventsFile(
   for (const line of readJsonLines(eventsPath)) {
     const trimmed = line.trim()
     if (trimmed.length === 0) continue
-    let parsed: unknown
+    let raw: unknown
     try {
-      parsed = JSON.parse(trimmed)
+      raw = JSON.parse(trimmed)
     } catch {
       failVal('events', 'Target events.jsonl contains corrupt JSON.')
     }
-    if (!isPlainObject(parsed)) failVal('events', 'Target events.jsonl contains non-object entry.')
-    const eventSeq = parsed['event_seq']
-    const boardSeq = parsed['board_seq']
-    const cutPhase = parsed['cut_phase']
-    const actor = parsed['actor']
-    const type = parsed['type']
+    const parsed = BoardEventRecordSchema.safeParse(raw)
     if (
-      typeof eventSeq !== 'number' ||
-      !Number.isSafeInteger(eventSeq) ||
-      eventSeq <= prevSeq ||
-      typeof boardSeq !== 'number' ||
-      !Number.isSafeInteger(boardSeq) ||
-      boardSeq < 0 ||
-      boardSeq > maxBoardSeq ||
-      typeof cutPhase !== 'string' ||
-      !CUT_PHASE_SET.has(cutPhase) ||
-      typeof actor !== 'string' ||
-      actor.length === 0 ||
-      typeof type !== 'string' ||
-      type.length === 0 ||
-      !isPlainObject(parsed['data'])
+      !parsed.success ||
+      parsed.data.event_seq <= prevSeq ||
+      parsed.data.board_seq > maxBoardSeq
     ) {
       failVal('events', 'Target events.jsonl failed sequence or schema validation.')
     }
-    prevSeq = eventSeq
-    events.push(parsed as unknown as BoardEventRecord)
+    const { data: ev } = parsed
+    prevSeq = ev.event_seq
+    events.push({
+      event_seq: ev.event_seq,
+      board_seq: ev.board_seq,
+      cut_phase: ev.cut_phase,
+      time: ev.time,
+      actor: ev.actor,
+      type: ev.type,
+      ...(ev.object_id !== undefined ? { object_id: ev.object_id } : {}),
+      data: ev.data,
+    })
   }
   return { events, eventHead: prevSeq }
 }
@@ -277,9 +284,22 @@ export function validateBoardTargetSet(options: {
   const runtimePath = resolveFile('runtime.json')
   const boardPath = resolveFile('board.jsonl')
   const seqFloorPath = resolveFile('seq-floor.json')
+  const eventsPath = resolveFile('events.jsonl')
+  const receiptsPath = resolveFile('receipts.jsonl')
+  const tasksPath = resolveFile('tasks.json')
 
-  if (runtimePath === null || !existsSync(runtimePath)) {
-    if (expectedVersion !== 1) failVal('runtime', 'Target runtime.json is missing.')
+  const hasRuntime = runtimePath !== null && existsSync(runtimePath)
+  const hasBoardOrTasksOrLogs =
+    (boardPath !== null && existsSync(boardPath)) ||
+    (tasksPath !== null && existsSync(tasksPath)) ||
+    (eventsPath !== null && existsSync(eventsPath)) ||
+    (receiptsPath !== null && existsSync(receiptsPath)) ||
+    (seqFloorPath !== null && existsSync(seqFloorPath))
+
+  if (!hasRuntime) {
+    if (expectedVersion !== 1 || hasBoardOrTasksOrLogs) {
+      failVal('runtime', 'Target runtime.json is missing.')
+    }
   } else if (parseRuntimeVersionHeader(runtimePath).version !== expectedVersion) {
     failVal(
       'runtime',
@@ -311,27 +331,17 @@ export function validateBoardTargetSet(options: {
       return validateMembersFileShape(raw)
     })
     if (!membersRes.found) failVal('members', 'Target members.json failed validation.')
-    const runtimeRes =
-      runtimePath !== null && existsSync(runtimePath)
-        ? readJsonStrict(runtimePath, 'runtime', validateRuntimeFileShape)
-        : { found: false as const }
-    if (!runtimeRes.found) failVal('runtime', 'Target runtime.json failed validation.')
-    runtimeObj = runtimeRes.value
-    if (expectedVersion === 2) {
-      for (const [name, nat] of Object.entries(membersRes.value.members)) {
-        if (nat.role === 'coordinator') continue
-        const rt = runtimeObj.members[name] ?? runtimeObj.members[name.toLowerCase()]
-        if (rt === undefined || rt.public_role === undefined) {
-          failVal('extensions', 'Target v2 runtime.json is missing member public_role metadata.')
-        }
-        const expectedRole = rt.public_role === 'verifier' ? 'worker' : rt.public_role
-        if (
-          (rt.public_role === 'verifier') !== (rt.duty === 'verifier') ||
-          nat.role !== expectedRole
-        ) {
-          failVal('extensions', 'Target v2 member role and runtime identity extension disagree.')
-        }
-      }
+    if (hasRuntime) {
+      const runtimeRes = readJsonStrict(runtimePath, 'runtime', validateRuntimeFileShape)
+      if (!runtimeRes.found) failVal('runtime', 'Target runtime.json failed validation.')
+      runtimeObj = runtimeRes.value
+    } else {
+      runtimeObj = null
+    }
+    if (expectedVersion === 2 && runtimeObj !== null) {
+      assertValidV2MemberExtensions(membersRes.value.members, runtimeObj.members, (msg) =>
+        failVal('extensions', msg),
+      )
     }
   }
 
@@ -357,8 +367,8 @@ export function validateBoardTargetSet(options: {
     maxBoardSeq = Math.max(headSeq, floorState.floor)
   }
 
-  const { events, eventHead } = validateEventsFile(resolveFile('events.jsonl'), maxBoardSeq)
-  validateReceiptsFile(resolveFile('receipts.jsonl'), maxBoardSeq)
+  const { events, eventHead } = validateEventsFile(eventsPath, maxBoardSeq)
+  validateReceiptsFile(receiptsPath, maxBoardSeq)
 
   const lifecycle = runtimeObj?.lifecycle
   if (lifecycle !== undefined) {
@@ -378,7 +388,7 @@ export function validateBoardTargetSet(options: {
 
   const taskSnap = validateTasksSnapshot(
     runtimeObj?.swarm_id ?? swarmId,
-    resolveFile('tasks.json'),
+    tasksPath,
     events,
     eventHead,
     new Set(posts.map((p) => p.seq)),

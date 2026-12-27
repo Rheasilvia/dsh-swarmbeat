@@ -1,10 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  isDsh03RuntimeVersion,
-  isDsh04RuntimeVersion,
-  type DshRuntimeLine,
-  type ParsedDshSemver,
-} from '@shared'
+import type { DshRuntimeLine } from '@shared'
 import {
   createDshProviderToolkit,
   DshAgentAdapter,
@@ -59,24 +54,10 @@ export type {
 export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
-interface HostProviderEntry {
-  readonly line: DshRuntimeLine
-  readonly matches: (parsed: ParsedDshSemver) => boolean
-  readonly load: () => Promise<HostProviderModule>
+const HOST_PROVIDER_ENTRIES: Readonly<Record<DshRuntimeLine, () => Promise<HostProviderModule>>> = {
+  '0.3': () => import('./providers/dsh-03.ts'),
+  '0.4': () => import('./providers/dsh-04.ts'),
 }
-
-const HOST_PROVIDER_ENTRIES: readonly HostProviderEntry[] = [
-  {
-    line: '0.3',
-    matches: isDsh03RuntimeVersion,
-    load: () => import('./providers/dsh-03.ts'),
-  },
-  {
-    line: '0.4',
-    matches: isDsh04RuntimeVersion,
-    load: () => import('./providers/dsh-04.ts'),
-  },
-]
 
 function reportAdmissionInactive(ctx: Context, message: string): void {
   if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(message)
@@ -90,15 +71,7 @@ export async function apply(ctx: Context, config: SwarmPluginConfigSource): Prom
     return
   }
 
-  const matched = HOST_PROVIDER_ENTRIES.filter((entry) => entry.matches(admission.parsed))
-  if (matched.length !== 1) {
-    reportAdmissionInactive(
-      ctx,
-      `SwarmBeat inactive: expected one DSH runtime provider for ${admission.version}, matched ${String(matched.length)}.`,
-    )
-    return
-  }
-  const selected = matched[0]!
+  const loadProvider = HOST_PROVIDER_ENTRIES[admission.line]
 
   let disposed = false
   ctx.effect(() => () => {
@@ -107,11 +80,11 @@ export async function apply(ctx: Context, config: SwarmPluginConfigSource): Prom
 
   let providerModule: HostProviderModule
   try {
-    providerModule = await selected.load()
+    providerModule = await loadProvider()
   } catch (error) {
     reportAdmissionInactive(
       ctx,
-      `SwarmBeat inactive: failed to load DSH ${selected.line} runtime provider for ${admission.version}: ${errorMessage(error)}`,
+      `SwarmBeat inactive: failed to load DSH ${admission.line} runtime provider for ${admission.version}: ${errorMessage(error)}`,
     )
     return
   }
@@ -124,7 +97,7 @@ export async function apply(ctx: Context, config: SwarmPluginConfigSource): Prom
   ) {
     reportAdmissionInactive(
       ctx,
-      `SwarmBeat inactive: DSH ${selected.line} runtime provider module for ${admission.version} is missing its Cordis plugin factory.`,
+      `SwarmBeat inactive: DSH ${admission.line} runtime provider module for ${admission.version} is missing its Cordis plugin factory.`,
     )
     return
   }
@@ -134,7 +107,7 @@ export async function apply(ctx: Context, config: SwarmPluginConfigSource): Prom
   } catch (error) {
     reportAdmissionInactive(
       ctx,
-      `SwarmBeat inactive: failed to mount DSH ${selected.line} runtime provider for ${admission.version}: ${errorMessage(error)}`,
+      `SwarmBeat inactive: failed to mount DSH ${admission.line} runtime provider for ${admission.version}: ${errorMessage(error)}`,
     )
     return
   }

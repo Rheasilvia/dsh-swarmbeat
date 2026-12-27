@@ -13,7 +13,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
-import { isolatedEnvironment } from '../environment.ts'
+import { detectDshStorageBackend, isolatedEnvironment } from '../environment.ts'
 
 function version(dir: string) {
   return z
@@ -136,6 +136,14 @@ export async function runtime(repo: string, home: string, url: string) {
     app,
     env,
     cli,
-    versions: { desktop, dsh, hostRevision, nodeVersion, pnpmVersion, target },
+    versions: {
+      desktop,
+      dsh,
+      hostRevision,
+      storageBackend: detectDshStorageBackend(join(home, '.dsh')),
+      nodeVersion,
+      pnpmVersion,
+      target,
+    },
   }
 }

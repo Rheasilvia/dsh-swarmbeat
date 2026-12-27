@@ -29,6 +29,31 @@ export function resolveDsh04VerifierConfinement(
   return resolveSharedVerifierConfinement(toolkit, ctx, session)
 }
 
+function grantPhysicalWritableRoot(
+  toolkit: DshProviderToolkit,
+  ctx: Context,
+  agent: Agent,
+  directory: string,
+  alreadyGranted: Set<string>,
+  activeCwd: string | undefined,
+): (() => void) | null {
+  const sandboxPolicy = toolkit.lookupOptionalService(ctx, 'sandboxPolicy')
+  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
+    return null
+  }
+  const physical = toolkit.canonicalizePath(directory)
+  if (activeCwd !== undefined && toolkit.isSamePath(activeCwd, physical)) return null
+  for (const existing of alreadyGranted) {
+    if (toolkit.isSamePath(existing, physical)) return null
+  }
+  const disposeGrant = sandboxPolicy.registerWritableRoot(agent.session, physical)
+  alreadyGranted.add(physical)
+  return () => {
+    alreadyGranted.delete(physical)
+    disposeGrant()
+  }
+}
+
 export function registerOwnedExtraWritableRoots(
   toolkit: DshProviderToolkit,
   ctx: Context,
@@ -37,40 +62,23 @@ export function registerOwnedExtraWritableRoots(
   alreadyGranted: Set<string>,
 ): Array<() => void> {
   const activeCwd = toolkit.readAgentWorkingDirectory(ctx, agent)
-  const sandboxPolicy = toolkit.lookupOptionalService(ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
-    return []
-  }
   const disposers: Array<() => void> = []
   try {
     for (const ws of workspaces) {
       if (!ws.owned || ws.path.length === 0) continue
-      const physical = toolkit.canonicalizePath(ws.path)
-      if (activeCwd !== undefined && toolkit.isSamePath(activeCwd, physical)) continue
-      let duplicate = false
-      for (const existing of alreadyGranted) {
-        if (toolkit.isSamePath(existing, physical)) {
-          duplicate = true
-          break
-        }
-      }
-      if (duplicate) continue
-      const disposeGrant = sandboxPolicy.registerWritableRoot(agent.session, physical)
-      alreadyGranted.add(physical)
-      disposers.push(() => {
-        alreadyGranted.delete(physical)
-        disposeGrant()
-      })
+      const disposeGrant = grantPhysicalWritableRoot(
+        toolkit,
+        ctx,
+        agent,
+        ws.path,
+        alreadyGranted,
+        activeCwd,
+      )
+      if (disposeGrant !== null) disposers.push(disposeGrant)
     }
     return disposers
   } catch (error) {
-    for (const dispose of disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
+    toolkit.drainDisposers(disposers)
     throw error
   }
 }
@@ -84,22 +92,14 @@ function registerNarratorOverviewRoot(
 ): (() => void) | null {
   const dir = dirname(overviewFile)
   mkdirSync(dir, { recursive: true })
-  const physical = toolkit.canonicalizePath(dir)
-  const activeCwd = toolkit.readAgentWorkingDirectory(ctx, agent)
-  if (activeCwd !== undefined && toolkit.isSamePath(activeCwd, physical)) return null
-  for (const existing of alreadyGranted) {
-    if (toolkit.isSamePath(existing, physical)) return null
-  }
-  const sandboxPolicy = toolkit.lookupOptionalService(ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
-    return null
-  }
-  const disposeGrant = sandboxPolicy.registerWritableRoot(agent.session, physical)
-  alreadyGranted.add(physical)
-  return () => {
-    alreadyGranted.delete(physical)
-    disposeGrant()
-  }
+  return grantPhysicalWritableRoot(
+    toolkit,
+    ctx,
+    agent,
+    dir,
+    alreadyGranted,
+    toolkit.readAgentWorkingDirectory(ctx, agent),
+  )
 }
 
 export async function bindDsh04MemberWorkspaces(
@@ -224,13 +224,7 @@ export async function bindDsh04MemberWorkspaces(
 
     return disposers
   } catch (error) {
-    for (const dispose of disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
+    toolkit.drainDisposers(disposers)
     throw error
   }
 }

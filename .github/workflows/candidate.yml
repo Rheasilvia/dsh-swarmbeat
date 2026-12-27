@@ -141,17 +141,9 @@ jobs:
           if [[ ! -f ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ]]; then
             npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@$VERSION"
           fi
-      - name: Exercise Web in Chrome and check non-GUI profiles
+      - name: Exercise Web in Chrome, OS sandbox boundaries, and non-GUI profiles
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            bash .github/scripts/run-parallel.sh \
-              "test:web" 'pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"' \
-              "dsh-profiles" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > "../reports/profiles-${KEY}.jsonl"'
-          else
-            pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"
-          fi
-
           case "$RUNNER_OS" in
             macOS) destination=../reports/macos ;;
             Windows) destination=../reports/windows ;;
@@ -159,6 +151,27 @@ jobs:
             *) exit 1 ;;
           esac
           mkdir -p "$destination/web-$KEY"
+          anchor_line="$([[ "$KEY" == rc3 ]] && echo 0.3 || echo 0.4)"
+          export DESTINATION="$destination"
+          export ANCHOR_LINE="$anchor_line"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash .github/scripts/run-parallel.sh \
+              "test:web" 'pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA" "$REVISION"' \
+              "dsh-profiles" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz "$GITHUB_SHA" "$REVISION" > "../reports/profiles-${KEY}.jsonl"' \
+              "os-boundaries" 'pnpm exec tsx tests/integration/dual-anchor/run.ts --suites boundaries --archive ../candidate/*.tgz --out "$DESTINATION" --revision "$GITHUB_SHA" --anchor-key "$KEY" --anchor-line "$ANCHOR_LINE" --anchor-modules ../cli/node_modules --anchor-revision "$REVISION"'
+          else
+            pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA" "$REVISION"
+            pnpm exec tsx tests/integration/dual-anchor/run.ts \
+              --suites boundaries \
+              --archive ../candidate/*.tgz \
+              --out "$destination" \
+              --revision "$GITHUB_SHA" \
+              --anchor-key "$KEY" \
+              --anchor-line "$anchor_line" \
+              --anchor-modules ../cli/node_modules \
+              --anchor-revision "$REVISION"
+          fi
+
           cp ../web/report.json "$destination/web-$KEY/"
       - name: Collect failure diagnostics
         if: failure()

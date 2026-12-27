@@ -137,11 +137,25 @@ export function createSessionExecutorRepository(
     return typeof r?.value === 'string' ? r.value : ''
   }
 
+  const assertSyncReadable = (): boolean => {
+    if (!io.hasSqliteFile()) return false
+    const schema = getSchema()
+    const inspected = io.inspectSqliteComponentSync(schema)
+    if (inspected.status === 'uninitialized') return false
+    if (inspected.status === 'needs_migration') {
+      throw new SqliteStorageError(
+        'migration_required',
+        schema.component,
+        `SwarmBeat SQLite component "${schema.component}" requires migration from version ${String(inspected.version)} before synchronous reads.`,
+        inspected.version,
+      )
+    }
+    return true
+  }
+
   return {
     readHomeDefaultSync: () => {
-      if (!io.hasSqliteFile()) return ''
-      const ensured = io.ensureSqliteComponentSync(getSchema(), 'read')
-      if (ensured.status === 'uninitialized') return ''
+      if (!assertSyncReadable()) return ''
       return io.readSqliteSync(readDefault)
     },
     readHomeDefault: async (signal) => {
@@ -153,9 +167,7 @@ export function createSessionExecutorRepository(
       return io.readSqlite(readDefault, { ...(signal !== undefined ? { signal } : {}) })
     },
     readRootSync: (key) => {
-      if (!io.hasSqliteFile()) return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
-      const ensured = io.ensureSqliteComponentSync(getSchema(), 'read')
-      if (ensured.status === 'uninitialized') return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
+      if (!assertSyncReadable()) return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
       return io.readSqliteSync((db) => readRow(db, key))
     },
     readRoot: async (key, signal) => {

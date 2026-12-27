@@ -75,6 +75,7 @@ export function isBoardStorageError(error: unknown): error is BoardStorageError 
 export type SqliteDiagnosticCode =
   | 'unsupported_schema_version'
   | 'corrupt_schema'
+  | 'migration_required'
   | 'migration_failed'
   | 'backup_failed'
   | 'unreadable_store'

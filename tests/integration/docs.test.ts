@@ -510,22 +510,24 @@ it('marks ADR-0022 and protocol-calibration-285mb implemented and records the wo
   expect(explicitForksSpec).toContain('workspace: "inherit"')
 })
 
-it('marks dsh-0-3-0-4-compatibility spec and ADRs 0033-0035 implemented with verified candidate evidence', () => {
-  const candidateRev = '978fbf6'
-  const candidateSha = 'bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4'
+it('marks dsh-0-3-0-4-compatibility spec and ADRs 0033-0035 implemented with truthful CI status and ADR-0033 bundle budget amendment', () => {
+  const expectedStatus =
+    'Implemented (local macOS dual-anchor verified; Linux/Windows cross-platform CI matrix pending workflow run)'
+  const stalePreEditSha = 'bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4'
 
   const compatSpec = read('docs/specs/dsh-0-3-0-4-compatibility.md')
-  expect(compatSpec).toContain('Implemented')
+  expect(compatSpec).toContain(expectedStatus)
+  expect(compatSpec).not.toContain(stalePreEditSha)
   expect(compatSpec).not.toContain('implementation pending')
   expect(compatSpec).not.toContain('Support remains pending until')
   for (const token of [
-    candidateRev,
-    candidateSha,
     '42235f1263a2',
     'a27af8b2726e',
     'bb6cdc38265d',
     'darwin-arm64',
-    '33/33',
+    'windows-acl',
+    'landlock',
+    'seatbelt',
     'candidate.yml',
   ]) {
     expect(compatSpec, `compat spec missing ${token}`).toContain(token)
@@ -550,13 +552,33 @@ it('marks dsh-0-3-0-4-compatibility spec and ADRs 0033-0035 implemented with ver
     ],
   ] as const) {
     const content = read(adrPath)
-    expect(content, `${adrPath} should be marked Implemented`).toContain('Implemented')
-    expect(content, `${adrPath} should reference candidate rev`).toContain(candidateRev)
-    expect(content, `${adrPath} should reference candidate sha256`).toContain(candidateSha)
+    expect(content, `${adrPath} should record truthful implementation status`).toContain(
+      expectedStatus,
+    )
+    expect(content, `${adrPath} should not hardcode stale pre-edit digest`).not.toContain(
+      stalePreEditSha,
+    )
     for (const stale of forbidden) {
       expect(content, `${adrPath} retains pending wording: ${stale}`).not.toContain(stale)
     }
   }
+
+  const adr0033 = read('docs/adr/0033-dsh-host-admission-and-adapters.md')
+  for (const token of [
+    'lib/index.js',
+    'lib/client.js',
+    'lib/providers/dsh-03.js',
+    'lib/providers/dsh-04.js',
+    'lib/providers/shared.js',
+    'MAX_TARBALL_BYTES',
+    '348_000',
+    '0025-css-modules-bundle-and-ci-optimization.md',
+  ]) {
+    expect(adr0033, `ADR-0033 missing budget amendment token: ${token}`).toContain(token)
+  }
+
+  const adr0025 = read('docs/adr/0025-css-modules-bundle-and-ci-optimization.md')
+  expect(adr0025).toContain('0033-dsh-host-admission-and-adapters.md')
 })
 
 it('documents variant, channels, and calibrated protocol behavior in both guides and detail pages', () => {

@@ -804,4 +804,148 @@ describe('Board format detection and storage migration', () => {
     expect(existsSync(join(dir, BOARD_MIGRATION_DIR, latest1.backupPath))).toBe(false)
     expect(existsSync(join(dir, BOARD_MIGRATION_DIR, 'runs', failedRuns[0]!))).toBe(true)
   })
+
+  it('cleanly restores an interrupted v1->v2 migration of a v1 board whose runtime.json was originally absent', () => {
+    const dir = makeTempDir('swarmbeat-v1-no-runtime-')
+    writeFileSync(
+      join(dir, 'members.json'),
+      JSON.stringify(
+        {
+          title: 'Members-Only V1 Board',
+          members: {
+            coordinator: {
+              conversation_id: 'root-v1',
+              model: 'm1',
+              role: 'coordinator',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: null,
+              channels: [],
+              desired_state: '',
+              desired_model: '',
+              applied_model: 'm1',
+              phase: 'waiting',
+            },
+            alpha: {
+              conversation_id: 'alpha-v1',
+              model: 'm1',
+              role: 'worker',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: '',
+              applied_model: 'm1',
+              phase: 'waiting',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const origLive = snapshotDirBytes(dir)
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(false)
+
+    const synthRuntimeConverter: BoardFormatConverter = {
+      fromVersion: 1,
+      toVersion: 2,
+      affectedFiles: ['members.json', 'runtime.json'],
+      convert: ({ swarmId, files }) => {
+        const members = JSON.parse(files['members.json']!.toString('utf8')) as {
+          title: string
+          members: Record<string, Record<string, unknown>>
+        }
+        const runtimeMembers: Record<string, Record<string, unknown>> = {}
+        for (const [name, nat] of Object.entries(members.members)) {
+          runtimeMembers[name] = {
+            public_role: nat['role'] === 'coordinator' ? 'coordinator' : String(nat['role']),
+          }
+        }
+        return {
+          'members.json': files['members.json']!,
+          'runtime.json': Buffer.from(
+            `${JSON.stringify(
+              {
+                format_version: 2,
+                swarm_id: swarmId,
+                created_at: '2026-12-27T00:00:00.000Z',
+                finished: false,
+                members: runtimeMembers,
+              },
+              null,
+              2,
+            )}\n`,
+            'utf8',
+          ),
+        }
+      },
+    }
+
+    const policyV2 = buildPolicy({
+      readable: [1, 2],
+      compatible: [2],
+      converters: [synthRuntimeConverter],
+    })
+    const lease1 = BoardWriterLease.acquire(dir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          dir,
+          swarmId: 'v1-no-runtime',
+          lease: lease1,
+          policy: policyV2,
+          faultHooks: {
+            onAfterReplaceFile: (_file, idx) => {
+              if (idx === 1) throw new Error('crash after creating runtime.json')
+            },
+          },
+        }),
+      ).toThrow(/crash after creating runtime\.json/i)
+    } finally {
+      lease1.release()
+    }
+
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(true)
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(true)
+
+    const journal = JSON.parse(readFileSync(join(dir, BOARD_MIGRATION_JOURNAL_REL), 'utf8')) as {
+      stagedDir: string
+    }
+    writeFileSync(
+      join(dir, BOARD_MIGRATION_DIR, journal.stagedDir, 'runtime.json'),
+      '{corrupt-staged',
+      'utf8',
+    )
+
+    const restoreLease = BoardWriterLease.acquire(dir)
+    try {
+      const outcome = migrateBoardUnderLease({
+        dir,
+        swarmId: 'v1-no-runtime',
+        lease: restoreLease,
+        policy: buildPolicy({ readable: [1, 2], compatible: [1, 2] }),
+      })
+      expect(outcome.status).toBe('recovered_restored')
+    } finally {
+      restoreLease.release()
+    }
+
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(false)
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(false)
+    const restoredLive = Object.fromEntries(
+      Object.entries(snapshotDirBytes(dir)).filter(([k]) => !k.startsWith('.migration/')),
+    )
+    expect(restoredLive).toEqual(origLive)
+  })
 })

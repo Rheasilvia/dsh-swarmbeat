@@ -10,7 +10,7 @@ import type {
 import type { DshSessionDataCreateOptions } from '@host/compat'
 import type { CreateMemberSpec } from '@host/swarm'
 import { captureDelegatedBoundary, readSandboxMode } from '../shared/permissions.ts'
-import { canActivateMemberViaSubagent, createConfiguredSeededChild } from '../shared/setup.ts'
+import { createConfiguredSeededChild, isNarratorSpec, isVerifierSpec } from '../shared/setup.ts'
 import {
   pinAssignedWorkspaces,
   resolveIsolatedMemberWorkspaces,
@@ -31,27 +31,10 @@ import type {
   Dsh04CreateAgentMeta,
 } from './sdk.ts'
 
-export function canActivateDsh04ViaSubagent(
-  toolkit: DshProviderToolkit,
-  ctx: Context,
-  spec: CreateMemberSpec,
-  parentAgent: Agent,
-): boolean {
-  return canActivateMemberViaSubagent(toolkit, ctx, spec, parentAgent)
-}
-
-function isVerifierSpec(toolkit: DshProviderToolkit, spec: CreateMemberSpec): boolean {
-  return toolkit.isVerifierMember({
-    role: spec.role,
-    ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-    ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
-  })
-}
-
 function captureIsolatedPreStart(
   toolkit: DshProviderToolkit,
   ctx: Context,
-  delegatingParent: Agent,
+  parentAgent: Agent,
   spec: CreateMemberSpec,
   verifier: boolean,
   forked: boolean,
@@ -60,11 +43,11 @@ function captureIsolatedPreStart(
     workspace: spec.workspace,
     ...(spec.workspaces !== undefined ? { workspaces: spec.workspaces } : {}),
     verifier,
-    narrator: spec.role === 'narrator',
+    narrator: isNarratorSpec(toolkit, spec),
   })
   if (isolatedDescriptors.length === 0) return []
-  const sandboxPolicy = toolkit.lookupOptionalService(delegatingParent.ctx, 'sandboxPolicy', ctx)
-  if (readSandboxMode(sandboxPolicy, delegatingParent.session) === 'danger-full-access') {
+  const sandboxPolicy = toolkit.lookupOptionalService(parentAgent.ctx, 'sandboxPolicy', ctx)
+  if (readSandboxMode(sandboxPolicy, parentAgent.session) === 'danger-full-access') {
     throw createBoundaryError(
       toolkit,
       forked,
@@ -90,17 +73,10 @@ async function createSubagentActivationDsh04Session(
   boundaries: Dsh04BoundaryRegistry,
   input: DshCreateMemberSessionInput,
 ): Promise<DshCreatedMemberSession> {
-  const { ctx, parentAgent, delegatingParent, childId, dshSubagentName, spec, signal } = input
+  const { ctx, parentAgent, childId, dshSubagentName, spec, signal } = input
   const verifier = isVerifierSpec(toolkit, spec)
-  assertCallerAllowsLocalExecHost(toolkit, ctx, delegatingParent, false)
-  const pinnedIsolated = captureIsolatedPreStart(
-    toolkit,
-    ctx,
-    delegatingParent,
-    spec,
-    verifier,
-    false,
-  )
+  assertCallerAllowsLocalExecHost(toolkit, ctx, parentAgent, false)
+  const pinnedIsolated = captureIsolatedPreStart(toolkit, ctx, parentAgent, spec, verifier, false)
   signal?.throwIfAborted()
 
   const subagentRuntime = toolkit.requireDshSubagents(ctx)
@@ -154,31 +130,17 @@ async function createSubagentActivationDsh04Session(
 
 async function createSeededOrEmptyDsh04Session(
   toolkit: DshProviderToolkit,
-  boundaries: Dsh04BoundaryRegistry,
   input: DshCreateMemberSessionInput,
 ): Promise<DshCreatedMemberSession> {
-  const { ctx, rootAgent, delegatingParent, childId, spec, seed, signal } = input
+  const { ctx, rootAgent, parentAgent, childId, spec, seed, signal } = input
   const forked = seed !== null
   const verifier = isVerifierSpec(toolkit, spec)
   const fail = (message: string, cause?: unknown) =>
     createBoundaryError(toolkit, forked, message, cause)
 
-  assertCallerAllowsLocalExecHost(toolkit, ctx, delegatingParent, forked)
-  const pinnedIsolated = captureIsolatedPreStart(
-    toolkit,
-    ctx,
-    delegatingParent,
-    spec,
-    verifier,
-    forked,
-  )
-  const capturedBoundary = captureDelegatedBoundary(
-    toolkit,
-    ctx,
-    delegatingParent,
-    spec.name,
-    verifier,
-  )
+  assertCallerAllowsLocalExecHost(toolkit, ctx, parentAgent, forked)
+  const pinnedIsolated = captureIsolatedPreStart(toolkit, ctx, parentAgent, spec, verifier, forked)
+  const capturedBoundary = captureDelegatedBoundary(toolkit, ctx, parentAgent, spec.name, verifier)
   if (seed !== null) {
     toolkit.assertValidMemberSeed(seed)
   }
@@ -186,10 +148,10 @@ async function createSeededOrEmptyDsh04Session(
 
   const agentRegistry = toolkit.requireDshAgents(ctx) as unknown as Dsh04AgentRegistry
   const selection = toolkit.toDshSelection(spec.selection)
-  const headerCwd = delegatingParent.session.header.cwd ?? rootAgent.session.header.cwd
+  const headerCwd = parentAgent.session.header.cwd ?? rootAgent.session.header.cwd
   const baseMeta: Dsh04CreateAgentMeta = {
     ...(headerCwd !== undefined ? { cwd: headerCwd } : {}),
-    parentSession: delegatingParent.id,
+    parentSession: parentAgent.id,
     origin: 'subagent',
     delegationDepth: capturedBoundary.delegationDepth,
     ...(capturedBoundary.agentPreset !== undefined
@@ -292,10 +254,6 @@ async function createSeededOrEmptyDsh04Session(
     if (!postCreateCheck.ok) {
       throw fail(postCreateCheck.reason)
     }
-    const trackedCheck = boundaries.verify(toolkit, ctx, handle.agent.session)
-    if (!trackedCheck.ok) {
-      throw fail(trackedCheck.reason)
-    }
   } catch (error) {
     await handle.dispose().catch(() => undefined)
     throw error
@@ -316,5 +274,5 @@ export function createDsh04MemberSession(
 ): Promise<DshCreatedMemberSession> {
   return input.initialTurnViaSubagent
     ? createSubagentActivationDsh04Session(toolkit, boundaries, input)
-    : createSeededOrEmptyDsh04Session(toolkit, boundaries, input)
+    : createSeededOrEmptyDsh04Session(toolkit, input)
 }

@@ -1,6 +1,6 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { lookupOptionalService } from '@host/compat'
-import { errorMessage } from '@host/platform'
+import { errorMessage, isSqliteBusyError } from '@host/platform'
 import {
   DEFAULT_BOARD_FORMAT_VERSIONS,
   detectBoardFormat,
@@ -31,6 +31,7 @@ import type {
   SqliteComponentSchema,
   SqliteEnsureMode,
   SqliteEnsureResult,
+  SqliteInspectResult,
   SqliteMigrationFaultHooks,
 } from './sqlite/migrate.ts'
 
@@ -41,7 +42,13 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export type SqliteComponentHealthState =
-  'unavailable_capability' | 'absent' | 'ready' | 'unsupported_version' | 'damaged'
+  | 'unavailable_capability'
+  | 'absent'
+  | 'ready'
+  | 'needs_migration'
+  | 'busy'
+  | 'unsupported_version'
+  | 'damaged'
 
 export interface SqliteComponentHealth {
   readonly component: string
@@ -75,11 +82,7 @@ export interface StorageMigration {
   registerSqliteComponent(schema: SqliteComponentSchema): void
   getSqliteComponentSchema(component: string): SqliteComponentSchema
   getSqliteComponentStatus(component: string): SqliteComponentHealth
-  ensureSqliteComponentSync(
-    component: string,
-    mode: SqliteEnsureMode,
-    options?: Pick<SqliteEnsureOptions, 'faultHooks'>,
-  ): SqliteEnsureResult
+  inspectSqliteComponentSync(component: string): SqliteInspectResult
   ensureSqliteComponent(
     component: string,
     mode: SqliteEnsureMode,
@@ -135,6 +138,13 @@ export function createStorageMigration(ctx: Context, io: HostIo): StorageMigrati
   }
 
   const classifySqliteError = (component: string, error: unknown): SqliteComponentHealth => {
+    if (isSqliteBusyError(error)) {
+      return {
+        component,
+        state: 'busy',
+        reason: errorMessage(error),
+      }
+    }
     if (isSqliteStorageError(error) && error.diagnostic.code === 'unsupported_schema_version') {
       return {
         component,
@@ -159,9 +169,12 @@ export function createStorageMigration(ctx: Context, io: HostIo): StorageMigrati
         return { component, state: 'absent' }
       }
       const schema = getSqliteComponentSchema(component)
-      const result = io.ensureSqliteComponentSync(schema, 'check')
+      const result = io.inspectSqliteComponentSync(schema)
       if (result.status === 'uninitialized') {
         return { component, state: 'absent' }
+      }
+      if (result.status === 'needs_migration') {
+        return { component, state: 'needs_migration', version: result.version }
       }
       return { component, state: 'ready', version: result.version }
     } catch (error) {
@@ -285,8 +298,8 @@ export function createStorageMigration(ctx: Context, io: HostIo): StorageMigrati
     },
     getSqliteComponentSchema,
     getSqliteComponentStatus,
-    ensureSqliteComponentSync: (component, mode, options) =>
-      io.ensureSqliteComponentSync(getSqliteComponentSchema(component), mode, options),
+    inspectSqliteComponentSync: (component) =>
+      io.inspectSqliteComponentSync(getSqliteComponentSchema(component)),
     ensureSqliteComponent: (component, mode, options) =>
       io.ensureSqliteComponent(getSqliteComponentSchema(component), mode, options),
     checkSharedStorage,

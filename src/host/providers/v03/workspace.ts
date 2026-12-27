@@ -2,9 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { MemberConfinementState } from '@shared'
 import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
-import { resolveSharedVerifierConfinement } from '../shared/setup.ts'
 
 interface WritableRootGrantContext {
   readonly toolkit: DshProviderToolkit
@@ -13,14 +11,6 @@ interface WritableRootGrantContext {
   readonly activeWorkingDirectory: string | undefined
   readonly registeredDirs: string[]
   readonly disposers: Array<() => void>
-}
-
-export function resolveDsh03VerifierConfinement(
-  toolkit: DshProviderToolkit,
-  ctx: Context,
-  session: Agent['session'],
-): MemberConfinementState {
-  return resolveSharedVerifierConfinement(toolkit, ctx, session)
 }
 
 function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
@@ -120,13 +110,7 @@ export async function bindDsh03MemberWorkspaces(
     }
     return writableDisposers
   } catch (error) {
-    for (const dispose of writableDisposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
+    toolkit.drainDisposers(writableDisposers)
     throw error
   }
 }

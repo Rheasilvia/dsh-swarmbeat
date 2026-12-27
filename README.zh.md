@@ -113,7 +113,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 <details>
 <summary>验证范围、0.3 → 0.4 原地升级与非 GUI 配置档案（12 组）</summary>
 
-本地 macOS（`darwin-arm64`）使用同一份冻结候选包（`978fbf6`）和本机脚本化模型，在两个固定锚点（`0.3.0-rc.5` @ `42235f1263a2` 与 `0.4.0-rc.1` @ `a27af8b2726e`）上通过了 Web、源码构建 Electron Desktop、兼容性门禁、打包冒烟，以及 33 项真实双锚点加载器、Fork、执行边界与 `0.3 → 0.4` 原地升级测试。Linux（`linux-x64`）与 Windows（`win32-x64`）跨平台矩阵会在发布前于 GitHub Actions 通过 [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) 执行。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+本地 macOS（`darwin-arm64`）使用同一份冻结候选包和本机脚本化模型，在两个固定锚点（`0.3.0-rc.5` @ `42235f1263a2` 与 `0.4.0-rc.1` @ `a27af8b2726e`）上通过了 Web、源码构建 Electron Desktop、兼容性门禁、打包冒烟，以及真实双锚点加载器、Fork、OS 执行边界与 `0.3 → 0.4` 原地升级测试。Linux（`linux-x64`）与 Windows（`win32-x64`）跨平台矩阵会在发布前于 GitHub Actions 通过 [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) 执行。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 **从 DSH `0.3` 原地升级至 `0.4`**：先完全退出 DSH `0.3`，保留已安装的 SwarmBeat 插件包和原有数据目录，无需重装即可直接启动 DSH `0.4`。仅升级 DSH 无需转换消息板格式：未完成的消息板会自动恢复、人工暂停状态得以保留，已完成的消息板保持原结束序号直到显式使用 `/swarmit` 重开。如需同时运行 `0.3` 与 `0.4`，必须为两个代际分配独立的 `DSH_HOME` 与独立的解析后消息板目录（仅区分配置档案名仍可能共享数据）。不支持用旧版本软件读取新版存储格式（格式降级）。
 

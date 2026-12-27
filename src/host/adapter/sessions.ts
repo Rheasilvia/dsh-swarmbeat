@@ -121,6 +121,10 @@ export class DshSessionRegistry {
     this.#composed.add(agent)
   }
 
+  unmarkComposed(agent: Agent): void {
+    this.#composed.delete(agent)
+  }
+
   registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
     this.#cleanups.set(memberName.toLowerCase(), cleanup)
   }

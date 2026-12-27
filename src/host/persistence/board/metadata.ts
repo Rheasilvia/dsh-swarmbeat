@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  isCoordinatorMember,
   isSwarmMemberRole,
   SWARM_MEMBER_PHASES,
   SWARM_MONITOR_MODES,
@@ -146,6 +147,29 @@ export function collectLegacyVerifierNames(
   return names
 }
 
+export function assertValidV2MemberExtensions(
+  members: NativeMembersFile['members'],
+  runtimeMembers: RuntimeStateFile['members'],
+  onError: (message: string) => never,
+): void {
+  for (const [name, nat] of Object.entries(members)) {
+    if (isCoordinatorMember({ name, ...(isSwarmMemberRole(nat.role) ? { role: nat.role } : {}) })) {
+      continue
+    }
+    const rt = runtimeMembers[name] ?? runtimeMembers[name.toLowerCase()]
+    if (rt === undefined) {
+      onError('Version-2 board is missing runtime identity extension for an existing member.')
+    }
+    if (rt.public_role === undefined) {
+      onError('Version-2 board member is missing required public_role identity metadata.')
+    }
+    const expectedRole = rt.public_role === 'verifier' ? 'worker' : rt.public_role
+    if ((rt.public_role === 'verifier') !== (rt.duty === 'verifier') || nat.role !== expectedRole) {
+      onError('Version-2 board member role and runtime identity extension disagree.')
+    }
+  }
+}
+
 function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardMetadata {
   const hasFile = (name: string) => existsSync(join(options.dir, name))
   const hasMembers = existsSync(options.membersFile)
@@ -195,26 +219,9 @@ function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardM
       }
 
   if (runtime.format_version === 2) {
-    function extErr(msg: string): never {
+    assertValidV2MemberExtensions(roster.members, runtime.members, (msg) => {
       throw new BoardStorageError('corrupt_extension', 'extensions', msg)
-    }
-    for (const [name, nat] of Object.entries(roster.members)) {
-      if (nat.role === 'coordinator') continue
-      const rt = runtime.members[name] ?? runtime.members[name.toLowerCase()]
-      if (rt === undefined) {
-        extErr('Version-2 board is missing runtime identity extension for an existing member.')
-      }
-      if (rt.public_role === undefined) {
-        extErr('Version-2 board member is missing required public_role identity metadata.')
-      }
-      const expectedRole = rt.public_role === 'verifier' ? 'worker' : rt.public_role
-      if (
-        (rt.public_role === 'verifier') !== (rt.duty === 'verifier') ||
-        nat.role !== expectedRole
-      ) {
-        extErr('Version-2 board member role and runtime identity extension disagree.')
-      }
-    }
+    })
   }
 
   return { roster, runtime, existed, legacyVerifierNames }

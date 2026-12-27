@@ -114,6 +114,8 @@ function writeWebReport(
     JSON.stringify(
       {
         revision: candidate.revision,
+        hostRevision: hostAnchors[key].revision,
+        storageBackend: 'jsonl',
         sha256: candidate.sha256,
         profile: 'web',
         install: 'CLI plugin --profile web add local .tgz',
@@ -142,6 +144,7 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
       {
         revision: candidate.revision,
         hostRevision: hostAnchors[key].revision,
+        storageBackend: 'jsonl',
         sha256: candidate.sha256,
         profile: 'desktop',
         install: 'Electron Plugins and Desktop CLI, local .tgz',
@@ -188,6 +191,9 @@ function writeProfiles(input: string, key: HostKey, dsh: string) {
     }
     return JSON.stringify({
       sha256: candidate.sha256,
+      revision: candidate.revision,
+      hostRevision: hostAnchors[key].revision,
+      storageBackend: 'jsonl',
       pluginVersion: candidate.version,
       node: 'v24.24.0',
       platform: 'linux',
@@ -285,20 +291,94 @@ function writeSources(input: string, key: HostKey, major: 11 | 12) {
   writeFileSync(join(input, `sources-${key}-${major}.log`), lines.join('\n') + '\n')
 }
 
+function writeBoundariesReport(
+  input: string,
+  key: HostKey,
+  dsh: string,
+  os: 'linux-x64' | 'darwin-arm64' | 'win32-x64' = 'linux-x64',
+) {
+  mkdirSync(input, { recursive: true })
+  const candidate = currentCandidate()
+  const sandboxBackend =
+    os === 'linux-x64' ? 'landlock' : os === 'darwin-arm64' ? 'seatbelt' : 'windows-acl'
+  const extraRootSubprocessAllowed = os !== 'win32-x64'
+  const checks = [
+    {
+      id: `boundaries.${key}.fs-seatbelt-symlink-and-deleted-worktree`,
+      status: 'pass',
+      detail: `sandbox verified on ${sandboxBackend}`,
+      evidence: { dsh, sandboxBackend },
+    },
+    {
+      id: `boundaries.${key}.os-writable-roots-and-sandbox-backend`,
+      status: 'pass',
+      detail: `additionalWritableRoots verified on ${sandboxBackend}`,
+      evidence: {
+        dsh,
+        sandboxBackend,
+        extraRootFileToolAllowed: true,
+        extraRootSubprocessAllowed,
+      },
+    },
+    ...(hostAnchors[key].line === '0.4'
+      ? [
+          {
+            id: `boundaries.${key}.local-only-remote-reject-and-danger-mode`,
+            status: 'pass',
+            detail: 'local-only verified',
+            evidence: { dsh },
+          },
+        ]
+      : []),
+    {
+      id: `boundaries.${key}.quota-cancel-and-finish-reopen`,
+      status: 'pass',
+      detail: 'lifecycle verified',
+      evidence: { dsh },
+    },
+  ]
+  writeFileSync(
+    join(input, `boundaries-${key}.json`),
+    JSON.stringify(
+      {
+        os,
+        node: 'v24.24.0',
+        revision: candidate.revision,
+        hostRevision: hostAnchors[key].revision,
+        dsh,
+        storageBackend: 'jsonl',
+        sandboxBackend,
+        sha256: candidate.sha256,
+        suite: 'boundaries',
+        result: 'pass',
+        passed: checks.length,
+        failed: 0,
+        total: checks.length,
+        checks,
+      },
+      null,
+      2,
+    ),
+  )
+}
+
 function writeCompleteEvidence(input: string, crossPlatform = false) {
   mkdirSync(input, { recursive: true })
   for (const key of hostKeys) {
     const dsh = hostAnchors[key].version
     writeWebReport(input, key, dsh, stepsFor('web', key), 'linux-x64')
     writeDesktopReport(input, key, dsh, 'linux-x64')
+    writeBoundariesReport(input, key, dsh, 'linux-x64')
     writeProfiles(input, key, dsh)
     writeSources(input, key, 11)
     writeSources(input, key, 12)
     if (crossPlatform) {
       writeWebReport(join(input, 'macos'), key, dsh, stepsFor('web', key), 'darwin-arm64')
       writeDesktopReport(join(input, 'macos'), key, dsh, 'darwin-arm64')
+      writeBoundariesReport(join(input, 'macos'), key, dsh, 'darwin-arm64')
       writeWebReport(join(input, 'windows'), key, dsh, stepsFor('web', key), 'win32-x64')
       writeDesktopReport(join(input, 'windows'), key, dsh, 'win32-x64')
+      writeBoundariesReport(join(input, 'windows'), key, dsh, 'win32-x64')
     }
   }
   writeCompatibility(input)
@@ -367,6 +447,7 @@ it('blocks the local rehearsal when a required environment has no evidence', () 
   for (const key of hostKeys) {
     expect(result.stderr).toContain(`web-${key}/report.json`)
     expect(result.stderr).toContain(`desktop-${key}/report.json`)
+    expect(result.stderr).toContain(`boundaries-${key}.json`)
     expect(result.stderr).toContain(`profiles-${key}.jsonl`)
     expect(result.stderr).toContain(`sources-${key}-11.log`)
     expect(result.stderr).toContain(`sources-${key}-12.log`)
@@ -384,6 +465,7 @@ it('rejects reports for another candidate even when every evidence file exists',
       mkdirSync(path)
       writeFileSync(join(path, 'report.json'), stale)
     }
+    writeFileSync(join(input, `boundaries-${key}.json`), stale)
     writeFileSync(join(input, `profiles-${key}.jsonl`), stale)
     for (const major of [11, 12]) writeFileSync(join(input, `sources-${key}-${major}.log`), 'PASS')
   }
@@ -394,6 +476,7 @@ it('rejects reports for another candidate even when every evidence file exists',
   for (const key of hostKeys) {
     expect(result.stderr).toContain(`web-${key}/report.json`)
     expect(result.stderr).toContain(`desktop-${key}/report.json`)
+    expect(result.stderr).toContain(`boundaries-${key}.json`)
     expect(result.stderr).toContain(`profiles-${key}.jsonl`)
     expect(result.stderr).toContain(`sources-${key}-11.log`)
     expect(result.stderr).toContain(`sources-${key}-12.log`)
@@ -472,9 +555,11 @@ it('requires ordered steps, matching runtimes, pinned host revisions, service tr
 
   const damaged = {
     'profiles-rc3.jsonl': ['"sdk-preset"', '"sdk-missing"'],
-    'profiles-rc4.jsonl': ['"sdk-minimal"', '"sdk-unknown"'],
+    'profiles-rc4.jsonl': ['"storageBackend":"jsonl"', '"storageBackend":"unknown"'],
     'web-rc3/report.json': ['"panel-waiting"', '"panel-absent"'],
+    'web-rc4/report.json': [hostAnchors.rc4.revision, 'f'.repeat(40)],
     'desktop-rc4/report.json': ['"panel-history"', '"panel-skipped"'],
+    'boundaries-rc4.json': ['"sandboxBackend": "landlock"', '"sandboxBackend": "seatbelt"'],
     'compatibility.json': ['"exempted": false', '"exempted": true'],
     'sources-rc3-11.log': ['11.28.5', '11.28.4'],
     'sources-rc4-12.log': ['12.29.0', '12.28.0'],
@@ -681,10 +766,19 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
   const windowsRc4 = join(full, 'windows', 'desktop-rc4', 'report.json')
   writeFileSync(windowsRc4, readFileSync(windowsRc4, 'utf8').replace('win32-x64', 'linux-x64'))
+  const windowsBoundRc4 = join(full, 'windows', 'boundaries-rc4.json')
+  writeFileSync(
+    windowsBoundRc4,
+    readFileSync(windowsBoundRc4, 'utf8').replace(
+      '"extraRootSubprocessAllowed": false',
+      '"extraRootSubprocessAllowed": true',
+    ),
+  )
   const faulted = run(full, archive, '--cross-platform')
   expect(faulted.status).toBe(1)
   expect(faulted.stderr).toContain('macos/web-rc3/report.json failed')
   expect(faulted.stderr).toContain('windows/desktop-rc4/report.json failed')
+  expect(faulted.stderr).toContain('windows/boundaries-rc4.json failed')
   expect(faulted.stderr).not.toContain('web-rc3/report.json missing')
   expect(faulted.stderr).not.toContain('macos/desktop-rc4/report.json')
 
@@ -723,12 +817,16 @@ it('enforces identical candidate archive SHA-256 independently across every repo
     'web-rc4/report.json',
     'desktop-rc3/report.json',
     'desktop-rc4/report.json',
+    'boundaries-rc3.json',
+    'boundaries-rc4.json',
     'profiles-rc3.jsonl',
     'profiles-rc4.jsonl',
     'sources-rc3-11.log',
     'sources-rc4-12.log',
     'macos/web-rc4/report.json',
+    'macos/boundaries-rc4.json',
     'windows/desktop-rc3/report.json',
+    'windows/boundaries-rc4.json',
   ] as const
   for (const relPath of files) {
     const input = join(dir, 'sha-' + relPath.replace(/[^a-z0-9]/g, '_'))

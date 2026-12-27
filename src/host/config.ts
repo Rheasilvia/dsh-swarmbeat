@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import {
+  isSafeSwarmId,
   SWARM_MAX_LIVE_WORKERS_MAX,
   SWARM_MAX_LIVE_WORKERS_MIN,
   SWARM_PLUGIN_CONFIG_DEFAULTS,
@@ -9,6 +10,8 @@ import {
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
+
+export { isSafeSwarmId }
 
 export interface SwarmPluginConfig {
   readonly enabled: boolean
@@ -95,18 +98,6 @@ export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPlu
     channels: read('channels'),
     variant: read('variant'),
   }
-}
-
-const SAFE_SWARM_ID_PATTERN = /^[a-zA-Z0-9._-]+$/
-const WINDOWS_RESERVED_SWARM_ID_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
-
-export function isSafeSwarmId(swarmId: string | null | undefined): swarmId is string {
-  if (typeof swarmId !== 'string') return false
-  const trimmed = swarmId.trim()
-  if (trimmed.length === 0) return false
-  if (trimmed === '.' || trimmed === '..' || trimmed.endsWith('.')) return false
-  if (!SAFE_SWARM_ID_PATTERN.test(trimmed)) return false
-  return !WINDOWS_RESERVED_SWARM_ID_PATTERN.test(trimmed)
 }
 
 export function resolveSwarmRootDir(

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { z } from 'zod'
 import type { NativeMembersFile, RuntimeStateFile } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
 import { isPlainObject, resolveVersionStepChain } from '../core/files.ts'
@@ -131,30 +132,50 @@ export function hasBoardMigrationJournal(dir: string): boolean {
   return existsSync(boardMigrationJournalPath(dir))
 }
 
-function isValidJournalFileEntry(value: unknown): value is BoardBackupFileEntry {
-  if (!isPlainObject(value) || typeof value['existed'] !== 'boolean') return false
-  if (!value['existed']) return true
-  return (
-    typeof value['sha256'] === 'string' &&
-    /^[0-9a-f]{64}$/u.test(value['sha256']) &&
-    typeof value['size'] === 'number' &&
-    Number.isSafeInteger(value['size']) &&
-    value['size'] >= 0
-  )
-}
+const SHA256_HEX_SCHEMA = z.string().regex(/^[0-9a-f]{64}$/u)
+const NON_NEGATIVE_INT_SCHEMA = z.number().int().min(0)
 
-function isValidStagedFileEntry(value: unknown): value is BoardStagedFileEntry {
-  if (!isPlainObject(value)) return false
-  if (value['action'] === 'delete') return true
-  if (value['action'] !== 'write') return false
-  return (
-    typeof value['sha256'] === 'string' &&
-    /^[0-9a-f]{64}$/u.test(value['sha256']) &&
-    typeof value['size'] === 'number' &&
-    Number.isSafeInteger(value['size']) &&
-    value['size'] >= 0
-  )
-}
+const BoardBackupFileEntrySchema = z.discriminatedUnion('existed', [
+  z.object({ existed: z.literal(false) }),
+  z.object({
+    existed: z.literal(true),
+    sha256: SHA256_HEX_SCHEMA,
+    size: NON_NEGATIVE_INT_SCHEMA,
+  }),
+])
+
+const BoardStagedFileEntrySchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('delete') }),
+  z.object({
+    action: z.literal('write'),
+    sha256: SHA256_HEX_SCHEMA,
+    size: NON_NEGATIVE_INT_SCHEMA,
+  }),
+])
+
+const BoardMigrationJournalSchema = z.object({
+  schemaVersion: z.literal(1),
+  migrationId: z.string().min(1),
+  swarmId: z.string().min(1),
+  fromVersion: NON_NEGATIVE_INT_SCHEMA,
+  toVersion: z.number().int().min(1),
+  steps: z.array(
+    z.object({
+      from: NON_NEGATIVE_INT_SCHEMA,
+      to: z.number().int().min(1),
+    }),
+  ),
+  sourceFinished: z.boolean(),
+  state: z.enum(['replacing', 'restoring', 'failed']),
+  startedAt: z.string().min(1),
+  backupDir: z.string().min(1),
+  stagedDir: z.string().min(1),
+  affectedFiles: z.array(z.enum(BOARD_MANAGED_FILES)),
+  backupManifest: z.record(z.string(), BoardBackupFileEntrySchema),
+  stagedManifest: z.record(z.string(), BoardStagedFileEntrySchema),
+  sourceStageArtifactIds: z.array(z.string()).optional(),
+  error: z.string().optional(),
+})
 
 export function inspectInterruptedBoardMigration(dir: string): {
   readonly present: boolean
@@ -163,41 +184,32 @@ export function inspectInterruptedBoardMigration(dir: string): {
   const journalPath = boardMigrationJournalPath(dir)
   if (!existsSync(journalPath)) return { present: false, journal: null }
   try {
-    const parsed: unknown = JSON.parse(readFileSync(journalPath, 'utf8'))
-    if (!isPlainObject(parsed) || parsed['schemaVersion'] !== 1) {
-      return { present: true, journal: null }
+    const parsed = BoardMigrationJournalSchema.safeParse(
+      JSON.parse(readFileSync(journalPath, 'utf8')),
+    )
+    if (!parsed.success) return { present: true, journal: null }
+    const data = parsed.data
+    const journal: BoardMigrationJournal = {
+      schemaVersion: data.schemaVersion,
+      migrationId: data.migrationId,
+      swarmId: data.swarmId,
+      fromVersion: data.fromVersion,
+      toVersion: data.toVersion,
+      steps: data.steps,
+      sourceFinished: data.sourceFinished,
+      state: data.state,
+      startedAt: data.startedAt,
+      backupDir: data.backupDir,
+      stagedDir: data.stagedDir,
+      affectedFiles: data.affectedFiles,
+      backupManifest: data.backupManifest,
+      stagedManifest: data.stagedManifest,
+      ...(data.sourceStageArtifactIds !== undefined
+        ? { sourceStageArtifactIds: data.sourceStageArtifactIds }
+        : {}),
+      ...(data.error !== undefined ? { error: data.error } : {}),
     }
-    const state = parsed['state']
-    if (state !== 'replacing' && state !== 'restoring' && state !== 'failed') {
-      return { present: true, journal: null }
-    }
-    const affectedFiles = parsed['affectedFiles']
-    const backupManifest = parsed['backupManifest']
-    const stagedManifest = parsed['stagedManifest']
-    if (
-      typeof parsed['migrationId'] !== 'string' ||
-      parsed['migrationId'].length === 0 ||
-      typeof parsed['swarmId'] !== 'string' ||
-      parsed['swarmId'].length === 0 ||
-      typeof parsed['fromVersion'] !== 'number' ||
-      !Number.isSafeInteger(parsed['fromVersion']) ||
-      parsed['fromVersion'] < 0 ||
-      typeof parsed['toVersion'] !== 'number' ||
-      !Number.isSafeInteger(parsed['toVersion']) ||
-      parsed['toVersion'] < 1 ||
-      typeof parsed['sourceFinished'] !== 'boolean' ||
-      typeof parsed['backupDir'] !== 'string' ||
-      typeof parsed['stagedDir'] !== 'string' ||
-      !Array.isArray(affectedFiles) ||
-      !affectedFiles.every((f) => typeof f === 'string' && BOARD_MANAGED_FILE_SET.has(f)) ||
-      !isPlainObject(backupManifest) ||
-      !isPlainObject(stagedManifest) ||
-      !Object.values(backupManifest).every(isValidJournalFileEntry) ||
-      !Object.values(stagedManifest).every(isValidStagedFileEntry)
-    ) {
-      return { present: true, journal: null }
-    }
-    return { present: true, journal: parsed as unknown as BoardMigrationJournal }
+    return { present: true, journal }
   } catch {
     return { present: true, journal: null }
   }

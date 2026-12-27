@@ -301,6 +301,14 @@ module.exports = {
       to: { path: '^src/host/persistence/' },
     },
     {
+      name: 'host-service-turns-pure-ports',
+      comment:
+        'Turn index use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
+      severity: 'error',
+      from: { path: '^src/host/service/turns\\.ts$' },
+      to: { path: '^src/host/persistence/' },
+    },
+    {
       name: 'host-http-no-persistence-direct',
       comment:
         'Host HTTP transport layer must not import persistence or node:sqlite directly; go through SwarmLookupProvider and Board facades.',

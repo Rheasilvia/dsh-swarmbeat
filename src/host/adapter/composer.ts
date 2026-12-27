@@ -174,74 +174,79 @@ export class DshAgentComposer {
     const { ctx, registry } = this.#deps
     if (registry.hasComposed(agent)) return
     registry.markComposed(agent)
-    const runtime = this.#deps.requireRuntime()
-    const roleFields = {
-      role: spec.role,
-      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+    try {
+      const runtime = this.#deps.requireRuntime()
+      const roleFields = {
+        role: spec.role,
+        ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+        ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+      }
+      const memberRef = { name: spec.memberName, ...roleFields }
+      const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
+        channels: this.#chOn(),
+        role: spec.role,
+        ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+        ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+      })
+      const capabilities = getRoleCapabilities(memberRef)
+      const narrator = isNarratorMember(memberRef)
+      const monitor = isMonitorMember(memberRef)
+      const verifier = isVerifierMember(memberRef)
+
+      let extraDenied: readonly string[] = []
+      if (verifier) {
+        const confinement = this.#deps.provider.resolveVerifierConfinement(ctx, agent.session)
+        const name = spec.memberName.toLowerCase()
+        this.#conf.set(name, confinement)
+        registry.registerMemberDisposer(name, () => this.#conf.delete(name))
+        spec.onConfinementResolved?.(confinement)
+        extraDenied =
+          confinement === 'verified'
+            ? VERIFIER_WRITE_DENIED_TOOLS
+            : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
+      } else if (monitor) {
+        extraDenied = MONITOR_DENIED_TOOLS
+      } else if (narrator) {
+        extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
+      }
+
+      registry.registerMemberDisposer(
+        spec.memberName,
+        agent.ctx.tools.register(tools.swarm),
+        ...(tools.swarm_task !== undefined ? [agent.ctx.tools.register(tools.swarm_task)] : []),
+        ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
+        agent.ctx.tools.register(tools.read_board),
+        agent.ctx.tools.register(tools.swarm_wait),
+        ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
+          ? [agent.ctx.tools.register(tools.stage_artifact)]
+          : []),
+        ...this.#regSkills(agent, resolvePublicRole(memberRef)),
+        ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
+      )
+
+      this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
+
+      const workspaceDisposers = await this.#deps.provider.bindMemberWorkspaces({
+        ctx,
+        agent,
+        memberName: spec.memberName,
+        forked: spec.forked === true,
+        verifier,
+        narrator,
+        workspace: spec.workspace,
+        ...(spec.workspaces !== undefined ? { workspaces: spec.workspaces } : {}),
+        ...(spec.overviewFile !== undefined ? { overviewFile: spec.overviewFile } : {}),
+      })
+      registry.registerMemberDisposer(spec.memberName, ...workspaceDisposers)
+      this.wireAgentLifecycle(
+        agent,
+        spec.memberName,
+        spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
+      )
+    } catch (error) {
+      registry.unmarkComposed(agent)
+      throw error
     }
-    const memberRef = { name: spec.memberName, ...roleFields }
-    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
-      channels: this.#chOn(),
-      role: spec.role,
-      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
-    })
-    const capabilities = getRoleCapabilities(memberRef)
-    const narrator = isNarratorMember(memberRef)
-    const monitor = isMonitorMember(memberRef)
-    const verifier = isVerifierMember(memberRef)
-
-    let extraDenied: readonly string[] = []
-    if (verifier) {
-      const confinement = this.#deps.provider.resolveVerifierConfinement(ctx, agent.session)
-      const name = spec.memberName.toLowerCase()
-      this.#conf.set(name, confinement)
-      registry.registerMemberDisposer(name, () => this.#conf.delete(name))
-      spec.onConfinementResolved?.(confinement)
-      extraDenied =
-        confinement === 'verified'
-          ? VERIFIER_WRITE_DENIED_TOOLS
-          : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
-    } else if (monitor) {
-      extraDenied = MONITOR_DENIED_TOOLS
-    } else if (narrator) {
-      extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
-    }
-
-    registry.registerMemberDisposer(
-      spec.memberName,
-      agent.ctx.tools.register(tools.swarm),
-      ...(tools.swarm_task !== undefined ? [agent.ctx.tools.register(tools.swarm_task)] : []),
-      ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
-      agent.ctx.tools.register(tools.read_board),
-      agent.ctx.tools.register(tools.swarm_wait),
-      ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
-        ? [agent.ctx.tools.register(tools.stage_artifact)]
-        : []),
-      ...this.#regSkills(agent, resolvePublicRole(memberRef)),
-      ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
-    )
-
-    this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
-
-    const workspaceDisposers = await this.#deps.provider.bindMemberWorkspaces({
-      ctx,
-      agent,
-      memberName: spec.memberName,
-      forked: spec.forked === true,
-      verifier,
-      narrator,
-      workspace: spec.workspace,
-      ...(spec.workspaces !== undefined ? { workspaces: spec.workspaces } : {}),
-      ...(spec.overviewFile !== undefined ? { overviewFile: spec.overviewFile } : {}),
-    })
-    registry.registerMemberDisposer(spec.memberName, ...workspaceDisposers)
-    this.wireAgentLifecycle(
-      agent,
-      spec.memberName,
-      spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
-    )
   }
 
   #regSkills(agent: Agent, publicRole: SwarmPublicRole): Array<() => void> {

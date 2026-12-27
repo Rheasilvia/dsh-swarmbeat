@@ -11,6 +11,7 @@ import type { Board } from '@host/board'
 import { lookupOptionalService } from '@host/compat'
 import {
   createSessionExecutorRepository,
+  createTurnIndexRepository,
   hasPersistedBoardData,
   isBoardStorageError,
   resolveHostIo,
@@ -70,42 +71,40 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     this.cfg = config
   }
 
-  private readCfg(): SwarmPluginConfig {
-    return readSwarmPluginConfig(this.cfg)
-  }
+  private readCfg = (): SwarmPluginConfig => readSwarmPluginConfig(this.cfg)
 
   protected [Service.init](): void {
-    const resolvedIo = resolveHostIo(this.ctx)
-    const resolvedMig = resolveStorageMigration(this.ctx, resolvedIo.io)
-    this.ioRuntime = resolvedIo.io
-    this.ownsIo = resolvedIo.owned
-    this.migration = resolvedMig.migration
-    this.ownsMigration = resolvedMig.owned
+    const { io, owned: ownsIo } = resolveHostIo(this.ctx)
+    const { migration, owned: ownsMigration } = resolveStorageMigration(this.ctx, io)
+    this.ioRuntime = io
+    this.ownsIo = ownsIo
+    this.migration = migration
+    this.ownsMigration = ownsMigration
     const executor = createSessionExecutorService(
       this.ctx,
       {
-        repository: createSessionExecutorRepository(resolvedIo.io, () =>
-          resolvedMig.migration.getSqliteComponentSchema('executor'),
+        repository: createSessionExecutorRepository(io, () =>
+          migration.getSqliteComponentSchema('executor'),
         ),
-        confirmSessionDurable: (agent, signal) =>
-          resolvedIo.io.confirmSessionDurable(agent, signal),
-        isAvailable: () => resolvedIo.io.hasProfile(),
-        getStoreState: () => resolvedMig.migration.getSqliteComponentStatus('executor').state,
+        confirmSessionDurable: (agent, signal) => io.confirmSessionDurable(agent, signal),
+        isAvailable: () => io.hasProfile(),
+        getStoreState: () => migration.getSqliteComponentStatus('executor').state,
       },
       (agent) => this.isRoot(agent),
     )
-    this.sessionExecutor = executor
     const turnIndex = createTurnIndexService(
       this.ctx,
-      resolvedIo.io,
-      resolvedMig.migration,
-      this.cfg,
+      createTurnIndexRepository(io, {
+        resolveBoardDir: (id) => resolveSwarmRootDir(this.cfg, id),
+        getSchema: () => migration.getSqliteComponentSchema('turn_index'),
+      }),
     )
+    this.sessionExecutor = executor
     this.turnIndex = turnIndex
     this.teardowns.push(
       () => executor.dispose(),
       () => turnIndex.dispose(),
-      resolvedMig.migration.onBoardInvalidated((dir) => this.cold.delete(dir)),
+      migration.onBoardInvalidated((dir) => this.cold.delete(dir)),
       registerSwarmProjection(this.ctx),
       this.ctx.on('agent/created', async ({ agent, source }) => {
         let isRoot: boolean
@@ -148,8 +147,8 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   getBoard(swarmId?: string | null): Board | null {
     const active = this.getSwarm(swarmId)
     if (active !== null) return active.board
-    if (!isSafeSwarmId(swarmId)) return null
-    const trimmed = swarmId.trim()
+    const trimmed = swarmId?.trim()
+    if (!isSafeSwarmId(trimmed)) return null
     const dir = resolveSwarmRootDir(this.cfg, trimmed)
     if (!hasPersistedBoardData(dir)) {
       this.cold.delete(dir)
@@ -180,15 +179,10 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     }
   }
 
-  orchestratorForSession(sessionId: string): SwarmOrchestrator | null {
-    return this.getEntryBySession(sessionId)?.orchestrator ?? null
-  }
-  getSessionExecutor(): SessionExecutorPort | null {
-    return this.sessionExecutor
-  }
-  getTurnIndex(): TurnIndexPort | null {
-    return this.turnIndex
-  }
+  orchestratorForSession = (sessionId: string): SwarmOrchestrator | null =>
+    this.getEntryBySession(sessionId)?.orchestrator ?? null
+  getSessionExecutor = (): SessionExecutorPort | null => this.sessionExecutor
+  getTurnIndex = (): TurnIndexPort | null => this.turnIndex
   assertRootSessionForSettings(agent: Agent): void {
     if (!this.isRoot(agent)) {
       throw new Error(
@@ -387,8 +381,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       entry.adapter.dispose()
       entry.orchestrator.close()
     }
-    this.sessionExecutor = null
-    this.turnIndex = null
+    this.sessionExecutor = this.turnIndex = null
     if (this.ownsMigration) this.migration?.dispose()
     const ownedIo = this.ownsIo ? this.ioRuntime : null
     this.migration = this.ioRuntime = null

@@ -6,6 +6,8 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
+  formatTurnIndexKey,
+  MAX_TURN_BATCH_SIZE,
   SwarmStateEventRecordSchema,
   SwarmTurnIndexResponseSchema,
   type SwarmProjectionSnapshot,
@@ -94,15 +96,10 @@ interface TurnSessionState {
   generation: number
 }
 
-const MAX_TURN_BATCH_SIZE = 200
 const NOOP_UNSUB = (): void => undefined
 
 function isNonNegativeSafeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-}
-
-export function formatTurnIndexKey(turnNumber: number, openingSeq: number): string {
-  return `${String(turnNumber)}:${String(openingSeq)}`
 }
 
 function parseOpeningSeq(key: string): number | null {

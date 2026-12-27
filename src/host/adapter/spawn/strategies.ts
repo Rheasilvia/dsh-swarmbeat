@@ -63,7 +63,6 @@ export async function spawnDshMember(
       ctx: spawnCtx.ctx,
       rootAgent: spawnCtx.rootAgent,
       parentAgent,
-      delegatingParent: parentAgent,
       childId,
       dshSubagentName,
       spec,

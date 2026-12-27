@@ -1,5 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {
@@ -7,18 +5,8 @@ import type {
   DshCreateMemberSessionInput,
   DshProviderToolkit,
 } from '@host/adapter'
-import type { CreateMemberSpec } from '@host/swarm'
 import { captureDelegatedBoundary } from '../shared/permissions.ts'
-import { canActivateMemberViaSubagent, createConfiguredSeededChild } from '../shared/setup.ts'
-
-export function canActivateDsh03ViaSubagent(
-  toolkit: DshProviderToolkit,
-  ctx: Context,
-  spec: CreateMemberSpec,
-  parentAgent: Agent,
-): boolean {
-  return canActivateMemberViaSubagent(toolkit, ctx, spec, parentAgent)
-}
+import { createConfiguredSeededChild, isVerifierSpec } from '../shared/setup.ts'
 
 async function createSubagentActivationSession(
   toolkit: DshProviderToolkit,
@@ -56,18 +44,14 @@ async function createSeededDsh03Session(
   toolkit: DshProviderToolkit,
   input: DshCreateMemberSessionInput,
 ): Promise<DshCreatedMemberSession> {
-  const { ctx, delegatingParent, childId, spec, seed } = input
+  const { ctx, parentAgent, childId, spec, seed } = input
   const agentRegistry = toolkit.requireDshAgents(ctx)
   const capturedBoundary = captureDelegatedBoundary(
     toolkit,
     ctx,
-    delegatingParent,
+    parentAgent,
     spec.name,
-    toolkit.isVerifierMember({
-      role: spec.role,
-      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
-    }),
+    isVerifierSpec(toolkit, spec),
   )
   const selection = toolkit.toDshSelection(spec.selection)
   const handle = await createConfiguredSeededChild(toolkit, {
@@ -83,7 +67,7 @@ async function createSeededDsh03Session(
         },
         meta: {
           cwd: spec.workspace.path,
-          parentSession: delegatingParent.id,
+          parentSession: parentAgent.id,
           isSeeded: seed !== null,
           origin: 'subagent',
           delegationDepth: capturedBoundary.delegationDepth,

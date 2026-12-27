@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SwarmTurnIndexEntrySchema, type SwarmTurnIndexEntry } from '@shared'
+import { formatTurnIndexKey, SwarmTurnIndexEntrySchema, type SwarmTurnIndexEntry } from '@shared'
 import { ensureDir, isPlainObject } from './core/files.ts'
 import type { HostIo } from './sqlite/io.ts'
 import type { SqliteComponentSchema } from './sqlite/migrate.ts'
 import {
   createSqliteTurnIndexRepository,
-  formatTurnIndexFieldKey,
   TURN_INDEX_SQLITE_SCHEMA,
   type TurnIndexItemQuery,
   type TurnIndexKey,
@@ -15,7 +14,6 @@ import {
 
 export {
   createSqliteTurnIndexRepository,
-  formatTurnIndexFieldKey,
   TURN_INDEX_SQLITE_SCHEMA,
   type TurnIndexItemQuery,
   type TurnIndexKey,
@@ -35,7 +33,7 @@ function formatFallbackEntryKey(
   turnNumber: number,
   openingSeq: number,
 ): string {
-  return `${String(sessionCreatedAt)}:${formatTurnIndexFieldKey(turnNumber, openingSeq)}`
+  return `${String(sessionCreatedAt)}:${formatTurnIndexKey(turnNumber, openingSeq)}`
 }
 
 function readFallbackFile(filePath: string): FallbackTurnIndexFile | null {
@@ -115,7 +113,7 @@ export function createTurnIndexRepository(
         const entryKey = formatFallbackEntryKey(sessionCreatedAt, item.turnNumber, item.openingSeq)
         const found = parsed.entries[entryKey]
         if (found !== undefined) {
-          result[formatTurnIndexFieldKey(item.turnNumber, item.openingSeq)] = found
+          result[formatTurnIndexKey(item.turnNumber, item.openingSeq)] = found
         }
       }
       return result

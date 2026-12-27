@@ -891,7 +891,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: parent.agent,
       parentAgent: parent.agent,
-      delegatingParent: parent.agent,
       childId: 'child-fork' as SessionId,
       dshSubagentName: 'child-fork',
       spec: makeForkMemberSpec('child-fork', 'parent-inbox'),
@@ -925,7 +924,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: parent.agent,
       parentAgent: parent.agent,
-      delegatingParent: parent.agent,
       childId: 'child-cold' as SessionId,
       dshSubagentName: 'child-cold',
       spec: {
@@ -956,7 +954,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
         ctx,
         rootAgent: parent.agent,
         parentAgent: parent.agent,
-        delegatingParent: parent.agent,
         childId: 'child-clear-fail' as SessionId,
         dshSubagentName: 'child-clear-fail',
         spec: makeForkMemberSpec('child-clear-fail', 'parent-inbox'),
@@ -978,7 +975,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
         ctx,
         rootAgent: parent.agent,
         parentAgent: parent.agent,
-        delegatingParent: parent.agent,
         childId: 'child-bad-seed' as SessionId,
         dshSubagentName: 'child-bad-seed',
         spec: makeForkMemberSpec('child-bad-seed', 'parent-inbox'),
@@ -1090,7 +1086,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: dfaParent.agent,
       parentAgent: dfaParent.agent,
-      delegatingParent: dfaParent.agent,
       childId: 'verifier-cold-from-dfa' as SessionId,
       dshSubagentName: 'verifier',
       spec: {
@@ -1117,7 +1112,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: autoParent.agent,
       parentAgent: autoParent.agent,
-      delegatingParent: autoParent.agent,
       childId: 'verifier-cold-from-auto' as SessionId,
       dshSubagentName: 'verifier-2',
       spec: {
@@ -1159,7 +1153,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: autoParent.agent,
       parentAgent: autoParent.agent,
-      delegatingParent: autoParent.agent,
       childId: 'verifier-fork-from-auto-seed' as SessionId,
       dshSubagentName: 'verifier-3',
       spec: {
@@ -1191,7 +1184,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
       ctx,
       rootAgent: dfaParent.agent,
       parentAgent: dfaParent.agent,
-      delegatingParent: dfaParent.agent,
       childId: 'worker-from-dfa' as SessionId,
       dshSubagentName: 'worker-1',
       spec: {
@@ -1216,7 +1208,6 @@ describe('DSH provider shared fork hygiene and Verifier preset enforcement', () 
         ctx,
         rootAgent: dfaParent.agent,
         parentAgent: dfaParent.agent,
-        delegatingParent: dfaParent.agent,
         childId: 'verifier-leaked-preset' as SessionId,
         dshSubagentName: 'verifier-leaked',
         spec: {

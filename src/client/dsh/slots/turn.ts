@@ -6,7 +6,6 @@ import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/loca
 import {
   createPromptSuggestionDismissalStore,
   resolvePromptSuggestion,
-  type PromptSuggestionDismissalStore,
 } from '@client/domain/suggestions'
 import { deriveWorkerSurfaceSummary, type SwarmTurnPhaseMetadata } from '@client/domain/surface'
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
@@ -32,6 +31,7 @@ import {
   createPromptFillSlot,
   promptSuggestionContextFromSync,
   usePromptSuggestionSlotData,
+  type PromptSuggestionStores,
 } from './ComposerSuggestionSlots.tsx'
 import {
   readSessionList,
@@ -138,11 +138,7 @@ function createTurnTailSlot(liveStore: SwarmLiveStore) {
   )
 }
 
-function createInputPlaceholderSlot(
-  dismissalStore: PromptSuggestionDismissalStore,
-  syncStore: BoardSyncStore,
-  liveStore: SwarmLiveStore,
-) {
+function createInputPlaceholderSlot(stores: PromptSuggestionStores) {
   return withSlotErrorBoundary(
     function SwarmInputPlaceholderSlot({
       sessionId,
@@ -152,9 +148,7 @@ function createInputPlaceholderSlot(
       const { snapshot, dismissal, context } = usePromptSuggestionSlotData(
         sessionId,
         useSessions,
-        dismissalStore,
-        syncStore,
-        liveStore,
+        stores,
         t,
       )
       return createElement(SwarmInputPlaceholder, {
@@ -170,12 +164,11 @@ function createInputPlaceholderSlot(
 
 function collectPlaceholderSyncState(
   list: unknown,
-  dismissalStore: PromptSuggestionDismissalStore,
-  syncStore: BoardSyncStore,
-  liveStore: SwarmLiveStore,
+  stores: PromptSuggestionStores,
   mountedComposers: MountedComposerRegistry,
   t: Translate<SwarmLocaleKey>,
 ): { readonly activeIds: Set<string>; readonly activeSwarmIds: Set<string> } {
+  const { dismissalStore, syncStore, liveStore } = stores
   const activeIds = new Set<string>()
   const activeSwarmIds = new Set<string>()
   const projections = sessionProjections(list)
@@ -216,20 +209,19 @@ export function registerTurnSlots(options: RegisterTurnSlotsOptions): void {
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
   const mountedComposers = createMountedComposerRegistry()
   const dismissalStore = createPromptSuggestionDismissalStore()
+  const suggestionStores: PromptSuggestionStores = {
+    dismissalStore,
+    syncStore: activeSyncStore,
+    liveStore: activeLiveStore,
+  }
   const SwarmTurnProcessSlot = createTurnProcessSlot(turnIndexStore)
   const SwarmTurnTailSlot = createTurnTailSlot(activeLiveStore)
-  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(
-    dismissalStore,
-    activeSyncStore,
-    activeLiveStore,
-  )
+  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(suggestionStores)
   const SwarmComposerSuggestionOverlaySlot = createComposerSuggestionOverlaySlot(
-    dismissalStore,
-    activeSyncStore,
-    activeLiveStore,
+    suggestionStores,
     mountedComposers,
   )
-  const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore, activeLiveStore)
+  const SwarmPromptFillSlot = createPromptFillSlot(suggestionStores)
 
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(() => scope.uiConversation.events.register(swarmTurnStateConversationDefinition))
@@ -300,9 +292,7 @@ export function registerTurnSlots(options: RegisterTurnSlotsOptions): void {
           const snapshotList = clientSessions.getSnapshot()
           const { activeIds: nextIds, activeSwarmIds } = collectPlaceholderSyncState(
             snapshotList,
-            dismissalStore,
-            activeSyncStore,
-            activeLiveStore,
+            suggestionStores,
             mountedComposers,
             t,
           )

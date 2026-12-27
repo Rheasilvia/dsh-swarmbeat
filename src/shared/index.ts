@@ -1,6 +1,9 @@
 export {
+  formatTurnIndexKey,
+  isSafeSwarmId,
   isSwarmRegisteredCommand,
   isSwarmSettingsInvocation,
+  MAX_TURN_BATCH_SIZE,
   MEMBER_MANUAL_PAUSE_STATES,
   NATIVE_MEMBER_KEYS,
   normalizePromptSuggestionText,

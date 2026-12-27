@@ -210,11 +210,12 @@ function createIsolation04Harness(options: {
         host === undefined ? { agent, path, signal } : { agent, path, signal, host },
         async () => {
           const previous = wdService.get(agent.session)
-          const moved = previous !== path
-          cwdBySession.set(agent.id, path)
+          const nextPath = resolve(previous, path)
+          const moved = previous !== nextPath
+          cwdBySession.set(agent.id, nextPath)
           if (hasHost) wdHostBySession.set(agent.id, host === null ? undefined : host)
           else if (moved) wdHostBySession.set(agent.id, undefined)
-          return path
+          return nextPath
         },
       )
     },
@@ -797,7 +798,6 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
             ctx: harness.ctx,
             rootAgent: harness.rootAgent,
             parentAgent: harness.rootAgent,
-            delegatingParent: harness.rootAgent,
             childId: `fork-multi-${loadOrder}` as SessionId,
             dshSubagentName: 'fork-multi',
             spec: {
@@ -941,7 +941,6 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
         ctx: unprovableHarness.ctx,
         rootAgent: unprovableHarness.rootAgent,
         parentAgent: unprovableHarness.rootAgent,
-        delegatingParent: unprovableHarness.rootAgent,
         childId: 'unprovable-child' as SessionId,
         dshSubagentName: 'unprovable',
         spec: {
@@ -1032,5 +1031,133 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
       }),
     ).rejects.toThrow(/does not exist|unreadable/i)
     expect(existsSync(wt1)).toBe(false)
+  })
+
+  it('rejects external agents.resume of an active isolated worker when its worktree is deleted, symlinked, or unconfined', async () => {
+    const base = createRepoScratchDir('dsh04-iso-ext-resume-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const wt = join(base, 'wt')
+    for (const d of [repo, wt]) mkdirSync(d, { recursive: true })
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    const provider = createDsh04RuntimeProvider()
+    const ws: WorkspaceDescriptor = { kind: 'share', path: wt, owned: true }
+    const member = makeWorkerRecord('alpha', 'ext-resume-session', [ws])
+    harness.seedPersistedSession(
+      'ext-resume-session',
+      { cwd: repo, parentSession: harness.rootAgent.id, origin: 'subagent', delegationDepth: 1 },
+      wt,
+      makeClosedTurnEvents(false),
+    )
+
+    const runtime: DshAdapterRuntime = {
+      resolveMember: (name) => (name === 'alpha' ? member : null),
+      resolveMemberBySessionId: (id) => (id === 'ext-resume-session' ? member : null),
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    const agentsSvc = harness.ctx.get('agents') as {
+      readonly resume: (opts: { readonly resumeSessionId: SessionId }) => Promise<unknown>
+    }
+    try {
+      harness.setSandboxMode('ext-resume-session', 'danger-full-access')
+      await expect(
+        agentsSvc.resume({ resumeSessionId: 'ext-resume-session' as SessionId }),
+      ).rejects.toThrow(/danger-full-access/i)
+      expect(harness.agents.has('ext-resume-session')).toBe(false)
+      harness.setSandboxMode('ext-resume-session', 'workspace-write')
+
+      rmSync(wt, { recursive: true, force: true })
+      await expect(
+        agentsSvc.resume({ resumeSessionId: 'ext-resume-session' as SessionId }),
+      ).rejects.toThrow(/does not exist|unreadable/i)
+      expect(harness.agents.has('ext-resume-session')).toBe(false)
+
+      symlinkSync(repo, wt)
+      await expect(
+        agentsSvc.resume({ resumeSessionId: 'ext-resume-session' as SessionId }),
+      ).rejects.toThrow(/symbolic link/i)
+      expect(harness.agents.has('ext-resume-session')).toBe(false)
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('allows canonical subdirectories inside assigned isolated workspaces while still blocking .., symlink escapes, missing dirs, and out-of-bounds dirs', async () => {
+    const base = createRepoScratchDir('dsh04-iso-subdirs-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const repoNested = join(repo, 'nested')
+    const wt = join(base, 'wt')
+    const subDir = join(wt, 'packages', 'app')
+    const siblingDir = join(base, 'wt-sibling')
+    for (const d of [repo, repoNested, wt, subDir, siblingDir]) mkdirSync(d, { recursive: true })
+    const linkedOutside = join(wt, 'linked-outside')
+    symlinkSync(repo, linkedOutside)
+    const linkedInside = join(wt, 'linked-app')
+    symlinkSync(subDir, linkedInside)
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    const provider = createDsh04RuntimeProvider()
+    const runtime: DshAdapterRuntime = {
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    try {
+      const binding = await adapter.createMember({
+        name: 'subdir-worker',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'work in subdirectory',
+        systemPrompt: 'prompt',
+        workspace: { kind: 'share', path: wt, owned: true },
+        addedBy: 'coordinator',
+        forkFrom: null,
+      })
+      const worker = harness.agents.get(binding.dshSessionId!)!
+
+      await expect(harness.setWorkingDirectory(worker, subDir)).resolves.toBe(subDir)
+      await expect(harness.ensureWorkingDirectory(worker)).resolves.toBe(subDir)
+      expect((await harness.runPreStep(worker, 1)).kind).toBe('enter')
+
+      await expect(harness.setWorkingDirectory(worker, '..')).resolves.toBe(join(wt, 'packages'))
+      await expect(harness.setWorkingDirectory(worker, 'app')).resolves.toBe(subDir)
+
+      await expect(harness.setWorkingDirectory(worker, '../../../repo')).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(
+        harness.setWorkingDirectory(worker, join(linkedOutside, 'nested')),
+      ).rejects.toThrow(/outside assigned workspaces/i)
+      await expect(harness.setWorkingDirectory(worker, linkedInside)).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(harness.setWorkingDirectory(worker, join(wt, 'does-not-exist'))).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+      await expect(harness.setWorkingDirectory(worker, siblingDir)).rejects.toThrow(
+        /outside assigned workspaces/i,
+      )
+    } finally {
+      adapter.dispose()
+    }
   })
 })

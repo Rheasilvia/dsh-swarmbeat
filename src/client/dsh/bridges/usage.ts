@@ -149,16 +149,12 @@ function getEventSourceFromService(
   return eventSource as unknown as SessionEventSourceHandle
 }
 
-function readSessionMinOwnSeqFromService(
-  service: Record<string, unknown>,
-  sessionId: string,
+export function extractInheritedSeedCutFromEntries(
+  entries: readonly unknown[],
+  baseMinOwnSeq = 0,
 ): number {
-  let minOwnSeq = readInheritedEventCountFromService(service, sessionId)
-  const eventSource = getEventSourceFromService(service, sessionId)
-  if (eventSource === null) return minOwnSeq
-  const snapshot: unknown = eventSource.getSnapshot()
-  if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) return minOwnSeq
-  for (const item of snapshot['entries']) {
+  let minOwnSeq = baseMinOwnSeq
+  for (const item of entries) {
     if (!isRecord(item) || item['type'] !== 'event') continue
     const ev = item['event']
     if (!isRecord(ev) || ev['type'] !== 'session/end-seed') continue
@@ -176,6 +172,18 @@ function readSessionMinOwnSeqFromService(
     }
   }
   return minOwnSeq
+}
+
+function readSessionMinOwnSeqFromService(
+  service: Record<string, unknown>,
+  sessionId: string,
+): number {
+  const baseMinOwnSeq = readInheritedEventCountFromService(service, sessionId)
+  const eventSource = getEventSourceFromService(service, sessionId)
+  if (eventSource === null) return baseMinOwnSeq
+  const snapshot: unknown = eventSource.getSnapshot()
+  if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) return baseMinOwnSeq
+  return extractInheritedSeedCutFromEntries(snapshot['entries'], baseMinOwnSeq)
 }
 
 export function createSessionsHolder(ctx: ClientContext): SessionsHolder {

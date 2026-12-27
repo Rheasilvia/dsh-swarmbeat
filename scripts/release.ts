@@ -263,15 +263,33 @@ function verifyEvidence(
       idle: z.boolean(),
     }),
   })
-  const clients = [
-    { prefix: '', os: z.literal('linux-x64') },
+  const platforms = [
+    {
+      prefix: '',
+      os: z.literal('linux-x64'),
+      sandboxBackend: z.literal('landlock'),
+      expectSubprocessExtraRoot: true,
+    },
     ...(crossPlatform
       ? [
-          { prefix: 'macos/', os: z.enum(['darwin-arm64', 'darwin-x64']) },
-          { prefix: 'windows/', os: z.literal('win32-x64') },
+          {
+            prefix: 'macos/',
+            os: z.enum(['darwin-arm64', 'darwin-x64']),
+            sandboxBackend: z.literal('seatbelt'),
+            expectSubprocessExtraRoot: true,
+          },
+          {
+            prefix: 'windows/',
+            os: z.literal('win32-x64'),
+            sandboxBackend: z.literal('windows-acl'),
+            expectSubprocessExtraRoot: false,
+          },
         ]
       : []),
-  ].flatMap((platform) => ['web', 'desktop'].map((profile) => ({ ...platform, profile })))
+  ]
+  const clients = platforms.flatMap((platform) =>
+    ['web', 'desktop'].map((profile) => ({ ...platform, profile })),
+  )
   for (const [key, anchor] of anchorEntries) {
     const dsh = anchor.version
     for (const { prefix, os, profile } of clients) {
@@ -281,6 +299,8 @@ function verifyEvidence(
           .object({
             sha256,
             revision: z.literal(candidate.revision),
+            hostRevision: z.literal(anchor.revision),
+            storageBackend: z.enum(['jsonl', 'sqlite']),
             profile: z.literal(profile),
             dsh: z.literal(dsh),
             os,
@@ -366,9 +386,64 @@ function verifyEvidence(
         assert.deepEqual(report.steps, required)
       })
     }
+    for (const { prefix, os, sandboxBackend, expectSubprocessExtraRoot } of platforms) {
+      check(`${prefix}boundaries-${key}.json`, (content) => {
+        const parsed = z
+          .object({
+            sha256,
+            revision: z.literal(candidate.revision),
+            hostRevision: z.literal(anchor.revision),
+            dsh: z.literal(dsh),
+            storageBackend: z.enum(['jsonl', 'sqlite']),
+            sandboxBackend,
+            os,
+            node,
+            suite: z.literal('boundaries'),
+            result: z.literal('pass'),
+            failed: z.literal(0),
+            passed: z.number().int().positive(),
+            total: z.number().int().positive(),
+            checks: z.array(
+              z.object({
+                id: z.string(),
+                status: z.literal('pass'),
+                evidence: z.record(z.string(), z.unknown()).optional(),
+              }),
+            ),
+          })
+          .parse(JSON.parse(content))
+        assert.equal(parsed.passed, parsed.total)
+        assert.equal(parsed.checks.length, parsed.total)
+        const expectedExtraId = `boundaries.${key}.os-writable-roots-and-sandbox-backend`
+        const extraCheck = parsed.checks.find((item) => item.id === expectedExtraId)
+        assert(extraCheck !== undefined, `Missing ${expectedExtraId}`)
+        assert.equal(extraCheck.evidence?.['extraRootFileToolAllowed'], true)
+        assert.equal(extraCheck.evidence?.['extraRootSubprocessAllowed'], expectSubprocessExtraRoot)
+        assert(
+          parsed.checks.some(
+            (item) => item.id === `boundaries.${key}.fs-seatbelt-symlink-and-deleted-worktree`,
+          ),
+        )
+        assert(
+          parsed.checks.some(
+            (item) => item.id === `boundaries.${key}.quota-cancel-and-finish-reopen`,
+          ),
+        )
+        if (anchor.line === '0.4') {
+          assert(
+            parsed.checks.some(
+              (item) => item.id === `boundaries.${key}.local-only-remote-reject-and-danger-mode`,
+            ),
+          )
+        }
+      })
+    }
     check(`profiles-${key}.jsonl`, (content) => {
       const row = z.object({
         sha256,
+        revision: z.literal(candidate.revision),
+        hostRevision: z.literal(anchor.revision),
+        storageBackend: z.enum(['jsonl', 'sqlite']),
         pluginVersion,
         node,
         platform: z.literal('linux'),

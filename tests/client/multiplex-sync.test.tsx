@@ -848,4 +848,122 @@ describe('multiplexed board stream & leader coordination', () => {
     unsub()
     store.dispose()
   })
+
+  it('keeps SSE open for a finished swarm when counts.working > 0 even without a live narrator, and settles only once working reaches 0 with no working narrator', async () => {
+    vi.useFakeTimers()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const nonNarratorMembers = fixture.snapshot.members.filter((m) => m.role !== 'narrator')
+    const finishedStillWorking = {
+      ...fixture.snapshot,
+      swarmId: 's-fin-work',
+      head: 4,
+      finished: true,
+      counts: { ...fixture.snapshot.counts, working: 1 },
+      members: nonNarratorMembers,
+    }
+    const finishedWorkingNarrator = {
+      ...finishedStillWorking,
+      head: 5,
+      counts: { ...fixture.snapshot.counts, working: 0 },
+      members: [
+        ...nonNarratorMembers,
+        {
+          ...fixture.snapshot.members[0]!,
+          name: 'narrator',
+          role: 'narrator' as const,
+          state: 'working' as const,
+          killed: false,
+          retired: false,
+        },
+      ],
+    }
+    const finishedSettled = {
+      ...finishedWorkingNarrator,
+      head: 6,
+      counts: { ...fixture.snapshot.counts, working: 0 },
+      members: finishedWorkingNarrator.members.map((m) =>
+        m.role === 'narrator' ? { ...m, state: 'waiting' as const } : m,
+      ),
+    }
+
+    const eventRequests: Array<{ readonly aborted: () => boolean }> = []
+    const streams: StreamControl[] = []
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/events')) {
+        let aborted = false
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true
+          },
+          { once: true },
+        )
+        eventRequests.push({ aborted: () => aborted })
+        const created = makeStream()
+        streams.push(created.control)
+        return new Response(created.stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
+      if (parsed.pathname.endsWith('/snapshot')) {
+        return new Response(JSON.stringify(finishedStillWorking), { status: 200 })
+      }
+      if (parsed.pathname.endsWith('/messages')) {
+        return new Response(
+          JSON.stringify({
+            messages: fixture.messages.slice(0, 4),
+            head: 4,
+            tail_from_seq: 4,
+            trimmed: false,
+            note: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (parsed.pathname.endsWith('/stage')) {
+        return new Response(JSON.stringify({ swarmId: 's-fin-work', head: 4, artifacts: [] }), {
+          status: 200,
+        })
+      }
+      return new Response(JSON.stringify({ ok: true, view: null, head: 4 }), { status: 200 })
+    })
+
+    const store = createBoardSyncStore({
+      transport: createFetchBoardTransport({ basePath: '/api/agy-swarm', fetchImpl }),
+      channelName: null,
+    })
+    const unsub = store.subscribe('s-fin-work', () => {})
+    await vi.advanceTimersByTimeAsync(120)
+    await flush()
+
+    expect(eventRequests).toHaveLength(1)
+    expect(eventRequests[0]!.aborted()).toBe(false)
+
+    streams[0]!.enqueue(
+      `event: snapshot\ndata: ${JSON.stringify({ swarmId: 's-fin-work', data: finishedStillWorking })}\n\n`,
+    )
+    await vi.advanceTimersByTimeAsync(120)
+    await flush()
+    expect(eventRequests[0]!.aborted()).toBe(false)
+
+    streams[0]!.enqueue(
+      `event: snapshot\ndata: ${JSON.stringify({ swarmId: 's-fin-work', data: finishedWorkingNarrator })}\n\n`,
+    )
+    await vi.advanceTimersByTimeAsync(120)
+    await flush()
+    expect(eventRequests[0]!.aborted()).toBe(false)
+
+    streams[0]!.enqueue(
+      `event: snapshot\ndata: ${JSON.stringify({ swarmId: 's-fin-work', data: finishedSettled })}\n\n`,
+    )
+    await vi.advanceTimersByTimeAsync(120)
+    await flush()
+    expect(eventRequests[0]!.aborted()).toBe(true)
+
+    unsub()
+    store.dispose()
+  })
 })

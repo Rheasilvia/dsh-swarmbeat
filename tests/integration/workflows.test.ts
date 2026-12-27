@@ -294,7 +294,10 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(web).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
     expect(web).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(web).toContain('pnpm run test:web')
+    expect(web).toContain('"$GITHUB_SHA" "$REVISION"')
     expect(web).toContain('tests/integration/dsh-profiles.ts')
+    expect(web).toContain('tests/integration/dual-anchor/run.ts')
+    expect(web).toContain('--suites boundaries')
     expect(web).toContain('name: diagnostics-web-${{ matrix.os }}-${{ matrix.host.key }}')
     expect(web).toContain('name: reports-web-${{ matrix.os }}-${{ matrix.host.key }}')
 

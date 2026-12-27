@@ -355,7 +355,15 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
   it('gates StagePipSlot SSE on finished state and autoOpenStage on pip host, and avoids redundant dock writes', async () => {
     const openedStreams: string[] = []
-    const finishedSnapshot = makeActiveSnapshot('swarm-fin-board', { finished: true })
+    const finishedSnapshot = makeActiveSnapshot('swarm-fin-board', {
+      finished: true,
+      counts: { ...SWARM_SCENARIO_FIXTURES.stall.snapshot.counts, working: 0 },
+      members: SWARM_SCENARIO_FIXTURES.stall.snapshot.members.map((m) => ({
+        ...m,
+        state: 'stopped' as const,
+        status: 'stopped' as const,
+      })),
+    })
     const activeBoardSnapshot = makeActiveSnapshot('swarm-active-board', {
       finished: false,
       members: SWARM_SCENARIO_FIXTURES.stall.snapshot.members.map((m) =>

@@ -412,6 +412,21 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   const response = await checkHistoricalWorker(model, 'live')
   response.say('Yes, the review is complete.')
   await text('Yes, the review is complete.').waitFor()
+  await input.click()
+  await input.fill('/beat Check retired alias.')
+  await input.press('Escape')
+  await input.press('Enter')
+  const retiredAlias = await model.next('coordinator')
+  assert(
+    retiredAlias.fresh.some((line) => line.includes('/beat Check retired alias.')),
+    'Expected /beat text to pass through as ordinary chat',
+  )
+  assert(!retiredAlias.tools.includes('swarm'), '/beat must not reopen a finished swarm')
+  assert(retiredAlias.tools.includes('subagent'))
+  retiredAlias.say('Handled /beat as ordinary chat.')
+  await text('Handled /beat as ordinary chat.').waitFor()
+  assert.equal(await bar.count(), 0)
+  assert.equal(await page.getByRole('button', { name: '/beat', exact: true }).count(), 0)
   model.idle()
   await record('finished')
 }

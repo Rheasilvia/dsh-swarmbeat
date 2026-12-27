@@ -14,6 +14,7 @@ import {
   SQLITE_MIGRATION_DIR,
   SQLITE_MIGRATION_LATEST_BACKUP_REL,
 } from './backup.ts'
+import { runSqliteTx } from './tx.ts'
 
 export { inspectSqliteComponentVersion, SQLITE_MIGRATION_DIR, SQLITE_MIGRATION_LATEST_BACKUP_REL }
 
@@ -42,6 +43,11 @@ export interface SqliteMigrationFaultHooks {
 
 export type SqliteEnsureMode = 'read' | 'write' | 'check'
 
+export type SqliteInspectResult =
+  | { readonly status: 'ready'; readonly version: number }
+  | { readonly status: 'uninitialized'; readonly version: null }
+  | { readonly status: 'needs_migration'; readonly version: number }
+
 export type SqliteEnsureResult =
   | { readonly status: 'ready'; readonly version: number }
   | { readonly status: 'uninitialized'; readonly version: null }
@@ -52,18 +58,6 @@ export type SqliteEnsureResult =
       readonly fromVersion: number
       readonly migrationId: string
     }
-
-function runTx<T>(db: DatabaseSync, work: (conn: DatabaseSync) => T): T {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const value = work(db)
-    db.exec('COMMIT')
-    return value
-  } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK')
-    throw error
-  }
-}
 
 function resolveSqliteStepChain(
   fromVersion: number,
@@ -85,14 +79,10 @@ function verifyExpectedTables(db: DatabaseSync, schema: SqliteComponentSchema): 
   }
 }
 
-export function ensureSqliteComponentOnConnection(options: {
-  readonly db: DatabaseSync
-  readonly dbPath: string
-  readonly schema: SqliteComponentSchema
-  readonly mode: SqliteEnsureMode
-  readonly faultHooks?: SqliteMigrationFaultHooks
-}): SqliteEnsureResult {
-  const { db, dbPath, schema, mode, faultHooks } = options
+export function inspectSqliteComponentOnConnection(
+  db: DatabaseSync,
+  schema: SqliteComponentSchema,
+): SqliteInspectResult {
   const current = inspectSqliteComponentVersion(db, schema.component)
 
   if (current === schema.targetVersion) {
@@ -110,10 +100,41 @@ export function ensureSqliteComponentOnConnection(options: {
         )
       }
     }
+    return { status: 'uninitialized', version: null }
+  }
+
+  const preChain = resolveSqliteStepChain(current, schema.targetVersion, schema.steps)
+  if (preChain === null || preChain.length === 0) {
+    throw new SqliteStorageError(
+      'unsupported_schema_version',
+      schema.component,
+      `SwarmBeat SQLite component "${schema.component}" uses unsupported schema version ${String(current)}.`,
+      current,
+    )
+  }
+
+  return { status: 'needs_migration', version: current }
+}
+
+export function ensureSqliteComponentOnConnection(options: {
+  readonly db: DatabaseSync
+  readonly dbPath: string
+  readonly schema: SqliteComponentSchema
+  readonly mode: SqliteEnsureMode
+  readonly faultHooks?: SqliteMigrationFaultHooks
+}): SqliteEnsureResult {
+  const { db, dbPath, schema, mode, faultHooks } = options
+  const inspected = inspectSqliteComponentOnConnection(db, schema)
+
+  if (inspected.status === 'ready') {
+    return inspected
+  }
+
+  if (inspected.status === 'uninitialized') {
     if (mode !== 'write') {
-      return { status: 'uninitialized', version: null }
+      return inspected
     }
-    const initOutcome = runTx(db, (txDb) => {
+    const initOutcome = runSqliteTx(db, (txDb) => {
       const rechecked = inspectSqliteComponentVersion(txDb, schema.component)
       if (rechecked !== null) return rechecked
       txDb.exec(
@@ -135,15 +156,7 @@ export function ensureSqliteComponentOnConnection(options: {
     return ensureSqliteComponentOnConnection(options)
   }
 
-  const preChain = resolveSqliteStepChain(current, schema.targetVersion, schema.steps)
-  if (preChain === null || preChain.length === 0) {
-    throw new SqliteStorageError(
-      'unsupported_schema_version',
-      schema.component,
-      `SwarmBeat SQLite component "${schema.component}" uses unsupported schema version ${String(current)}.`,
-      current,
-    )
-  }
+  const current = inspected.version
 
   const dbDir = dirname(dbPath)
   const migrationId = `${String(Date.now())}-${randomUUID().slice(0, 8)}`
@@ -163,7 +176,7 @@ export function ensureSqliteComponentOnConnection(options: {
 
   let migratedFrom: number | null = null
   try {
-    migratedFrom = runTx(db, (txDb) => {
+    migratedFrom = runSqliteTx(db, (txDb) => {
       const rechecked = inspectSqliteComponentVersion(txDb, schema.component)
       if (rechecked === schema.targetVersion) return null
       if (rechecked === null) {

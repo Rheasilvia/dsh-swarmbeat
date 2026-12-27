@@ -203,11 +203,7 @@ export async function handleDshMemberCreated(
   ) {
     return
   }
-  try {
-    await deps.attach(member, deps.agent)
-  } catch {
-    return
-  }
+  await deps.attach(member, deps.agent)
 }
 
 export async function resumeDshMember(

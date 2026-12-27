@@ -1,17 +1,20 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmProjectionSnapshot, SwarmTurnIndexEntry } from '@shared'
-import { lookupOptionalService } from '@host/compat'
 import {
-  createTurnIndexRepository,
-  type HostIo,
-  type StorageMigration,
-  type TurnIndexRepository,
-} from '@host/persistence'
+  isCoordinatorMember,
+  isSafeSwarmId,
+  type SwarmProjectionSnapshot,
+  type SwarmTurnIndexEntry,
+} from '@shared'
+import { lookupOptionalService } from '@host/compat'
 import { errorMessage } from '@host/platform'
-import { isSafeSwarmId, resolveSwarmRootDir, type SwarmPluginConfigSource } from '../config.ts'
-import type { TurnIndexLookupItem, TurnIndexLookupResult, TurnIndexPort } from './ports.ts'
+import type {
+  TurnIndexLookupItem,
+  TurnIndexLookupResult,
+  TurnIndexPort,
+  TurnIndexRepositoryPort,
+} from './ports.ts'
 
 export interface TurnIndexService extends TurnIndexPort {
   recordConfirmedState(rootAgent: Agent, snapshot: SwarmProjectionSnapshot): void
@@ -138,17 +141,8 @@ async function resolveRootIdentity(
 
 export function createTurnIndexService(
   ctx: Context,
-  io: HostIo,
-  migration: StorageMigration,
-  pluginConfig: SwarmPluginConfigSource,
-  repositoryOverride?: TurnIndexRepository,
+  repository: TurnIndexRepositoryPort,
 ): TurnIndexService {
-  const repository =
-    repositoryOverride ??
-    createTurnIndexRepository(io, {
-      resolveBoardDir: (rootSessionId) => resolveSwarmRootDir(pluginConfig, rootSessionId),
-      getSchema: () => migration.getSqliteComponentSchema('turn_index'),
-    })
   const pendingWrites = new Map<string, Promise<void>>()
   const lastWritten = new Map<string, string>()
   let lastWarning = ''
@@ -205,7 +199,7 @@ export function createTurnIndexService(
       if (minOwnSeq === null || openingSeq < minOwnSeq) return
       const value: SwarmTurnIndexEntry = {
         finished: snapshot.finished,
-        hasWorkers: snapshot.members.some((member) => member.role !== 'coordinator'),
+        hasWorkers: snapshot.members.some((member) => !isCoordinatorMember(member)),
       }
       const fingerprint = `${String(header.createdAt)}:${String(turnNumber)}:${String(openingSeq)}:${value.finished ? '1' : '0'}:${value.hasWorkers ? '1' : '0'}`
       if (lastWritten.get(rootAgent.id) === fingerprint) return
