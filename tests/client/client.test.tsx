@@ -718,7 +718,7 @@ describe('client package', () => {
           entry.descriptor.id === 'agy-swarm',
       ),
     ).toBe(true)
-    for (const commandKey of ['swarmit', 'beat', 'agy-swarm'] as const) {
+    for (const commandKey of ['swarmit', 'agy-swarm'] as const) {
       expect(
         registeredSlots.some(
           (entry) =>
@@ -727,6 +727,23 @@ describe('client package', () => {
         ),
       ).toBe(true)
     }
+    expect(
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.commandview' &&
+          entry.descriptor.key === 'beat',
+      ),
+    ).toBe(false)
+    expect(
+      registeredEventDefinitions.some((def) => def.kind === 'agy-swarm-historical-command'),
+    ).toBe(true)
+    expect(
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.node' &&
+          entry.descriptor.key === 'agy-swarm-historical-command',
+      ),
+    ).toBe(true)
     expect(
       registeredSlots.some(
         (entry) =>
@@ -1397,8 +1414,6 @@ describe('client package', () => {
   it.each([
     ['swarmit', 'en', '/swarmit [goal]'],
     ['swarmit', 'zh', '/swarmit [目标]'],
-    ['beat', 'en', '/swarmit [goal]'],
-    ['beat', 'zh', '/swarmit [目标]'],
     ['agy-swarm', 'en', '/swarmit [goal]'],
     ['agy-swarm', 'zh', '/swarmit [目标]'],
   ] as const)('shows a bare /%s hint in %s', (commandKey, locale, expectedHint) => {
@@ -1423,7 +1438,6 @@ describe('client package', () => {
 
   it.each([
     ['/swarmit', '/swarmit review changes'],
-    ['/beat', '/beat review changes'],
     ['/agy-swarm', legacySession.goal.content[0]!.text],
   ])('opens the original board from a %s command pill', async (token, text) => {
     const harness = applyClientPlugin()
@@ -1456,7 +1470,7 @@ describe('client package', () => {
     }
   })
 
-  it('matches only leading /swarmit, /beat, and legacy tokens and opens board when interactive', async () => {
+  it('matches only leading /swarmit and legacy /agy-swarm tokens, ignores /beat, and opens board when interactive', async () => {
     const user = userEvent.setup()
     const { commandRule: swarmCommandUserTextRule } = captureRegisteredUserTextRules()
     const read = () => undefined
@@ -1483,11 +1497,9 @@ describe('client package', () => {
     expect(swarmCommandUserTextRule.match('/swarmit-v2', 0, { read })).toBeUndefined()
     expect(swarmCommandUserTextRule.match('/swarmits', 0, { read })).toBeUndefined()
 
-    expect(swarmCommandUserTextRule.match('  /beat', 0, { read })).toMatchObject({
-      start: 2,
-      end: 7,
-      data: { name: 'beat' },
-    })
+    expect(swarmCommandUserTextRule.match('/beat', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('  /beat', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('/beat review changes', 0, { read })).toBeUndefined()
     expect(swarmCommandUserTextRule.match('explain /beat flow', 0, { read })).toBeUndefined()
     expect(swarmCommandUserTextRule.match('/beat-v2', 0, { read })).toBeUndefined()
     expect(swarmCommandUserTextRule.match('/beatles', 0, { read })).toBeUndefined()

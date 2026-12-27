@@ -43,7 +43,7 @@ Three bottlenecks compounded build, review, and release cost in `dsh-swarmbeat`:
 ### Conflicts & Amendments
 
 - _Amends ADR-0012 Decision 5 (`build:types` `sourcemap: true`)_: production `build:types` now defaults to `sourcemap: false` and `declarationMap: false` (opt-in via `SWARMBEAT_SOURCEMAP=1`, `NODE_ENV=development`, or `--watch`) so `.d.ts.map` files are not shipped in the npm tarball.
-- _Amends ADR-0019 (6 CI matrix jobs in `candidate.yml`)_: `clients` is split into parallel `web`/`desktop` matrix jobs to eliminate serial Web/Desktop wait time (further narrowed from 2 anchors / 12 GUI runs to 1 `0.3.x` anchor / 6 GUI runs by [ADR-0026](0026-drop-dsh-0-2-compatibility.md)).
+- _Amends ADR-0019 (6 CI matrix jobs in `candidate.yml`)_: `clients` is split into parallel `web`/`desktop` matrix jobs to eliminate serial Web/Desktop wait time (further narrowed from 2 anchors / 12 GUI runs to 1 `0.3.x` anchor / 6 GUI runs by [ADR-0026](0026-drop-dsh-0-2-compatibility.md), then expanded to dual-line `0.3`/`0.4` anchors with recalibrated bundle and `MAX_TARBALL_BYTES` budgets in [ADR-0033](0033-dsh-host-admission-and-adapters.md#bundle-and-tarball-size-budget-amendment-amends-adr-0025)).
 
 ## Considered Options
 

@@ -1,10 +1,23 @@
-import { mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { KeyedAsyncLock, retrySqliteBusy, writeJsonAtomic } from '@host/platform'
 import { lookupOptionalService } from '@host/compat'
+import { SqliteWriteCoordinator } from './coordinator.ts'
+import {
+  ensureSqliteComponentOnConnection,
+  inspectSqliteComponentOnConnection,
+  type SqliteComponentSchema,
+  type SqliteEnsureMode,
+  type SqliteEnsureResult,
+  type SqliteInspectResult,
+  type SqliteMigrationFaultHooks,
+} from './migrate.ts'
+import { runSqliteTx } from './tx.ts'
+
+export { runSqliteTx }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -17,32 +30,34 @@ export interface SqliteWriteOptions {
   readonly signal?: AbortSignal
 }
 
+export interface SqliteEnsureOptions {
+  readonly signal?: AbortSignal
+  readonly faultHooks?: SqliteMigrationFaultHooks
+}
+
 export interface HostIo {
   hasProfile(): boolean
+  hasSqliteFile(): boolean
+  sqliteFilePath(): string | null
   withLock<T>(key: string, work: () => Promise<T> | T, signal?: AbortSignal): Promise<T>
   readSqliteSync<T>(work: (db: DatabaseSync) => T, initSchema?: (db: DatabaseSync) => void): T
   readSqlite<T>(work: (db: DatabaseSync) => T, options?: SqliteWriteOptions): Promise<T>
   runSqliteWrite<T>(work: (db: DatabaseSync) => T, options?: SqliteWriteOptions): Promise<T>
+  inspectSqliteComponentSync(schema: SqliteComponentSchema): SqliteInspectResult
+  ensureSqliteComponent(
+    schema: SqliteComponentSchema,
+    mode: SqliteEnsureMode,
+    options?: SqliteEnsureOptions,
+  ): Promise<SqliteEnsureResult>
   confirmSessionDurable(agent: Agent, signal?: AbortSignal): Promise<void>
   writeJsonFile(filePath: string, value: unknown, signal?: AbortSignal): Promise<void>
   mutateConfig<T>(target: string, work: () => Promise<T> | T, signal?: AbortSignal): Promise<T>
   dispose(): Promise<void>
 }
 
-export function runSqliteTx<T>(db: DatabaseSync, work: (conn: DatabaseSync) => T): T {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const value = work(db)
-    db.exec('COMMIT')
-    return value
-  } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK')
-    throw error
-  }
-}
-
 export function createHostIo(ctx: Context): HostIo {
   const locks = new KeyedAsyncLock()
+  const writes = new SqliteWriteCoordinator()
   const initialized = new WeakSet<(db: DatabaseSync) => void>()
   let db: DatabaseSync | null = null
   let dbPath: string | null = null
@@ -59,6 +74,16 @@ export function createHostIo(ctx: Context): HostIo {
   }
   const assertOpen = () => {
     if (disposed) throw new Error('HostIoService disposed')
+  }
+  const resolveSqlitePathWithoutCreate = (): string | null => {
+    const p = profile()
+    if (!p) return null
+    if (dbPath !== null) return dbPath
+    return join(realpathSync(p.home), 'swarmbeat', 'swarmbeat.sqlite')
+  }
+  const hasSqliteFile = (): boolean => {
+    const candidate = resolveSqlitePathWithoutCreate()
+    return candidate !== null && existsSync(candidate)
   }
   const sqlitePath = (): string => {
     if (dbPath !== null) return dbPath
@@ -109,23 +134,72 @@ export function createHostIo(ctx: Context): HostIo {
     )
   }
 
+  const runInspectComponentSync = (schema: SqliteComponentSchema): SqliteInspectResult => {
+    assertOpen()
+    const targetPath = resolveSqlitePathWithoutCreate()
+    if (targetPath === null || !existsSync(targetPath)) {
+      return { status: 'uninitialized', version: null }
+    }
+    if (db?.isOpen) {
+      return inspectSqliteComponentOnConnection(db, schema)
+    }
+    const roConn = new DatabaseSync(targetPath, { readOnly: true, timeout: 0 })
+    try {
+      return inspectSqliteComponentOnConnection(roConn, schema)
+    } finally {
+      if (roConn.isOpen) roConn.close()
+    }
+  }
+
+  const runEnsureComponent = (
+    schema: SqliteComponentSchema,
+    mode: SqliteEnsureMode,
+    faultHooks?: SqliteMigrationFaultHooks,
+  ): SqliteEnsureResult | Promise<SqliteEnsureResult> => {
+    assertOpen()
+    if (mode !== 'write' && !hasSqliteFile()) {
+      return { status: 'uninitialized', version: null }
+    }
+    const targetPath = sqlitePath()
+    const conn = openSqlite()
+    return ensureSqliteComponentOnConnection({
+      db: conn,
+      dbPath: targetPath,
+      schema,
+      mode,
+      ...(faultHooks !== undefined ? { faultHooks } : {}),
+    })
+  }
+
   return {
     hasProfile: () => profile() !== undefined,
+    hasSqliteFile,
+    sqliteFilePath: resolveSqlitePathWithoutCreate,
     withLock,
     readSqliteSync: (work, initSchema) => work(openSqlite(initSchema)),
     readSqlite: (work, options) =>
       retrySqliteBusy(() => work(openSqlite(options?.initSchema)), undefined, options?.signal),
-    runSqliteWrite: (work, options) =>
-      withLock(
-        `sqlite:${sqlitePath()}`,
-        () =>
-          retrySqliteBusy(
-            () => runSqliteTx(openSqlite(options?.initSchema), work),
-            undefined,
-            options?.signal,
-          ),
+    runSqliteWrite: (work, options) => {
+      assertOpen()
+      return writes.enqueue(
+        sqlitePath(),
+        () => runSqliteTx(openSqlite(options?.initSchema), work),
         options?.signal,
-      ),
+      )
+    },
+    inspectSqliteComponentSync: (schema) => runInspectComponentSync(schema),
+    ensureSqliteComponent: (schema, mode, options) => {
+      assertOpen()
+      if (mode !== 'write' && !hasSqliteFile()) {
+        return Promise.resolve({ status: 'uninitialized', version: null })
+      }
+      const targetPath = mode === 'write' ? sqlitePath() : resolveSqlitePathWithoutCreate()!
+      return writes.enqueue(
+        targetPath,
+        () => runEnsureComponent(schema, mode, options?.faultHooks),
+        options?.signal,
+      )
+    },
     confirmSessionDurable: (agent, signal) =>
       withLock(
         `session:${agent.id}`,
@@ -157,7 +231,7 @@ export function createHostIo(ctx: Context): HostIo {
     dispose: async () => {
       if (disposed) return
       disposed = true
-      await locks.drainAll()
+      await Promise.all([locks.drainAll(), writes.drain()])
       if (db?.isOpen) db.close()
       db = null
     },

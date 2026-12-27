@@ -5,14 +5,16 @@ import {
   buildRestartRecoveryNotice,
   isMemberWakeBlocked,
   type SwarmExecutorModelConfig,
+  type SwarmProjectionSnapshot,
   type SwarmRegisteredCommand,
 } from '@shared'
 import {
   createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
+  requireDshRuntimeProvider,
   type DshAdapterRuntime,
 } from '@host/adapter'
-import { inspectPersistedSwarmMemberBySession } from '@host/persistence'
+import { inspectPersistedSwarmMemberBySession, type BoardFormatPolicy } from '@host/persistence'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -128,6 +130,7 @@ interface UnmountedMemberResumeDeps {
   readonly pluginConfig: SwarmPluginConfigSource
   readonly agent: Agent
   readonly isSwarmMounted: (rootId: string) => boolean
+  readonly formatPolicy?: BoardFormatPolicy
 }
 
 function checkPersistedMemberResume(
@@ -144,6 +147,7 @@ function checkPersistedMemberResume(
   const found = inspectPersistedSwarmMemberBySession(
     resolveSwarmRootDir(deps.pluginConfig, rootSessionId),
     deps.agent.id,
+    deps.formatPolicy,
   )
   if (found === null) return
   if (found.killed) throw createBlockedSwarmMemberResumeError(found.name, 'killed')
@@ -284,15 +288,21 @@ export async function mountSwarmEntry(deps: {
   readonly isInactiveRoot: () => boolean
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
+  readonly onStateChanged?: (snapshot: SwarmProjectionSnapshot) => void
+  readonly formatPolicy?: BoardFormatPolicy
+  readonly onMigrationInvalidated?: (dir: string) => void
 }): Promise<SwarmEntry | null> {
   const currentConfig = readSwarmPluginConfig(deps.pluginConfig)
   const rootDir = resolveSwarmRootDir(currentConfig, deps.rootAgent.id)
   const workspaceRoot = resolveWorkspaceRoot(deps.ctx, deps.rootAgent)
   const swarmId = deps.rootAgent.id
+  const provider = requireDshRuntimeProvider(deps.ctx)
   const adapter = new DshAgentAdapter(deps.ctx, deps.rootAgent, {
+    provider,
     channels: currentConfig.channels,
     onChildRegistered: deps.onChildRegistered,
     onChildUnregistered: deps.onChildUnregistered,
+    ...(deps.onStateChanged !== undefined ? { onStateChanged: deps.onStateChanged } : {}),
   })
   const skillsSvc =
     lookupOptionalService(deps.rootAgent.ctx, 'skills') ?? lookupOptionalService(deps.ctx, 'skills')
@@ -312,6 +322,10 @@ export async function mountSwarmEntry(deps: {
     openBoardCommand: '',
     adapter,
     liveMemberStates: adapter.snapshotLiveMemberStates(),
+    ...(deps.formatPolicy !== undefined ? { formatPolicy: deps.formatPolicy } : {}),
+    ...(deps.onMigrationInvalidated !== undefined
+      ? { onMigrationInvalidated: deps.onMigrationInvalidated }
+      : {}),
   })
   const tearDown = () => {
     adapter.dispose()

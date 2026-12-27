@@ -224,6 +224,26 @@ describe('workspace package', () => {
     expect(existsSync(alpha.path)).toBe(true)
   })
 
+  it('does not fork the repository HEAD when a linked worktree has been removed and its path reused', async () => {
+    const root = makeTempDir('dsh-agy-ws-link-root-')
+    const baseDir = makeTempDir('dsh-agy-ws-link-base-')
+    expect(runCleanGit(['init'], root)).toBe(0)
+    expect(runCleanGit(['config', 'user.email', 'test@example.com'], root)).toBe(0)
+    expect(runCleanGit(['config', 'user.name', 'Test User'], root)).toBe(0)
+    expect(runCleanGit(['commit', '--allow-empty', '-m', 'init'], root)).toBe(0)
+    const manager = new WorkspaceManager({ root, baseDir })
+    const source = await manager.create({ memberName: 'source', kind: 'branch' })
+    expect(source.worktree).toBe(true)
+    expect(runCleanGit(['worktree', 'remove', source.path], root)).toBe(0)
+    mkdirSync(source.path)
+    writeFileSync(join(source.path, 'unrelated.txt'), 'unrelated')
+    const before = readCleanGit(['worktree', 'list', '--porcelain'], root)
+    await expect(manager.fork(source, { memberName: 'child' })).rejects.toThrow(/git worktree/i)
+    expect(readCleanGit(['worktree', 'list', '--porcelain'], root)).toBe(before)
+    expect(existsSync(join(baseDir, 'workspaces', 'child'))).toBe(false)
+    expect(readFileSync(join(source.path, 'unrelated.txt'), 'utf8')).toBe('unrelated')
+  })
+
   it('forks real git branch worktrees preserving staged and unstaged edits while stripping inherited git env vars', async () => {
     const gitRoot = makeTempDir('dsh-agy-ws-fork-git-')
     const gitBase = makeTempDir('dsh-agy-ws-fork-git-data-')

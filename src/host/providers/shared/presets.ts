@@ -1,29 +1,27 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { errorMessage } from '@host/platform'
-import { SwarmAddCodedError } from '@host/swarm'
-import { lookupOptionalService, type DshAgentPresetsService } from '@host/compat'
+import type { DshProviderToolkit } from '@host/adapter'
+import type { DshAgentPresetsService } from '@host/compat'
 
-export function failBoundary(message: string, cause?: unknown): never {
-  throw cause === undefined
-    ? new SwarmAddCodedError('fork_boundary_unsupported', message)
-    : new SwarmAddCodedError('fork_boundary_unsupported', message, { cause })
+export function failBoundary(toolkit: DshProviderToolkit, message: string, cause?: unknown): never {
+  throw toolkit.createForkBoundaryError(message, cause)
 }
 
-export function tryBoundary<T>(prefix: string, run: () => T): T {
+export function tryBoundary<T>(toolkit: DshProviderToolkit, prefix: string, run: () => T): T {
   try {
     return run()
   } catch (error) {
-    failBoundary(`${prefix}: ${errorMessage(error)}`, error)
+    failBoundary(toolkit, `${prefix}: ${toolkit.errorMessage(error)}`, error)
   }
 }
 
 export function captureAgentPreset(
+  toolkit: DshProviderToolkit,
   agentPresets: DshAgentPresetsService | undefined,
   delegatingParent: Agent,
 ): string | undefined {
   if (agentPresets === undefined) return undefined
-  const composedPreset = tryBoundary('cannot inspect parent agent preset', () =>
+  const composedPreset = tryBoundary(toolkit, 'cannot inspect parent agent preset', () =>
     agentPresets.composedPreset?.(delegatingParent.ctx),
   )
   const headerPreset =
@@ -32,11 +30,13 @@ export function captureAgentPreset(
     undefined
   if (composedPreset === undefined && headerPreset !== undefined) {
     failBoundary(
+      toolkit,
       `parent agent preset ${JSON.stringify(headerPreset)} is not actively composed for delegation`,
     )
   }
   if (composedPreset !== undefined && typeof agentPresets.composeFrom !== 'function') {
     failBoundary(
+      toolkit,
       `agentPresets service cannot compose parent preset ${JSON.stringify(composedPreset)} onto seeded child`,
     )
   }
@@ -44,6 +44,7 @@ export function captureAgentPreset(
 }
 
 export function applyAgentPreset(
+  toolkit: DshProviderToolkit,
   childCtx: Context,
   delegatingParent: Agent,
   agentPreset: string | undefined,
@@ -51,14 +52,19 @@ export function applyAgentPreset(
 ): void {
   if (agentPreset === undefined || agentPresets === undefined) return
   if (typeof agentPresets.composeFrom !== 'function') {
-    failBoundary(`cannot compose agent preset ${JSON.stringify(agentPreset)} onto seeded child`)
+    failBoundary(
+      toolkit,
+      `cannot compose agent preset ${JSON.stringify(agentPreset)} onto seeded child`,
+    )
   }
   const composedResult = tryBoundary(
+    toolkit,
     `failed to compose agent preset ${JSON.stringify(agentPreset)} onto seeded child`,
     () => agentPresets.composeFrom!(childCtx, delegatingParent.ctx),
   )
   if (composedResult !== undefined && composedResult !== agentPreset) {
     failBoundary(
+      toolkit,
       `child agent preset ${JSON.stringify(composedResult)} did not match parent preset ${JSON.stringify(agentPreset)}`,
     )
   }
@@ -66,6 +72,7 @@ export function applyAgentPreset(
     const verifiedPreset = agentPresets.composedPreset(childCtx)
     if (verifiedPreset !== agentPreset) {
       failBoundary(
+        toolkit,
         `child agent preset verification failed: expected ${JSON.stringify(agentPreset)}, got ${JSON.stringify(verifiedPreset)}`,
       )
     }
@@ -73,13 +80,14 @@ export function applyAgentPreset(
 }
 
 function lookupAgentPresets(
+  toolkit: DshProviderToolkit,
   childCtx: Context,
   referenceParentCtx: Context,
   hostCtx: Context,
 ): DshAgentPresetsService | undefined {
   return (
-    lookupOptionalService(childCtx, 'agentPresets', hostCtx) ??
-    lookupOptionalService(referenceParentCtx, 'agentPresets', hostCtx)
+    toolkit.lookupOptionalService(childCtx, 'agentPresets', hostCtx) ??
+    toolkit.lookupOptionalService(referenceParentCtx, 'agentPresets', hostCtx)
   )
 }
 
@@ -111,6 +119,7 @@ async function mountDefaultPreset(
 }
 
 async function mountResumedPresetWithFallback(
+  toolkit: DshProviderToolkit,
   agentPresets: DshAgentPresetsService,
   childCtx: Context,
   recordedPreset: string | undefined,
@@ -124,20 +133,28 @@ async function mountResumedPresetWithFallback(
       await mountDefaultPreset(agentPresets, childCtx)
     } catch (fallbackError) {
       throw new Error(
-        `cannot bind preset ${JSON.stringify(recordedPreset)} (${errorMessage(recordedFailure)}) or default (${errorMessage(fallbackError)})`,
+        `cannot bind preset ${JSON.stringify(recordedPreset)} (${toolkit.errorMessage(recordedFailure)}) or default (${toolkit.errorMessage(fallbackError)})`,
         { cause: fallbackError },
       )
     }
   }
 }
 
-export async function composeResumedAgentPreset(input: {
-  readonly childCtx: Context
-  readonly childAgent: Agent
-  readonly referenceParent: Agent
-  readonly hostCtx: Context
-}): Promise<void> {
-  const agentPresets = lookupAgentPresets(input.childCtx, input.referenceParent.ctx, input.hostCtx)
+export async function composeResumedAgentPreset(
+  toolkit: DshProviderToolkit,
+  input: {
+    readonly childCtx: Context
+    readonly childAgent: Agent
+    readonly referenceParent: Agent
+    readonly hostCtx: Context
+  },
+): Promise<void> {
+  const agentPresets = lookupAgentPresets(
+    toolkit,
+    input.childCtx,
+    input.referenceParent.ctx,
+    input.hostCtx,
+  )
   if (agentPresets === undefined) return
   if (agentPresets.composedPreset?.(input.childCtx) !== undefined) return
 
@@ -164,7 +181,7 @@ export async function composeResumedAgentPreset(input: {
   }
 
   if (typeof agentPresets.mount === 'function') {
-    await mountResumedPresetWithFallback(agentPresets, input.childCtx, recordedPreset)
+    await mountResumedPresetWithFallback(toolkit, agentPresets, input.childCtx, recordedPreset)
     return
   }
 

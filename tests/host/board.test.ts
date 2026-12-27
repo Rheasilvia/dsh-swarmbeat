@@ -69,6 +69,23 @@ afterEach(() => {
 })
 
 describe('board package', () => {
+  it('publishes receipt changes after a failed wake is retried without another post', async () => {
+    const { board } = setupBoard()
+    const { seq } = await board.append({ agent: 'coordinator', text: '@alpha check the copy' })
+    const observed: string[] = []
+    const unsubscribe = board.onChange(() => {
+      const entry = board.deliveryDetail(seq).recipients[0]!
+      observed.push(`${entry.status} ${entry.read_status}`)
+    })
+    for (const status of ['failed', 'queued', 'admitted'] as const) {
+      board.recordDeliveryOutcome({ seq, recipient: 'alpha', status, path: 'wake' })
+    }
+    unsubscribe()
+    expect(board.head).toBe(seq)
+    expect(observed).toEqual(['failed unread', 'queued unread', 'admitted unread'])
+    board.close()
+  })
+
   it('appends ordered durable records and omits persisted mentions/via_channel on disk', async () => {
     const { board, dir } = setupBoard()
     const first = await board.append({ agent: 'coordinator', text: '@alpha one' })

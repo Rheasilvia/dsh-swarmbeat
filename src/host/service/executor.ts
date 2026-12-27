@@ -30,6 +30,7 @@ export function createSessionExecutorService(
   if (ports === null) {
     return {
       available: false,
+      storeState: () => 'unavailable_capability',
       lookup: (a) => ({ rev: 0, createdAt: a.session.header.createdAt, ...EMPTY }),
       prepareRoot: async () => undefined,
       getForSession: async () => ({ ok: false, status: 503 }),
@@ -45,6 +46,10 @@ export function createSessionExecutorService(
   const pending = new WeakMap<Session, string | null>()
   const needsFlush = new WeakSet<Session>()
   const completing = new WeakMap<Session, Promise<void>>()
+  const serviceAbort = new AbortController()
+
+  const combineSignal = (signal?: AbortSignal): AbortSignal =>
+    signal === undefined ? serviceAbort.signal : AbortSignal.any([serviceAbort.signal, signal])
 
   const awaitWithSignal = (task: Promise<void>, signal?: AbortSignal): Promise<void> => {
     if (!signal) return task
@@ -166,11 +171,12 @@ export function createSessionExecutorService(
 
   const runAction = async (
     sessionId: string,
-    signal: AbortSignal | undefined,
+    callerSignal: AbortSignal | undefined,
     writeInput?: SaveSessionExecutorInput,
   ): Promise<SessionExecutorOutcome> => {
     attachListeners()
-    if (!isAvailable()) return { ok: false, status: 503 }
+    if (disposed || !isAvailable()) return { ok: false, status: 503 }
+    const signal = combineSignal(callerSignal)
     try {
       const resolved = await resolveReadyRoot(sessionId, signal)
       if (!resolved.ok) return resolved
@@ -226,12 +232,18 @@ export function createSessionExecutorService(
       attachListeners()
       return isAvailable()
     },
+    storeState: () => {
+      attachListeners()
+      if (!isAvailable()) return 'unavailable_capability'
+      return ports.getStoreState?.() ?? 'ready'
+    },
     lookup,
     prepareRoot,
     getForSession: (sessionId, signal) => runAction(sessionId, signal),
     saveForSession: (input, signal) => runAction(input.sessionId, signal, input),
     dispose: () => {
       disposed = true
+      serviceAbort.abort(new Error('SwarmBeat session executor scope disposed'))
       offSession?.()
       offAgent?.()
       offSession = null

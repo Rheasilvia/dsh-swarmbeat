@@ -1,0 +1,1022 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { NATIVE_MEMBER_KEYS } from '@shared'
+import {
+  Board,
+  inspectPersistedSwarmMemberBySession,
+  inspectPersistedSwarmStatus,
+  isBoardStorageError,
+} from '@host/board'
+import {
+  BOARD_MIGRATION_DIR,
+  BOARD_MIGRATION_JOURNAL_REL,
+  BOARD_MIGRATION_LATEST_BACKUP_REL,
+  BoardWriterLease,
+  DEFAULT_BOARD_FORMAT_READERS,
+  hasPersistedBoardData,
+  migrateBoardUnderLease,
+  type BoardFormatConverter,
+  type BoardFormatPolicy,
+  type BoardMigrationFaultHooks,
+  type loadValidatedBoardMetadata,
+} from '@host/persistence'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'swarmbeat-mig-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function snapshotDirBytes(dir: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (current: string, prefix: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      const full = join(current, entry.name)
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(full, rel)
+      else if (entry.isFile()) out[rel] = readFileSync(full).toString('base64')
+    }
+  }
+  if (existsSync(dir)) walk(dir, '')
+  return out
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('Board format detection and storage migration', () => {
+  it('detects unknown future board format v99 before normal validation across all read/write paths without mutating bytes', () => {
+    const dirWithMembers = makeTempDir('swarmbeat-v99-full-')
+    const runtimeV99 = JSON.stringify(
+      {
+        format_version: 99,
+        swarm_id: 'future-board',
+        created_at: '2026-12-27T00:00:00.000Z',
+        finished: false,
+        future_only_section: { topology: 'mesh-v99', secret: 'SECRET_V99_DATA' },
+        members: {
+          coordinator: { status: 'waiting', future_field: true },
+          alpha: { status: 'waiting', dsh_session_id: 'sess-alpha-v99' },
+        },
+      },
+      null,
+      2,
+    )
+    const membersV99 = JSON.stringify(
+      {
+        title: 'Future Board',
+        members: {
+          coordinator: {
+            conversation_id: 'sess-coord-v99',
+            model: 'm1',
+            role: 'coordinator',
+            wake_mode: 'mentions',
+            wait_since: 0,
+            last_read_seq: 0,
+            last_nudged_seq: 0,
+            last_park_blocked_seq: 0,
+            killed: false,
+            added_by: null,
+            channels: [],
+            desired_state: '',
+            desired_model: '',
+            applied_model: 'm1',
+            phase: 'waiting',
+          },
+          alpha: {
+            conversation_id: 'sess-alpha-v99',
+            model: 'm1',
+            role: 'worker',
+            wake_mode: 'mentions',
+            wait_since: 0,
+            last_read_seq: 0,
+            last_nudged_seq: 0,
+            last_park_blocked_seq: 0,
+            killed: false,
+            added_by: 'coordinator',
+            channels: [],
+            desired_state: '',
+            desired_model: '',
+            applied_model: 'm1',
+            phase: 'waiting',
+          },
+        },
+      },
+      null,
+      2,
+    )
+    writeFileSync(join(dirWithMembers, 'runtime.json'), runtimeV99, 'utf8')
+    writeFileSync(join(dirWithMembers, 'members.json'), membersV99, 'utf8')
+    const beforeFull = snapshotDirBytes(dirWithMembers)
+
+    expect(hasPersistedBoardData(dirWithMembers)).toBe(true)
+    const statusFull = inspectPersistedSwarmStatus(dirWithMembers)
+    expect(statusFull.status).toBe('corrupt')
+    expect(statusFull.diagnostic?.code).toBe('unsupported_format')
+
+    let resumeErr: unknown
+    try {
+      inspectPersistedSwarmMemberBySession(dirWithMembers, 'sess-alpha-v99')
+    } catch (error) {
+      resumeErr = error
+    }
+    expect(isBoardStorageError(resumeErr)).toBe(true)
+    expect(isBoardStorageError(resumeErr) && resumeErr.diagnostic.code).toBe('unsupported_format')
+    expect((resumeErr as Error).message).not.toContain(dirWithMembers)
+    expect((resumeErr as Error).message).not.toContain('SECRET_V99_DATA')
+
+    let readOnlyErr: unknown
+    try {
+      new Board({ dir: dirWithMembers, swarmId: 'future-board', readOnly: true })
+    } catch (error) {
+      readOnlyErr = error
+    }
+    expect(isBoardStorageError(readOnlyErr) && readOnlyErr.diagnostic.code).toBe(
+      'unsupported_format',
+    )
+
+    let writableErr: unknown
+    try {
+      new Board({ dir: dirWithMembers, swarmId: 'future-board', workspaceRoot: dirWithMembers })
+    } catch (error) {
+      writableErr = error
+    }
+    expect(isBoardStorageError(writableErr) && writableErr.diagnostic.code).toBe(
+      'unsupported_format',
+    )
+    expect(snapshotDirBytes(dirWithMembers)).toEqual(beforeFull)
+
+    const dirRuntimeOnly = makeTempDir('swarmbeat-v99-runtime-only-')
+    const runtimeOnlyV99 = JSON.stringify({
+      format_version: 99,
+      swarm_id: 'future-runtime-only',
+      next_gen_roster: ['coordinator'],
+    })
+    writeFileSync(join(dirRuntimeOnly, 'runtime.json'), runtimeOnlyV99, 'utf8')
+    const beforeRuntimeOnly = snapshotDirBytes(dirRuntimeOnly)
+
+    expect(hasPersistedBoardData(dirRuntimeOnly)).toBe(true)
+    const statusRuntimeOnly = inspectPersistedSwarmStatus(dirRuntimeOnly)
+    expect(statusRuntimeOnly.status).toBe('corrupt')
+    expect(statusRuntimeOnly.diagnostic?.code).toBe('unsupported_format')
+    expect(snapshotDirBytes(dirRuntimeOnly)).toEqual(beforeRuntimeOnly)
+  })
+
+  it('preserves 15-field members.json and omitted-version, v1, and conditional v2 runtime.json compatibility', () => {
+    const dirOmitted = makeTempDir('swarmbeat-v1-omitted-')
+    const ws = makeTempDir('swarmbeat-ws-')
+    mkdirSync(ws, { recursive: true })
+    const b1 = new Board({ dir: dirOmitted, swarmId: 'v1-omitted', workspaceRoot: ws })
+    b1.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    b1.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+    b1.close()
+
+    const rt1 = JSON.parse(readFileSync(join(dirOmitted, 'runtime.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    expect(rt1['format_version']).toBeUndefined()
+    const mem1 = JSON.parse(readFileSync(join(dirOmitted, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(Object.keys(mem1.members['alpha']!).sort()).toEqual([...NATIVE_MEMBER_KEYS].sort())
+
+    writeFileSync(
+      join(dirOmitted, 'runtime.json'),
+      JSON.stringify({ format_version: 1, ...rt1 }, null, 2),
+      'utf8',
+    )
+    expect(inspectPersistedSwarmStatus(dirOmitted)).toEqual({ status: 'unfinished' })
+    const roV1 = new Board({ dir: dirOmitted, swarmId: 'v1-omitted', readOnly: true })
+    expect(roV1.member('alpha')?.role).toBe('worker')
+    roV1.close()
+
+    const dirV2 = makeTempDir('swarmbeat-v2-')
+    const b2 = new Board({ dir: dirV2, swarmId: 'v2-board', workspaceRoot: ws })
+    b2.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    b2.addMember({
+      name: 'reviewer',
+      role: 'worker',
+      duty: 'verifier',
+      public_role: 'verifier',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    b2.close()
+    const rt2 = JSON.parse(readFileSync(join(dirV2, 'runtime.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    expect(rt2['format_version']).toBe(2)
+    expect(inspectPersistedSwarmStatus(dirV2)).toEqual({ status: 'unfinished' })
+  })
+
+  function seedRichV1Board(dir: string, ws: string, swarmId = 'rich-v1') {
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'artifact.html'), '<h1>hello stage artifact</h1>\n', 'utf8')
+    const board = new Board({ dir, swarmId, workspaceRoot: ws })
+    board.setTitle('Rich V1 Swarm')
+    board.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'root-sess',
+      dsh_session_id: 'root-sess',
+      status: 'waiting',
+    })
+    board.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'alpha-sess',
+      dsh_session_id: 'alpha-sess',
+      status: 'waiting',
+    })
+    board.tasks.createThread('coordinator', { id: 'th-1', title: 'Core' })
+    board.tasks.createTask('coordinator', {
+      id: 't-1',
+      thread_id: 'th-1',
+      title: 'Deliver artifact',
+      owner: 'alpha',
+    })
+    return board
+  }
+
+  function makeV1ToV2Converter(
+    options: {
+      readonly addExtraFile?: boolean
+      readonly corruptTarget?:
+        'identity' | 'board_seq' | 'event_seq' | 'tasks' | 'receipts' | 'lifecycle' | 'stage_ref'
+    } = {},
+  ): BoardFormatConverter {
+    const affectedFiles = options.addExtraFile
+      ? (['members.json', 'runtime.json', 'swarm_view/view.json'] as const)
+      : (['members.json', 'runtime.json'] as const)
+    return {
+      fromVersion: 1,
+      toVersion: 2,
+      affectedFiles:
+        options.corruptTarget === 'board_seq'
+          ? ['runtime.json', 'board.jsonl']
+          : options.corruptTarget === 'event_seq'
+            ? ['runtime.json', 'events.jsonl']
+            : options.corruptTarget === 'tasks'
+              ? ['runtime.json', 'tasks.json']
+              : options.corruptTarget === 'receipts'
+                ? ['runtime.json', 'receipts.jsonl']
+                : options.corruptTarget === 'stage_ref'
+                  ? ['runtime.json', 'stage.json']
+                  : affectedFiles,
+      convert: ({ files }) => {
+        const members = JSON.parse(files['members.json']!.toString('utf8')) as {
+          title: string
+          members: Record<string, Record<string, unknown>>
+        }
+        const runtime = JSON.parse(files['runtime.json']!.toString('utf8')) as {
+          format_version?: number
+          finished: boolean
+          lifecycle?: Record<string, unknown>
+          members: Record<string, Record<string, unknown>>
+        }
+        const nextRuntimeMembers: Record<string, Record<string, unknown>> = {}
+        for (const [name, nat] of Object.entries(members.members)) {
+          const prevRt = runtime.members[name] ?? {}
+          nextRuntimeMembers[name] = {
+            ...prevRt,
+            public_role: nat['role'] === 'coordinator' ? 'coordinator' : String(nat['role']),
+          }
+        }
+        if (options.corruptTarget === 'identity') {
+          delete nextRuntimeMembers['alpha']?.['public_role']
+        }
+        const nextRuntime = {
+          ...runtime,
+          format_version: 2,
+          ...(options.corruptTarget === 'lifecycle'
+            ? { finished: true, lifecycle: { event_seq: 999, board_seq: 999, done_seq: 999 } }
+            : {}),
+          members: nextRuntimeMembers,
+        }
+        const out: Record<string, Buffer | null> = {
+          'members.json': Buffer.from(`${JSON.stringify(members, null, 2)}\n`, 'utf8'),
+          'runtime.json': Buffer.from(`${JSON.stringify(nextRuntime, null, 2)}\n`, 'utf8'),
+        }
+        if (options.addExtraFile) {
+          out['swarm_view/view.json'] = Buffer.from(
+            `${JSON.stringify(
+              {
+                summary: 'Migrated overview',
+                workstreams: [],
+                milestones: [],
+              },
+              null,
+              2,
+            )}\n`,
+            'utf8',
+          )
+        }
+        if (options.corruptTarget === 'board_seq') {
+          out['board.jsonl'] = Buffer.from(
+            '{"seq":5,"agent":"coordinator","text":"gap","time":"2026-12-27T00:00:00.000Z"}\n{"seq":2,"agent":"coordinator","text":"out-of-order","time":"2026-12-27T00:00:00.000Z"}\n',
+            'utf8',
+          )
+        }
+        if (options.corruptTarget === 'event_seq') {
+          out['events.jsonl'] = Buffer.from(
+            '{"event_seq":5,"board_seq":1,"cut_phase":"between_posts","time":"2026-12-27T00:00:00.000Z","actor":"coordinator","type":"bad","data":{}}\n{"event_seq":2,"board_seq":1,"cut_phase":"between_posts","time":"2026-12-27T00:00:00.000Z","actor":"coordinator","type":"bad2","data":{}}\n',
+            'utf8',
+          )
+        }
+        if (options.corruptTarget === 'tasks') {
+          const tasks = JSON.parse(files['tasks.json']!.toString('utf8')) as {
+            swarmId: string
+          }
+          out['tasks.json'] = Buffer.from(
+            JSON.stringify({ ...tasks, swarmId: 'wrong-swarm' }),
+            'utf8',
+          )
+        }
+        if (options.corruptTarget === 'receipts') {
+          out['receipts.jsonl'] = Buffer.from('{not valid json\n', 'utf8')
+        }
+        if (options.corruptTarget === 'stage_ref') {
+          out['stage.json'] = Buffer.from(
+            JSON.stringify({ version: 1, stageVersion: 1, artifacts: [] }),
+            'utf8',
+          )
+        }
+        return out
+      },
+    }
+  }
+
+  function buildPolicy(options: {
+    readonly readable?: readonly number[]
+    readonly compatible?: readonly number[]
+    readonly converters?: readonly BoardFormatConverter[]
+    readonly extraReaders?: ReadonlyMap<number, (typeof DEFAULT_BOARD_FORMAT_READERS)[number]>
+  }): BoardFormatPolicy {
+    const readers = new Map(DEFAULT_BOARD_FORMAT_READERS.map((r) => [r.version, r]))
+    for (const [ver, reader] of options.extraReaders ?? []) readers.set(ver, reader)
+    return {
+      readableVersions: new Set(options.readable ?? [1, 2]),
+      compatibleVersions: new Set(options.compatible ?? [2]),
+      readers,
+      converters: options.converters ?? [],
+    }
+  }
+
+  it('interprets supported older v1 format strictly in memory on read-only paths and converts only on first writable mount under the lease', async () => {
+    const dir = makeTempDir('swarmbeat-ro-vs-rw-')
+    const ws = makeTempDir('swarmbeat-ro-ws-')
+    const board = seedRichV1Board(dir, ws)
+    const brief = await board.append({ agent: 'coordinator', text: '@alpha deliver artifact' })
+    board.recordDeliveryOutcome({ seq: brief.seq, recipient: 'alpha', status: 'admitted' })
+    board.close()
+
+    const policy = buildPolicy({
+      readable: [1, 2],
+      compatible: [2],
+      converters: [makeV1ToV2Converter({ addExtraFile: true })],
+    })
+    const before = snapshotDirBytes(dir)
+
+    expect(inspectPersistedSwarmStatus(dir, policy)).toEqual({ status: 'unfinished' })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'alpha-sess', policy)?.name).toBe('alpha')
+    const ro = new Board({ dir, swarmId: 'rich-v1', readOnly: true, formatPolicy: policy })
+    expect(ro.member('alpha')?.role).toBe('worker')
+    expect(ro.posts()).toHaveLength(1)
+    ro.close()
+
+    expect(snapshotDirBytes(dir)).toEqual(before)
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR))).toBe(false)
+
+    const externalLease = BoardWriterLease.acquire(dir)
+    try {
+      expect(
+        () => new Board({ dir, swarmId: 'rich-v1', workspaceRoot: ws, formatPolicy: policy }),
+      ).toThrow(/locked/i)
+      expect(existsSync(join(dir, BOARD_MIGRATION_DIR))).toBe(false)
+    } finally {
+      externalLease.release()
+    }
+
+    const invalidated: string[] = []
+    const rw = new Board({
+      dir,
+      swarmId: 'rich-v1',
+      workspaceRoot: ws,
+      formatPolicy: policy,
+      onMigrationInvalidated: (d) => invalidated.push(d),
+    })
+    expect(rw.member('alpha')?.public_role).toBe('worker')
+    expect(rw.posts()).toHaveLength(1)
+    expect(rw.tasks.getTask('t-1')?.title).toBe('Deliver artifact')
+    rw.close()
+
+    expect(invalidated).toEqual([dir])
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(false)
+    expect(existsSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL))).toBe(true)
+    const rtAfter = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as {
+      format_version: number
+    }
+    expect(rtAfter.format_version).toBe(2)
+
+    const latestBeforeNoop = readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8')
+    const noop = new Board({ dir, swarmId: 'rich-v1', workspaceRoot: ws, formatPolicy: policy })
+    noop.close()
+    expect(readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8')).toBe(
+      latestBeforeNoop,
+    )
+  })
+
+  it('aborts before replacement on backup failure or target validation failure across identities, sequences, tasks, receipts, lifecycle, and stage refs', async () => {
+    const failureModes = [
+      'backup',
+      'identity',
+      'board_seq',
+      'event_seq',
+      'tasks',
+      'receipts',
+      'lifecycle',
+      'stage_ref',
+    ] as const
+
+    for (const mode of failureModes) {
+      const dir = makeTempDir(`swarmbeat-fail-${mode}-`)
+      const ws = makeTempDir(`swarmbeat-fail-ws-${mode}-`)
+      const board = seedRichV1Board(dir, ws, `swarm-${mode}`)
+      const post = await board.append({ agent: 'coordinator', text: '@alpha produce file' })
+      board.recordDeliveryOutcome({ seq: post.seq, recipient: 'alpha', status: 'queued' })
+      const staged = board.upsertStageArtifact({
+        member: 'alpha',
+        workspaceMode: 'inherit',
+        dedupeKey: 'artifact.html',
+        target: 'artifact.html',
+        kind: 'html',
+        seq: post.seq,
+        title: 'Artifact',
+        source: 'publish',
+      })
+      board.tasks.recordSubmission('alpha', {
+        task_id: 't-1',
+        seq: post.seq,
+        evidence: [{ artifact_id: staged.artifact.id, seq: post.seq }],
+      })
+      board.close()
+
+      const liveFilesBefore = Object.fromEntries(
+        Object.entries(snapshotDirBytes(dir)).filter(([k]) => !k.startsWith('.migration/')),
+      )
+      const policy = buildPolicy({
+        readable: [1, 2],
+        compatible: [2],
+        converters: [makeV1ToV2Converter(mode === 'backup' ? {} : { corruptTarget: mode })],
+      })
+      const faultHooks: BoardMigrationFaultHooks | undefined =
+        mode === 'backup'
+          ? {
+              onBeforeBackupFile: (name) => {
+                if (name === 'runtime.json') throw new Error('simulated disk full on backup')
+              },
+            }
+          : undefined
+
+      const lease = BoardWriterLease.acquire(dir)
+      try {
+        expect(
+          () =>
+            migrateBoardUnderLease({
+              dir,
+              swarmId: `swarm-${mode}`,
+              lease,
+              policy,
+              ...(faultHooks !== undefined ? { faultHooks } : {}),
+            }),
+          `mode=${mode}`,
+        ).toThrow()
+      } finally {
+        lease.release()
+      }
+
+      const liveFilesAfter = Object.fromEntries(
+        Object.entries(snapshotDirBytes(dir)).filter(([k]) => !k.startsWith('.migration/')),
+      )
+      expect(liveFilesAfter, mode).toEqual(liveFilesBefore)
+      expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), mode).toBe(false)
+      expect(existsSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL)), mode).toBe(false)
+      expect(readdirSync(join(dir, BOARD_MIGRATION_DIR, 'runs')).length, mode).toBe(1)
+    }
+  })
+
+  it('blocks mixed-generation reads and recovers idempotently on crash at every replacement step (both finish and restore paths)', async () => {
+    const crashPoints = ['after_journal', 'replace_0', 'replace_1', 'before_commit'] as const
+
+    for (const crashPoint of crashPoints) {
+      const dir = makeTempDir(`swarmbeat-crash-${crashPoint}-`)
+      const ws = makeTempDir(`swarmbeat-crash-ws-${crashPoint}-`)
+      const board = seedRichV1Board(dir, ws, `crash-${crashPoint}`)
+      const brief = await board.append({ agent: 'coordinator', text: '@alpha brief' })
+      board.recordDeliveryOutcome({ seq: brief.seq, recipient: 'alpha', status: 'admitted' })
+      board.close()
+
+      const policy = buildPolicy({
+        readable: [1, 2],
+        compatible: [2],
+        converters: [makeV1ToV2Converter({ addExtraFile: true })],
+      })
+
+      const faultHooks: BoardMigrationFaultHooks = {
+        onAfterWriteJournal: () => {
+          if (crashPoint === 'after_journal') throw new Error('simulated crash after journal')
+        },
+        onAfterReplaceFile: (_file, index) => {
+          if (crashPoint === 'replace_0' && index === 0) throw new Error('crash after file 0')
+          if (crashPoint === 'replace_1' && index === 1) throw new Error('crash after file 1')
+        },
+        onBeforeCommit: () => {
+          if (crashPoint === 'before_commit') throw new Error('crash before commit')
+        },
+      }
+
+      const firstLease = BoardWriterLease.acquire(dir)
+      try {
+        expect(() =>
+          migrateBoardUnderLease({
+            dir,
+            swarmId: `crash-${crashPoint}`,
+            lease: firstLease,
+            policy,
+            faultHooks,
+          }),
+        ).toThrow(/crash/i)
+      } finally {
+        firstLease.release()
+      }
+
+      expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), crashPoint).toBe(true)
+      const snapWhileInterrupted = snapshotDirBytes(dir)
+      const statusInterrupted = inspectPersistedSwarmStatus(dir, policy)
+      expect(statusInterrupted.status, crashPoint).toBe('corrupt')
+      expect(statusInterrupted.diagnostic?.code, crashPoint).toBe('migration_incomplete')
+      expect(() => inspectPersistedSwarmMemberBySession(dir, 'alpha-sess', policy)).toThrow()
+      expect(
+        () =>
+          new Board({ dir, swarmId: `crash-${crashPoint}`, readOnly: true, formatPolicy: policy }),
+      ).toThrow()
+      expect(snapshotDirBytes(dir), crashPoint).toEqual(snapWhileInterrupted)
+
+      const secondLease = BoardWriterLease.acquire(dir)
+      try {
+        expect(() =>
+          migrateBoardUnderLease({
+            dir,
+            swarmId: `crash-${crashPoint}`,
+            lease: secondLease,
+            policy,
+            faultHooks: {
+              onAfterReplaceFile: (_file, index) => {
+                if (index === 0) throw new Error('simulated crash during recovery')
+              },
+            },
+          }),
+        ).toThrow(/crash during recovery/i)
+      } finally {
+        secondLease.release()
+      }
+      expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), crashPoint).toBe(true)
+
+      const recovered = new Board({
+        dir,
+        swarmId: `crash-${crashPoint}`,
+        workspaceRoot: ws,
+        formatPolicy: policy,
+      })
+      expect(recovered.posts()).toHaveLength(1)
+      expect(recovered.deliveryDetail(brief.seq).recipients[0]?.status).toBe('admitted')
+      expect(recovered.tasks.snapshot().tasks).toHaveLength(1)
+      expect(recovered.events.all().filter((e) => e.type === 'task_created')).toHaveLength(1)
+      recovered.close()
+      expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), crashPoint).toBe(false)
+    }
+
+    const restoreDir = makeTempDir('swarmbeat-restore-path-')
+    const restoreWs = makeTempDir('swarmbeat-restore-ws-')
+    const restoreBoard = seedRichV1Board(restoreDir, restoreWs, 'restore-board')
+    await restoreBoard.append({ agent: 'coordinator', text: '@alpha keep original' })
+    restoreBoard.close()
+    const origLive = Object.fromEntries(
+      Object.entries(snapshotDirBytes(restoreDir)).filter(([k]) => !k.startsWith('.migration/')),
+    )
+    expect(existsSync(join(restoreDir, 'swarm_view', 'view.json'))).toBe(false)
+
+    const policyV2 = buildPolicy({
+      readable: [1, 2],
+      compatible: [2],
+      converters: [makeV1ToV2Converter({ addExtraFile: true })],
+    })
+    const l1 = BoardWriterLease.acquire(restoreDir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          dir: restoreDir,
+          swarmId: 'restore-board',
+          lease: l1,
+          policy: policyV2,
+          faultHooks: {
+            onAfterReplaceFile: (_file, idx) => {
+              if (idx === 2) throw new Error('crash after creating view.json')
+            },
+          },
+        }),
+      ).toThrow()
+    } finally {
+      l1.release()
+    }
+    expect(existsSync(join(restoreDir, 'swarm_view', 'view.json'))).toBe(true)
+
+    const journal = JSON.parse(
+      readFileSync(join(restoreDir, BOARD_MIGRATION_JOURNAL_REL), 'utf8'),
+    ) as { stagedDir: string; migrationId: string }
+    writeFileSync(
+      join(restoreDir, BOARD_MIGRATION_DIR, journal.stagedDir, 'runtime.json'),
+      '{corrupt-staged',
+      'utf8',
+    )
+
+    const compatibleV1Policy = buildPolicy({ readable: [1, 2], compatible: [1, 2] })
+    const restoredBoard = new Board({
+      dir: restoreDir,
+      swarmId: 'restore-board',
+      workspaceRoot: restoreWs,
+      recoverOnMount: false,
+      formatPolicy: compatibleV1Policy,
+    })
+    restoredBoard.close()
+
+    const restoredLive = Object.fromEntries(
+      Object.entries(snapshotDirBytes(restoreDir)).filter(([k]) => !k.startsWith('.migration/')),
+    )
+    expect(restoredLive).toEqual(origLive)
+    expect(existsSync(join(restoreDir, 'swarm_view', 'view.json'))).toBe(false)
+    expect(existsSync(join(restoreDir, BOARD_MIGRATION_JOURNAL_REL))).toBe(false)
+    expect(existsSync(join(restoreDir, BOARD_MIGRATION_DIR, 'runs', journal.migrationId))).toBe(
+      true,
+    )
+  })
+
+  it.each([
+    'board identity',
+    'migration identity',
+    'file list',
+    'later runtime',
+    'later roster',
+  ] as const)('preserves the entire interrupted migration on a mismatched %s', (change) => {
+    const dir = makeTempDir()
+    const swarmId = 'interrupted'
+    seedRichV1Board(dir, makeTempDir(), swarmId).close()
+    const policy = buildPolicy({ converters: [makeV1ToV2Converter()] })
+    const lease = BoardWriterLease.acquire(dir)
+    try {
+      const run = { dir, swarmId, lease, policy }
+      expect(() =>
+        migrateBoardUnderLease({
+          ...run,
+          faultHooks: {
+            onAfterWriteJournal: () => {
+              throw new Error('halt after journal')
+            },
+          },
+        }),
+      ).toThrow('halt after journal')
+      const edit = (file: string, fields: Record<string, unknown>) => {
+        const path = join(dir, file)
+        const original = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+        writeFileSync(path, JSON.stringify({ ...original, ...fields }))
+      }
+      if (change === 'board identity') edit(BOARD_MIGRATION_JOURNAL_REL, { swarmId: 'other' })
+      if (change === 'file list')
+        edit(BOARD_MIGRATION_JOURNAL_REL, { affectedFiles: ['runtime.json'] })
+      if (change === 'migration identity') {
+        edit(BOARD_MIGRATION_JOURNAL_REL, { migrationId: '1800000000000-12345678' })
+      }
+      if (change === 'later runtime') edit('runtime.json', { format_version: 99 })
+      if (change === 'later roster') edit('members.json', { title: 'Recovered separately' })
+      const before = snapshotDirBytes(dir)
+      expect(() => migrateBoardUnderLease(run)).toThrow(/migration|journal/i)
+      expect(snapshotDirBytes(dir)).toEqual(before)
+    } finally {
+      lease.release()
+    }
+  })
+
+  it('leaves unresolved board recovery material alone when a stale backup pointer names it', () => {
+    const dir = makeTempDir()
+    const workspaceRoot = makeTempDir()
+    const swarmId = 'preserve-runs'
+    seedRichV1Board(dir, workspaceRoot, swarmId).close()
+    const migrationId = '1800000000000-12345678'
+    const backupPath = `runs/${migrationId}`
+    const folder = join(dir, BOARD_MIGRATION_DIR, backupPath)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'failed.json'), '{}')
+    writeFileSync(
+      join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL),
+      JSON.stringify({
+        schemaVersion: 1,
+        migrationId,
+        backupPath,
+        fromVersion: 1,
+        toVersion: 2,
+        completedAt: new Date().toISOString(),
+      }),
+    )
+    const formatPolicy = buildPolicy({ converters: [makeV1ToV2Converter()] })
+    new Board({ dir, swarmId, workspaceRoot, formatPolicy }).close()
+    expect(existsSync(join(folder, 'failed.json'))).toBe(true)
+  })
+
+  it('rotates last verified backup only after next migration succeeds and preserves all failed recovery material', async () => {
+    const dir = makeTempDir('swarmbeat-backup-rotate-')
+    const ws = makeTempDir('swarmbeat-backup-rotate-ws-')
+    const board = seedRichV1Board(dir, ws, 'rotate-board')
+    await board.append({ agent: 'coordinator', text: '@alpha step 1' })
+    board.close()
+
+    const policyV2 = buildPolicy({
+      readable: [1, 2],
+      compatible: [2],
+      converters: [makeV1ToV2Converter()],
+    })
+    const b2 = new Board({
+      dir,
+      swarmId: 'rotate-board',
+      workspaceRoot: ws,
+      formatPolicy: policyV2,
+    })
+    b2.close()
+
+    const latest1 = JSON.parse(
+      readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8'),
+    ) as { migrationId: string; backupPath: string }
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR, latest1.backupPath))).toBe(true)
+
+    const noop = new Board({
+      dir,
+      swarmId: 'rotate-board',
+      workspaceRoot: ws,
+      formatPolicy: policyV2,
+    })
+    noop.close()
+    expect(JSON.parse(readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8'))).toEqual(
+      latest1,
+    )
+
+    const v3Reader = {
+      version: 3,
+      readMetadata: (input: Parameters<typeof loadValidatedBoardMetadata>[0]) => {
+        const rawRt = JSON.parse(readFileSync(input.runtimeFile, 'utf8')) as Record<string, unknown>
+        const rawMem = JSON.parse(readFileSync(input.membersFile, 'utf8')) as {
+          title: string
+          members: Record<string, Record<string, unknown>>
+        }
+        return {
+          roster: rawMem as never,
+          runtime: rawRt as never,
+          existed: true,
+          legacyVerifierNames: new Set<string>(),
+        }
+      },
+    }
+    const v2ToV3Converter: BoardFormatConverter = {
+      fromVersion: 2,
+      toVersion: 3,
+      affectedFiles: ['runtime.json'],
+      convert: ({ files }) => {
+        const rt = JSON.parse(files['runtime.json']!.toString('utf8')) as Record<string, unknown>
+        return {
+          'runtime.json': Buffer.from(
+            `${JSON.stringify({ ...rt, format_version: 3 }, null, 2)}\n`,
+            'utf8',
+          ),
+        }
+      },
+    }
+    const policyV3 = buildPolicy({
+      readable: [1, 2, 3],
+      compatible: [3],
+      converters: [makeV1ToV2Converter(), v2ToV3Converter],
+      extraReaders: new Map([[3, v3Reader]]),
+    })
+
+    const failLease = BoardWriterLease.acquire(dir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          dir,
+          swarmId: 'rotate-board',
+          lease: failLease,
+          policy: policyV3,
+          faultHooks: {
+            onBeforeBackupFile: () => {
+              throw new Error('forced v2->v3 backup failure')
+            },
+          },
+        }),
+      ).toThrow()
+    } finally {
+      failLease.release()
+    }
+
+    expect(JSON.parse(readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8'))).toEqual(
+      latest1,
+    )
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR, latest1.backupPath))).toBe(true)
+    const failedRuns = readdirSync(join(dir, BOARD_MIGRATION_DIR, 'runs'))
+    expect(failedRuns).toHaveLength(1)
+
+    const b3 = new Board({
+      dir,
+      swarmId: 'rotate-board',
+      workspaceRoot: ws,
+      formatPolicy: policyV3,
+    })
+    b3.close()
+    const latest2 = JSON.parse(
+      readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8'),
+    ) as { migrationId: string; backupPath: string }
+    expect(latest2.migrationId).not.toBe(latest1.migrationId)
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR, latest2.backupPath))).toBe(true)
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR, latest1.backupPath))).toBe(false)
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR, 'runs', failedRuns[0]!))).toBe(true)
+  })
+
+  it('cleanly restores an interrupted v1->v2 migration of a v1 board whose runtime.json was originally absent', () => {
+    const dir = makeTempDir('swarmbeat-v1-no-runtime-')
+    writeFileSync(
+      join(dir, 'members.json'),
+      JSON.stringify(
+        {
+          title: 'Members-Only V1 Board',
+          members: {
+            coordinator: {
+              conversation_id: 'root-v1',
+              model: 'm1',
+              role: 'coordinator',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: null,
+              channels: [],
+              desired_state: '',
+              desired_model: '',
+              applied_model: 'm1',
+              phase: 'waiting',
+            },
+            alpha: {
+              conversation_id: 'alpha-v1',
+              model: 'm1',
+              role: 'worker',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: '',
+              applied_model: 'm1',
+              phase: 'waiting',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const origLive = snapshotDirBytes(dir)
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(false)
+
+    const synthRuntimeConverter: BoardFormatConverter = {
+      fromVersion: 1,
+      toVersion: 2,
+      affectedFiles: ['members.json', 'runtime.json'],
+      convert: ({ swarmId, files }) => {
+        const members = JSON.parse(files['members.json']!.toString('utf8')) as {
+          title: string
+          members: Record<string, Record<string, unknown>>
+        }
+        const runtimeMembers: Record<string, Record<string, unknown>> = {}
+        for (const [name, nat] of Object.entries(members.members)) {
+          runtimeMembers[name] = {
+            public_role: nat['role'] === 'coordinator' ? 'coordinator' : String(nat['role']),
+          }
+        }
+        return {
+          'members.json': files['members.json']!,
+          'runtime.json': Buffer.from(
+            `${JSON.stringify(
+              {
+                format_version: 2,
+                swarm_id: swarmId,
+                created_at: '2026-12-27T00:00:00.000Z',
+                finished: false,
+                members: runtimeMembers,
+              },
+              null,
+              2,
+            )}\n`,
+            'utf8',
+          ),
+        }
+      },
+    }
+
+    const policyV2 = buildPolicy({
+      readable: [1, 2],
+      compatible: [2],
+      converters: [synthRuntimeConverter],
+    })
+    const lease1 = BoardWriterLease.acquire(dir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          dir,
+          swarmId: 'v1-no-runtime',
+          lease: lease1,
+          policy: policyV2,
+          faultHooks: {
+            onAfterReplaceFile: (_file, idx) => {
+              if (idx === 1) throw new Error('crash after creating runtime.json')
+            },
+          },
+        }),
+      ).toThrow(/crash after creating runtime\.json/i)
+    } finally {
+      lease1.release()
+    }
+
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(true)
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(true)
+
+    const journal = JSON.parse(readFileSync(join(dir, BOARD_MIGRATION_JOURNAL_REL), 'utf8')) as {
+      stagedDir: string
+    }
+    writeFileSync(
+      join(dir, BOARD_MIGRATION_DIR, journal.stagedDir, 'runtime.json'),
+      '{corrupt-staged',
+      'utf8',
+    )
+
+    const restoreLease = BoardWriterLease.acquire(dir)
+    try {
+      const outcome = migrateBoardUnderLease({
+        dir,
+        swarmId: 'v1-no-runtime',
+        lease: restoreLease,
+        policy: buildPolicy({ readable: [1, 2], compatible: [1, 2] }),
+      })
+      expect(outcome.status).toBe('recovered_restored')
+    } finally {
+      restoreLease.release()
+    }
+
+    expect(existsSync(join(dir, 'runtime.json'))).toBe(false)
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(false)
+    const restoredLive = Object.fromEntries(
+      Object.entries(snapshotDirBytes(dir)).filter(([k]) => !k.startsWith('.migration/')),
+    )
+    expect(restoredLive).toEqual(origLive)
+  })
+})

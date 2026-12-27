@@ -24,7 +24,7 @@ The runner creates its own temporary home, DSH_HOME, agents directory and Review
 
 Require exit code zero, a passing report, the expected CLI and plugin versions, matching archive SHA-256, and all of these observations in order.
 
-1. The plugin switch is on. An ordinary prompt retains the built-in subagent tool. One root `/swarmit` goal (with `/beat` also verified as a deprecated alias) reaches the coordinator before any status bar appears.
+1. The plugin switch is on. An ordinary prompt retains the built-in subagent tool. One root `/swarmit` goal reaches the coordinator before any status bar appears (and `/beat` is retired from registration, slash menus, execution, and reopening per [ADR-0035](../../../docs/adr/0035-swarm-activation-and-session-history.md)).
 2. The commands worker reads #1 and parks. Defaults and the verifier join. Progress #4 leaves the worker waiting (`2 working · 1 waiting` at `#4` in the single `Swarm` session-panel row, with an uncounted `Swarm` island badge). Mention #5 wakes it once with both messages (`3 working` at `#5`).
 3. Check the read-only Board, Graph replay from #5 to highlighted #4, Overview milestones, Members and the worker conversation. The verifier reports to the coordinator, which closes the round at #8. The bar disappears and an ordinary follow-up works.
 4. Disabling removes the command. Enabling restores one suggestion. Restarting the host retains #1–8. The existing stream shows #9 `[reopened]` and the second round reaches #10. After removal and another restart, a new session has its ordinary tools and no command.
@@ -57,6 +57,8 @@ Require a nonzero Desktop CLI result with initialization guidance before startup
 
 ## Supported host matrix and CI boundary
 
-Full release verification exercises the pinned `0.3.x` anchor RC DSH host (`rc3`: `0.3.0-rc.5`) across Linux, macOS and Windows for 6 GUI reports (2 Linux + 2 macOS + 2 Windows), plus 6 Linux non-GUI profile rows (including `sdk-preset`), 12 install-source checks and the `0.2.2-rc.5,0.4.0-rc.1` negative compatibility check matching `engines.dsh: ^0.3.0-rc.1`. Every GUI run requires the session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
+Full release verification exercises both pinned anchor DSH hosts (`rc3`: `0.3.0-rc.5` @ `42235f1263a2` and `rc4`: `0.4.0-rc.1` @ `a27af8b2726e`) across Linux, macOS and Windows for 12 GUI reports (4 Linux + 4 macOS + 4 Windows), plus 12 Linux non-GUI profile rows (including `sdk-preset` on both anchors), 24 install-source checks (pnpm 11 and 12 × 6 sources × 2 anchors), dual-SDK typecheck, and the `0.2.2-rc.5,0.5.0` negative compatibility check plus `0.4.1-rc.1` / `0.4.0-rc.1.preview` runtime-inactive gating matching `engines.dsh: ^0.3.0-rc.1 || ^0.4.0-rc.1`. Every GUI run requires the session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
+
+For local dual-anchor Loader, full Fork suite, execution/filesystem boundary, and in-place `0.3 -> 0.4` upgrade verification (JSONL, SQLite, legacy `v0.3.2` upgrade, Web, and source-built Electron Desktop without reinstalling), run `pnpm exec tsx tests/integration/dual-anchor/run.ts`.
 
 CI keeps verification read-only in [candidate.yml](../../../.github/workflows/candidate.yml) (`permissions: contents: read`, supporting `workflow_dispatch` and `workflow_call`) and isolates npm provenance publishing (`NPM_TOKEN` in the `release` environment if present, otherwise npm OIDC Trusted Publishing) plus official GitHub Release creation in [release.yml](../../../.github/workflows/release.yml) behind the protected `release` deployment environment.

@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2">v0.3.2</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3">v0.3.3</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -11,17 +11,33 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
+> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 执行别名已退役，请改用 `/swarmit`。
 
 ## 版本新特性
 
-**v0.3.2**（[版本记录](docs/releases.zh.md#v032)）
+<details open>
+<summary><strong>v0.3.3 · 一个插件包同时支持 DSH 0.3 和 0.4</strong></summary>
+
+- **原地升级。** 在 DSH 0.3 上安装 SwarmBeat v0.3.3，完全退出后，用原数据目录启动 DSH 0.4。插件会自动选择适配器，恢复未完成的看板，并保留成员的手动暂停状态。
+- **统一用 `/swarmit` 启动或重开协作。** 请把脚本中的 `/beat` 改为 `/swarmit`。能确认归属的历史 `/beat` 命令仍可点击查看原看板。
+- **保留原工作区。** 如果项目副本丢失、Git 工作树断开，或新增权限允许写入分配范围以外的目录，插件会阻止相应成员继续执行。暂不支持远程执行。
+
+[查看 v0.3.3 版本记录](docs/releases.zh.md#v033)
+
+</details>
+
+<details>
+<summary><strong>v0.3.2 · 按根会话配置执行者、按需加载技能与无障碍改进</strong></summary>
 
 - **按根会话配置执行者**：在 `/swarmit settings` 独立设置执行者模型与推理强度（经 `HostIoService` 持久化至 SQLite WAL），协调者保持 DSH 原生选择。
 - **提示词瘦身、独立工具与按需 Skill**：拆分 `swarm_thread` / `swarm_task` 并改用逐工具 JSON Schema，引入按角色作用域注册的按需 Skill（`swarm-ops`、`swarm-worker-ops`、`swarm-narrator-schema`）。
 - **可靠性与无障碍加固**：修复 `narrator` 截断回执清零与观察者工具隔离，明确工作者任务权限报错，客户端看板升级至 WCAG 2.2 AA。
 
-<details open>
+[查看 v0.3.2 版本记录](docs/releases.zh.md#v032)
+
+</details>
+
+<details>
 <summary><strong>v0.3.0：宿主权威任务、显式角色治理、投递回执与全新看板交互（5 张）</strong></summary>
 
 - **概览与治理**（[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：宿主权威任务（`GET /api/agy-swarm/tasks`）配备分段进度条、默认折叠的已完成议题手风琴、「看讨论 (N)」直达消息板聚焦、默认折叠的「叙述者解读」，以及用于三模式停滞监控（`off` / `passive` / 单一目标 `active`）的紧凑页眉「停滞提示」胶囊。
@@ -99,18 +115,27 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 ## 选择 DSH 版本
 
-桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `^0.3.0-rc.1`，推荐从 `0.3.0-rc.5` 开始。
+桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。单个 SwarmBeat 安装包可同时运行于 DSH `0.3` 与 `0.4`，启动时自动选择对应的运行时适配器。
 
-| DSH          | Web  | 已测 Desktop 应用版本 | 查看工作者的位置          |
-| ------------ | ---- | --------------------- | ------------------------- |
-| `0.3.0-rc.5` | 通过 | 0.3.0-rc.5            | 会话面板 → 各成员的活动项 |
+- **声明兼容范围**：`^0.3.0-rc.1 || ^0.4.0-rc.1`。
+- **运行时兼容性**：DSH `0.3` 沿用 `^0.3.0-rc.1` 策略并加载 `0.3` 适配器；DSH `0.4` 仅对 `0.4.0-rc.N`（`N` 为正整数）与正式 `0.4.x` 激活 `0.4` 适配器。`0.4.1-rc.1`、`0.4.0-rc.1.preview` 等版本即使被安装器放行，在运行时仍保持未激活；版本缺失、格式异常或冲突时同样保持未激活。
+- **已验证宿主矩阵**（仅列出实测锚点构建）：
+
+| DSH          | 宿主提交       | Web（`darwin-arm64`） | Desktop（`darwin-arm64`） | 查看工作者的位置          |
+| ------------ | -------------- | --------------------- | ------------------------- | ------------------------- |
+| `0.3.0-rc.5` | `42235f1263a2` | 通过                  | 通过（源码构建）          | 会话面板 → 各成员的活动项 |
+| `0.4.0-rc.1` | `a27af8b2726e` | 通过                  | 通过（源码构建）          | 会话面板 → 各成员的活动项 |
 
 <details>
-<summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
+<summary>验证范围、0.3 → 0.4 原地升级与非 GUI 配置档案（12 组）</summary>
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+本地 macOS（`darwin-arm64`）使用同一份冻结候选包和本机脚本化模型，在两个固定锚点（`0.3.0-rc.5` @ `42235f1263a2` 与 `0.4.0-rc.1` @ `a27af8b2726e`）上通过了 Web、源码构建 Electron Desktop、兼容性门禁、打包冒烟，以及真实双锚点加载器、Fork、OS 执行边界与 `0.3 → 0.4` 原地升级测试。Linux（`linux-x64`）与 Windows（`win32-x64`）跨平台矩阵会在发布前于 GitHub Actions 通过 [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) 执行。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+**从 DSH `0.3` 原地升级至 `0.4`**：先完全退出 DSH `0.3`，保留已安装的 SwarmBeat 插件包和原有数据目录，无需重装即可直接启动 DSH `0.4`。仅升级 DSH 无需转换消息板格式：未完成的消息板会自动恢复、人工暂停状态得以保留，已完成的消息板保持原结束序号直到显式使用 `/swarmit` 重开。如需同时运行 `0.3` 与 `0.4`，必须为两个代际分配独立的 `DSH_HOME` 与独立的解析后消息板目录（仅区分配置档案名仍可能共享数据）。不支持用旧版本软件读取新版存储格式（格式降级）。
+
+升级时请保留每名工作者原有的 `share` 副本或 `branch` 工作树。副本丢失、Git 工作树关联失效或实际可写范围超出分配的工作区时，两代宿主都会保留成员记录并阻止该成员执行。请先恢复原文件和 Git 关联，再重试。旧会话如果同时获得了原项目的写权限，请先检查其授权范围。
+
+`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 与 `0.4.0-rc.1` 通过本地 `darwin-arm64` 安装、核心加载和卸载检查（共 12 组非 GUI 检查；Linux x64 CI 矩阵由 `candidate.yml` 执行）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
 </details>
 
@@ -135,11 +160,11 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.2`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.3`。
 
 ### CLI 安装（Web 与 Desktop）
 
-通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.5`）和 pnpm，重启时保持 `DSH_HOME` 一致。
+通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.5` 或 `@deepseek-ai/dsh@0.4.0-rc.1`）和 pnpm，重启时保持 `DSH_HOME` 一致。
 
 ```sh
 dsh --version
@@ -159,19 +184,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.3.2.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.2/dsh-swarmbeat-0.3.2.tgz) 和 [dsh-swarmbeat-0.3.2.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.2/dsh-swarmbeat-0.3.2.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.3.3.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz) 和 [dsh-swarmbeat-0.3.3.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.3.2.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.3.2.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.3.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.3.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.2.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.3.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -198,7 +223,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.2.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.3.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -272,9 +297,9 @@ printf '%s\n' "$ARCHIVE"
 
 ## 排障与卸载
 
-- 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
+- 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。`/beat` 别名已从注册、执行、斜杠菜单与重开路径退役（请将脚本切换为 `/swarmit`；未注册的 `/beat` 文本会作为普通聊天发送）。已验证归属原根会话与消息板的历史 `/beat` 命令旁会显示非独占的**命令胶囊**，历史 `/agy-swarm` 展示路径保持保留；点击历史胶囊仅只读打开消息板，不会触发重开。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.2`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.3`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

@@ -1,5 +1,9 @@
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import type { SwarmExecutorModelConfig, SwarmSessionExecutorSnapshot } from '@shared'
+import type {
+  SwarmExecutorModelConfig,
+  SwarmSessionExecutorSnapshot,
+  SwarmTurnIndexEntry,
+} from '@shared'
 import type { Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
 
@@ -18,8 +22,18 @@ export type SessionExecutorOutcome =
   | { readonly ok: true; readonly snapshot: SessionExecutorSnapshot }
   | { readonly ok: false; readonly status: 404 | 409 | 422 | 503 }
 
+export type SessionExecutorStoreState =
+  | 'unavailable_capability'
+  | 'absent'
+  | 'ready'
+  | 'needs_migration'
+  | 'busy'
+  | 'unsupported_version'
+  | 'damaged'
+
 export interface SessionExecutorPort {
   readonly available: boolean
+  readonly storeState?: () => SessionExecutorStoreState
   readonly getForSession: (
     sessionId: string,
     signal?: AbortSignal,
@@ -30,11 +44,44 @@ export interface SessionExecutorPort {
   ) => Promise<SessionExecutorOutcome>
 }
 
+export interface TurnIndexLookupItem {
+  readonly turnNumber: number
+  readonly openingSeq: number
+}
+
+export interface TurnIndexRecordKey extends TurnIndexLookupItem {
+  readonly rootSessionId: string
+  readonly sessionCreatedAt: number
+}
+
+export interface TurnIndexLookupResult {
+  readonly turns: Readonly<Record<string, SwarmTurnIndexEntry>>
+}
+
+export interface TurnIndexRepositoryPort {
+  upsert(key: TurnIndexRecordKey, value: SwarmTurnIndexEntry, signal?: AbortSignal): Promise<void>
+  readBatch(
+    rootSessionId: string,
+    sessionCreatedAt: number,
+    items: readonly TurnIndexLookupItem[],
+    signal?: AbortSignal,
+  ): Promise<Readonly<Record<string, SwarmTurnIndexEntry>>>
+}
+
+export interface TurnIndexPort {
+  readBatch(
+    rootSessionId: string,
+    items: readonly TurnIndexLookupItem[],
+    options?: { readonly createdAt?: number; readonly signal?: AbortSignal },
+  ): Promise<TurnIndexLookupResult>
+}
+
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
   getBoard?(swarmId?: string | null): Board | null
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void
   getSessionExecutor?(): SessionExecutorPort | null
+  getTurnIndex?(): TurnIndexPort | null
 }
 
 export interface SessionExecutorRepositoryPort {
@@ -65,4 +112,5 @@ export interface SessionExecutorRuntimePorts {
   readonly confirmSessionDurable: (agent: Agent, signal?: AbortSignal) => Promise<void>
   readonly validateConfig?: SessionExecutorValidator
   readonly isAvailable?: () => boolean
+  readonly getStoreState?: () => SessionExecutorStoreState
 }

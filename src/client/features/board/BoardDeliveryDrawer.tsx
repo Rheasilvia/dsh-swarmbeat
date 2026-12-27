@@ -4,6 +4,7 @@ import type { PostDeliveryDetail } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
+import { useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmBoardPostRow.module.css'
 
 export interface BoardDeliveryDrawerProps {
@@ -24,6 +25,7 @@ function isPostDeliveryDetail(value: unknown): value is PostDeliveryDetail {
 }
 
 export function BoardDeliveryDrawer({ swarmId, seq, t, fetchImpl }: BoardDeliveryDrawerProps) {
+  const { snapshot } = useBoardState()
   const resolvedFetch = fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
   const [state, setState] = useState<
     | { readonly kind: 'loading' }
@@ -39,14 +41,16 @@ export function BoardDeliveryDrawer({ swarmId, seq, t, fetchImpl }: BoardDeliver
       .then(async (resp) => {
         if (!resp.ok) throw new Error('delivery fetch failed')
         const data: unknown = await resp.json()
-        if (!isPostDeliveryDetail(data)) throw new Error('invalid delivery payload')
+        if (controller.signal.aborted) return
+        if (!isPostDeliveryDetail(data) || data.seq !== seq)
+          throw new Error('invalid delivery payload')
         setState({ kind: 'ready', detail: data })
       })
       .catch(() => {
         if (!controller.signal.aborted) setState({ kind: 'error' })
       })
     return () => controller.abort()
-  }, [resolvedFetch, seq, swarmId])
+  }, [resolvedFetch, seq, swarmId, snapshot])
 
   if (state.kind === 'loading') {
     return <div className={css['deliveryDrawer']}>{t('board.delivery.loading')}</div>

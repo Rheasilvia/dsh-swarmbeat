@@ -1,5 +1,5 @@
 const HOST_OUTER =
-  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
+  '^src/host/(adapter|providers|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
 
 module.exports = {
   forbidden: [
@@ -159,6 +159,58 @@ module.exports = {
       },
     },
     {
+      name: 'host-providers-entrypoint-boundary',
+      comment:
+        'Only src/host/index.ts may lazily load src/host/providers/dsh-*.ts; external callers may import only src/host/providers/index.ts.',
+      severity: 'error',
+      from: { pathNot: '^src/host/providers/|^src/host/index\\.ts$' },
+      to: {
+        path: '^src/host/providers/',
+        pathNot: '^src/host/providers/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-providers-index-only-lazy-entries',
+      comment:
+        'src/host/index.ts may only lazily import top-level provider entries dsh-03.ts or dsh-04.ts.',
+      severity: 'error',
+      from: { path: '^src/host/index\\.ts$' },
+      to: {
+        path: '^src/host/providers/',
+        pathNot: '^src/host/providers/dsh-(03|04)\\.ts$',
+      },
+    },
+    {
+      name: 'host-providers-no-cross-line-03-to-04',
+      comment: 'DSH 0.3 provider must never import DSH 0.4 provider modules.',
+      severity: 'error',
+      from: { path: '^src/host/providers/(dsh-03\\.ts|v03/)' },
+      to: { path: '^src/host/providers/(dsh-04\\.ts|v04/)' },
+    },
+    {
+      name: 'host-providers-no-cross-line-04-to-03',
+      comment: 'DSH 0.4 provider must never import DSH 0.3 provider modules.',
+      severity: 'error',
+      from: { path: '^src/host/providers/(dsh-04\\.ts|v04/)' },
+      to: { path: '^src/host/providers/(dsh-03\\.ts|v03/)' },
+    },
+    {
+      name: 'host-providers-shared-no-line-specific',
+      comment:
+        'Shared provider helpers must remain line-agnostic and never import v03 or v04 modules.',
+      severity: 'error',
+      from: { path: '^src/host/providers/shared/' },
+      to: { path: '^src/host/providers/(dsh-03\\.ts|dsh-04\\.ts|v03/|v04/)' },
+    },
+    {
+      name: 'host-common-layers-no-providers',
+      comment:
+        'Shared host layers must depend on the DshRuntimeProvider port, never concrete provider implementations.',
+      severity: 'error',
+      from: { path: '^src/host/(adapter|service|http|plugins)/' },
+      to: { path: '^src/host/providers/' },
+    },
+    {
       name: 'host-entrypoint-boundary',
       comment:
         'Only explicit src/host/ entrypoints are reachable from outside src/host/; internal files are private.',
@@ -167,7 +219,7 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter|http|service)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter|providers|http|service)/index\\.ts$',
       },
     },
     {
@@ -198,7 +250,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/host/persistence/' },
       to: {
-        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
+        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|providers|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
       },
     },
     {
@@ -246,6 +298,14 @@ module.exports = {
         'Session executor use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
       severity: 'error',
       from: { path: '^src/host/service/executor\\.ts$' },
+      to: { path: '^src/host/persistence/' },
+    },
+    {
+      name: 'host-service-turns-pure-ports',
+      comment:
+        'Turn index use-case orchestration must depend only on injected outbound ports in service/ports.ts, never concrete @host/persistence implementations.',
+      severity: 'error',
+      from: { path: '^src/host/service/turns\\.ts$' },
       to: { path: '^src/host/persistence/' },
     },
     {

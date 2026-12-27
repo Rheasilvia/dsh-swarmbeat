@@ -8,7 +8,12 @@ import { arch, platform } from 'node:os'
 import { resolve, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
-import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../environment.ts'
+import {
+  checkArchiveSource,
+  createProfileHome,
+  detectDshStorageBackend,
+  isolatedEnvironment,
+} from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { verifyFeedback } from './feedback.ts'
 import { listen } from './provider.ts'
@@ -16,10 +21,10 @@ import { verifyRolesAndVerdicts } from './role-verdict.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
 import { verifyBlankSettings, verifySettingsRuntime } from './settings.ts'
 
-const [cliArg, tarArg, outArg, revision] = process.argv.slice(2)
+const [cliArg, tarArg, outArg, revision, hostRevision] = process.argv.slice(2)
 assert(
   cliArg && tarArg && tarArg.endsWith('.tgz') && outArg,
-  'Usage: pnpm run test:web /path/to/dsh candidate.tgz output-directory',
+  'Usage: pnpm run test:web /path/to/dsh candidate.tgz output-directory [revision] [host-revision]',
 )
 const cli = resolve(cliArg)
 const tarball = resolve(tarArg)
@@ -34,6 +39,8 @@ const report: Record<string, unknown> = {
   os: platform() + '-' + arch(),
   node: process.version,
   revision: revision ?? 'unspecified',
+  hostRevision: hostRevision ?? process.env['DSH_HOST_REVISION'] ?? 'unspecified',
+  storageBackend: 'jsonl',
   sha256,
   profile: 'web',
   install: 'CLI plugin --profile web add local .tgz',
@@ -190,6 +197,7 @@ async function run() {
     output,
     settingsEvidence,
   )
+  report['storageBackend'] = detectDshStorageBackend(dshHome)
   await tab.goto('about:blank')
   await stopHost()
   plugin('remove', 'dsh-swarmbeat')

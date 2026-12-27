@@ -358,6 +358,10 @@ describe('sessionPanelActivities agy-swarm summary source', () => {
     }
     ctx.provide('slots', { inject: () => () => {} })
     ctx.provide('locale', { register: () => () => {}, bind: () => t })
+    ctx.provide('modules', {
+      version: 'client',
+      manifest: { rev: '1', release: { version: '0.3.0-rc.5' }, modules: [], plugins: [] },
+    })
     ctx.provide('sessions', { list: { getSnapshot: () => current, subscribe: () => () => {} } })
     const active = new Set<RegisteredActivitySource>()
     ctx.provide('sessionPanelActivities', {
@@ -404,6 +408,10 @@ describe('sessionPanelActivities agy-swarm summary source', () => {
       bind: () => t,
       getSnapshot: () => ({ active: 'en', locales: [], revision }),
       subscribe: () => () => {},
+    })
+    ctx.provide('modules', {
+      version: 'client',
+      manifest: { rev: '1', release: { version: '0.3.0-rc.5' }, modules: [], plugins: [] },
     })
     ctx.provide('sessions', {
       list: { getSnapshot: () => ({ projectionsBySession: {} }), subscribe: () => () => {} },

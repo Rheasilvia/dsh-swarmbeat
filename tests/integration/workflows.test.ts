@@ -194,11 +194,17 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(hostSmoke).toContain('uses: ./.github/actions/setup-pnpm')
     expect(hostSmoke).toContain('actions/cache@v6.1.0')
     expect(hostSmoke).toContain('.github/workflows/candidate.yml')
+    expect(hostSmoke).toContain('hosts.get("rc3")')
+    expect(hostSmoke).toContain('hosts.get("rc4")')
     expect(hostSmoke).toContain('dsh-profiles.ts')
+    expect(hostSmoke).toContain('profiles-rc3.jsonl')
+    expect(hostSmoke).toContain('profiles-rc4.jsonl')
     expect(hostSmoke).toContain('dsh-compatibility.ts')
+    expect(hostSmoke).toContain('../rc3/node_modules ../rc4/node_modules')
+    expect(hostSmoke).toContain('typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules')
     expect(hostSmoke).toContain('test:pack-smoke')
     expect(hostSmoke).toContain('DSH_BIN=')
-    expect(hostSmoke).not.toContain('0.4.0-rc.1')
+    expect(hostSmoke).not.toContain('0.5.0')
     expect(hostSmoke).not.toContain('0.2.2-rc.5')
     expect(hostSmoke).not.toMatch(/\bdsh-profiles-rc\b/)
     expect(hostSmoke).not.toMatch(/\binstall-rc\b/)
@@ -211,7 +217,57 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
-  it('enforces read-only 0.3.x 6-run verification across split web/desktop matrices in candidate.yml', async () => {
+  it('runs each macOS Desktop anchor on its verified runner and Xcode pair', async () => {
+    const source = await loadWorkflow('.github/workflows/candidate.yml')
+    const freeze = block(source, 2, 'pack')
+    const script = freeze.match(/hosts="\$\(node -e '([\s\S]+?)'\)"/)?.[1]
+    if (!script) throw new Error('Missing candidate host matrix generator')
+    const hosts: unknown = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    )
+    expect(hosts).toEqual([
+      expect.objectContaining({ key: 'rc3', macRunner: 'macos-15', xcode: '26.3' }),
+      expect.objectContaining({ key: 'rc4', macRunner: 'xcode-27', xcode: '27.3' }),
+    ])
+    const desktop = block(source, 2, 'desktop')
+    expect(desktop).toContain(
+      "runs-on: ${{ matrix.os == 'macos' && matrix.host.macRunner || matrix.os }}",
+    )
+    const selection = desktop.indexOf('- id: xcode')
+    const cache = desktop.indexOf('- id: cache-artifacts')
+    expect(selection).toBeGreaterThan(-1)
+    expect(cache).toBeGreaterThan(selection)
+    const toolchain = desktop.slice(selection, cache)
+    expect(toolchain).toContain("if: runner.os == 'macOS'")
+    expect(toolchain).toContain('XCODE_VERSION: ${{ matrix.host.xcode }}')
+    expect(toolchain).toContain(
+      'DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"',
+    )
+    expect(toolchain).toContain('echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"')
+    expect(toolchain).toContain('echo "cache_suffix=-xcode-$XCODE_VERSION" >> "$GITHUB_OUTPUT"')
+    expect(desktop.slice(cache)).toMatch(
+      /key: dsh-host-artifacts-.*steps\.xcode\.outputs\.cache_suffix/,
+    )
+  })
+
+  it('caches dependency downloads without invalid parent-directory patterns', async () => {
+    const candidate = await loadWorkflow('.github/workflows/candidate.yml')
+    const check = await loadWorkflow('.github/workflows/check.yml')
+    for (const job of [
+      block(check, 2, 'host-smoke'),
+      block(candidate, 2, 'web'),
+      block(candidate, 2, 'desktop'),
+      block(candidate, 2, 'compatibility'),
+    ]) {
+      expect(job).not.toMatch(/path: \.\.\//)
+      expect(job).toContain('path: ${{ runner.temp }}/dsh-npm/_cacache')
+      expect(job).toContain('npm_config_cache: ${{ runner.temp }}/dsh-npm')
+    }
+    const desktop = block(candidate, 2, 'desktop')
+    expect(desktop).toContain('electron_config_cache: ${{ runner.temp }}/electron-cache')
+  })
+
+  it('enforces read-only dual-anchor 12-run GUI and 12-profile verification across candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -250,20 +306,37 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
         version: '0.3.0-rc.5',
         revision: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
       },
+      {
+        key: 'rc4',
+        version: '0.4.0-rc.1',
+        revision: 'a27af8b2726eccfcbdbffc1c79b5100248bb81bc',
+      },
     ])
     for (const host of hosts) {
       expect(
         semver.satisfies(host.version, packageManifest.engines.dsh, { includePrerelease: true }),
         host.version,
       ).toBe(true)
+      expect(semver.satisfies(host.version, packageManifest.engines.dsh), host.version).toBe(true)
     }
     expect(
       semver.satisfies('0.2.2-rc.5', packageManifest.engines.dsh, { includePrerelease: true }),
     ).toBe(false)
     expect(
-      semver.satisfies('0.4.0-rc.1', packageManifest.engines.dsh, { includePrerelease: true }),
+      semver.satisfies('0.5.0', packageManifest.engines.dsh, { includePrerelease: true }),
     ).toBe(false)
-    expect(3 * hosts.length * 2).toBe(6)
+    expect(
+      semver.satisfies('0.4.1-rc.1', packageManifest.engines.dsh, { includePrerelease: true }),
+    ).toBe(true)
+    expect(semver.satisfies('0.4.1-rc.1', packageManifest.engines.dsh)).toBe(false)
+    expect(
+      semver.satisfies('0.4.0-rc.1.preview', packageManifest.engines.dsh, {
+        includePrerelease: true,
+      }),
+    ).toBe(true)
+    expect(semver.satisfies('0.4.0-rc.1.preview', packageManifest.engines.dsh)).toBe(true)
+    expect(3 * hosts.length * 2).toBe(12)
+    expect(hosts.length * 6).toBe(12)
 
     const web = block(source, 2, 'web')
     expect(web).toContain('    needs: pack')
@@ -271,14 +344,17 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(web).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
     expect(web).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(web).toContain('pnpm run test:web')
+    expect(web).toContain('"$GITHUB_SHA" "$REVISION"')
     expect(web).toContain('tests/integration/dsh-profiles.ts')
+    expect(web).toContain('tests/integration/dual-anchor/run.ts')
+    expect(web).toContain('--suites boundaries')
     expect(web).toContain('name: diagnostics-web-${{ matrix.os }}-${{ matrix.host.key }}')
     expect(web).toContain('name: reports-web-${{ matrix.os }}-${{ matrix.host.key }}')
 
     const desktop = block(source, 2, 'desktop')
     expect(desktop).toContain('    needs: pack')
     expect(desktop).toContain('      fail-fast: false')
-    expect(desktop).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(desktop).toContain('        os: [ubuntu-24.04, macos, windows-2025]')
     expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
@@ -286,15 +362,26 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop).toContain('pnpm run test:desktop')
     expect(desktop).toContain('landlock-run')
     expect(desktop).toContain('--probe')
+    expect(desktop).toContain('pnpm run test:pack-smoke ../candidate/*.tgz')
+    expect(desktop).toContain('sources-${KEY}-12.log')
+    expect(desktop).toContain('sources-${KEY}-11.log')
     expect(desktop).not.toContain('@deepseek-ai/dsh@0.2.2-rc.5')
-    expect(desktop).toContain(
-      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json',
-    )
     expect(desktop).toContain('name: diagnostics-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
     expect(desktop).toContain('name: reports-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
 
+    const compatibility = block(source, 2, 'compatibility')
+    expect(compatibility).toContain('    needs: pack')
+    expect(compatibility).toContain('    runs-on: ubuntu-24.04')
+    expect(compatibility).toContain(
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.5.0 ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json',
+    )
+    expect(compatibility).toContain(
+      'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules',
+    )
+    expect(compatibility).toContain('name: reports-compatibility')
+
     const verify = block(source, 2, 'verify')
-    expect(verify).toContain('    needs: [web, desktop]')
+    expect(verify).toContain('    needs: [web, desktop, compatibility]')
     expect(verify).toContain('node scripts/release.ts candidate/*.tgz reports --cross-platform')
   })
 
@@ -350,6 +437,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).toContain('engines.dsh')
     expect(publish).toContain('.github/workflows/candidate.yml')
     expect(publish).toContain('new Map(')
+    expect(publish).toContain('hosts.length * 12')
+    expect(publish).toContain('${dsh_sources}')
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
     for (const match of candidateSource.matchAll(
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,

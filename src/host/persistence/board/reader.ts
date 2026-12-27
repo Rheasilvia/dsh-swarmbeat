@@ -7,6 +7,11 @@ import {
   type SwarmMemberRole,
   type TaskBoardSnapshot,
 } from '@shared'
+import {
+  BOARD_MIGRATION_JOURNAL_REL,
+  hasBoardMigrationJournal,
+  type BoardFormatPolicy,
+} from './format.ts'
 import { loadValidatedBoardMetadata } from './metadata.ts'
 import { isBoardStorageError, type BoardDiagnostic } from '../core/diagnostics.ts'
 import { isPlainObject, nowIso, readJsonStrict } from '../core/files.ts'
@@ -17,7 +22,12 @@ const BOARD_STAMP_FILES = [
   'runtime.json',
   'stage.json',
   'tasks.json',
+  'events.jsonl',
+  'receipts.jsonl',
+  BOARD_MIGRATION_JOURNAL_REL,
 ] as const
+
+const BOARD_PRESENCE_FILES = ['members.json', 'runtime.json', 'board.jsonl', 'tasks.json'] as const
 
 export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished' | 'corrupt'
 
@@ -50,26 +60,28 @@ function safeNormalizeRole(raw: unknown): SwarmMemberRole {
 }
 
 function hasPersistedBoardFiles(dir: string): boolean {
-  return ['members.json', 'runtime.json', 'board.jsonl'].some((f) => existsSync(join(dir, f)))
+  return hasBoardMigrationJournal(dir) || BOARD_PRESENCE_FILES.some((f) => existsSync(join(dir, f)))
 }
 
-function loadBoardMetadataForInspection(dir: string, swarmId: string) {
+function loadBoardMetadataForInspection(dir: string, swarmId: string, policy?: BoardFormatPolicy) {
   return loadValidatedBoardMetadata({
     dir,
     membersFile: join(dir, 'members.json'),
     runtimeFile: join(dir, 'runtime.json'),
     swarmId,
     defaultCreatedAt: nowIso(),
+    ...(policy !== undefined ? { policy } : {}),
   })
 }
 
 export function inspectPersistedSwarmMemberBySession(
   dir: string,
   sessionId: string,
+  policy?: BoardFormatPolicy,
 ): PersistedSwarmMemberLookup | null {
   const trimmedSessionId = sessionId.trim()
   if (trimmedSessionId.length === 0 || !hasPersistedBoardFiles(dir)) return null
-  const metadata = loadBoardMetadataForInspection(dir, 'lookup')
+  const metadata = loadBoardMetadataForInspection(dir, 'lookup', policy)
   const indexByLower = (raw: unknown) => {
     const map = new Map<string, Readonly<Record<string, unknown>>>()
     for (const [key, value] of Object.entries(readMemberMap(raw))) {
@@ -102,10 +114,13 @@ export function inspectPersistedSwarmMemberBySession(
   return null
 }
 
-export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusReport {
+export function inspectPersistedSwarmStatus(
+  dir: string,
+  policy?: BoardFormatPolicy,
+): PersistedSwarmStatusReport {
   if (!hasPersistedBoardFiles(dir)) return { status: 'missing' }
   try {
-    const metadata = loadBoardMetadataForInspection(dir, 'status')
+    const metadata = loadBoardMetadataForInspection(dir, 'status', policy)
     const tasksPath = join(dir, 'tasks.json')
     if (existsSync(tasksPath)) {
       readJsonStrict<TaskBoardSnapshot>(tasksPath, 'tasks', (raw) => {
@@ -122,12 +137,15 @@ export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusRe
   }
 }
 
-export function readPersistedSwarmStatus(dir: string): PersistedSwarmStatus {
-  return inspectPersistedSwarmStatus(dir).status
+export function readPersistedSwarmStatus(
+  dir: string,
+  policy?: BoardFormatPolicy,
+): PersistedSwarmStatus {
+  return inspectPersistedSwarmStatus(dir, policy).status
 }
 
 export function hasPersistedBoardData(dir: string): boolean {
-  return existsSync(join(dir, 'members.json')) || existsSync(join(dir, 'board.jsonl'))
+  return hasPersistedBoardFiles(dir)
 }
 
 export function readBoardFilesStamp(dir: string): string {

@@ -508,9 +508,9 @@ describe('Plan C V1-V10 integration matrix', () => {
     }
   })
 
-  it('V8 (all): legacy-swarm read-only copy preserves 15-field members.json bytes and /swarmit + /beat stay valid', () => {
+  it('V8 (all): legacy-swarm read-only copy preserves 15-field members.json bytes and only /swarmit is registered', () => {
     expect(isSwarmRegisteredCommand('swarmit')).toBe(true)
-    expect(isSwarmRegisteredCommand('beat')).toBe(true)
+    expect(isSwarmRegisteredCommand('beat')).toBe(false)
     const copy = makeTemp('planc-v8-legacy-')
     const src = join(process.cwd(), 'tests/fixtures/legacy-swarm/persisted-root')
     expect(existsSync(src)).toBe(true)

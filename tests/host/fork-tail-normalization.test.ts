@@ -21,6 +21,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import { Session, validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import { describe, expect, it } from 'vitest'
+import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { SwarmMemberRecord } from '@shared'
 import { DshAgentAdapter, type DshAgentAdapterOptions } from '@host/adapter'
 import type { ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
@@ -173,6 +174,7 @@ async function prepareForkViaAdapter(input: {
   readonly memberOverrides?: Partial<SwarmMemberRecord>
 }): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
   const ctx = new Context()
+  provideDsh03RuntimeProvider(ctx)
   const mutableEvents = [...input.events]
   const rootAgent = makeLiveAgent(input.sourceSessionId, mutableEvents)
   if (input.persisted === true) {
@@ -285,6 +287,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     if (failedNormalized.ok) {
       const payload = snapshotEventsOf(failedNormalized.value)
       expect(failedNormalized.value.endSeq).toBe(6)
+      expect(failedNormalized.value.inheritedEventCount).toBe(6)
+      expect(failedNormalized.value.repaired).toBe(false)
       expect(payload).toHaveLength(6)
       expect(payload[5]?.type).toBe('turn/end')
       expect(JSON.stringify(payload)).toContain('FAILED_TURN_FACT')
@@ -331,6 +335,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     if (cancelledNormalized.ok) {
       const payload = snapshotEventsOf(cancelledNormalized.value)
       expect(cancelledNormalized.value.endSeq).toBe(6)
+      expect(cancelledNormalized.value.inheritedEventCount).toBe(6)
+      expect(cancelledNormalized.value.repaired).toBe(false)
       expect(payload).toHaveLength(6)
       expect(JSON.stringify(payload)).toContain('CANCELLED_TURN_FACT')
       expect(JSON.stringify(payload)).not.toContain('TURN_2_EXCLUDED')
@@ -396,6 +402,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const payload = snapshotEventsOf(result.value)
     expect(result.value.endSeq).toBe(5)
+    expect(result.value.inheritedEventCount).toBe(9)
+    expect(result.value.repaired).toBe(true)
     expect(payload).toHaveLength(9)
     expect(payload.map((e) => e.type)).toEqual([
       'turn/start',
@@ -513,6 +521,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     if (closedStepRes.ok) {
       const payload = snapshotEventsOf(closedStepRes.value)
       expect(closedStepRes.value.endSeq).toBe(7)
+      expect(closedStepRes.value.inheritedEventCount).toBe(10)
+      expect(closedStepRes.value.repaired).toBe(true)
       expect(payload).toHaveLength(10)
       expect(payload.map((e) => e.type)).toEqual([
         'turn/start',
@@ -571,6 +581,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     if (openStepRes.ok) {
       const payload = snapshotEventsOf(openStepRes.value)
       expect(openStepRes.value.endSeq).toBe(3)
+      expect(openStepRes.value.inheritedEventCount).toBe(5)
+      expect(openStepRes.value.repaired).toBe(true)
       expect(payload).toHaveLength(5)
       expect(payload.map((e) => e.type)).toEqual([
         'turn/start',
@@ -736,6 +748,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const payload = snapshotEventsOf(result.value)
     expect(result.value.endSeq).toBe(4)
+    expect(result.value.inheritedEventCount).toBe(18)
+    expect(result.value.repaired).toBe(true)
     expect(payload).toHaveLength(18)
 
     const devMsg = payload[10]
@@ -1052,6 +1066,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     if (persistedClosedRes.ok) {
       expect(persistedClosedRes.value.sourceState).toBe('stopped')
       expect(persistedClosedRes.value.endSeq).toBe(4)
+      expect(persistedClosedRes.value.inheritedEventCount).toBe(4)
+      expect(persistedClosedRes.value.repaired).toBe(false)
       expect(snapshotEventsOf(persistedClosedRes.value)).toHaveLength(4)
     }
 

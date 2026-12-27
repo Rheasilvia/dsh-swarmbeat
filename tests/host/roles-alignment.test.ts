@@ -6,6 +6,7 @@ import { NATIVE_MEMBER_KEYS, SWARM_MEMBER_ROLES } from '@shared'
 import { Board, isBoardStorageError } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
+import { createDsh03RuntimeProvider } from '@host/providers'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
@@ -536,6 +537,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     const verifiedRegistry = new DshSessionRegistry()
     const verifiedComposer = new DshAgentComposer({
       ctx: verifiedFake.ctx,
+      provider: createDsh03RuntimeProvider(),
       registry: verifiedRegistry,
       requireRuntime: () => ({
         channelsEnabled: true,
@@ -640,6 +642,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     const unverifiedRegistry = new DshSessionRegistry()
     const unverifiedComposer = new DshAgentComposer({
       ctx: unverifiedFake.ctx,
+      provider: createDsh03RuntimeProvider(),
       registry: unverifiedRegistry,
       requireRuntime: () => ({
         channelsEnabled: true,
@@ -684,6 +687,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       const obsRegistry = new DshSessionRegistry()
       const obsComposer = new DshAgentComposer({
         ctx: obsFake.ctx,
+        provider: createDsh03RuntimeProvider(),
         registry: obsRegistry,
         requireRuntime: () => ({
           channelsEnabled: true,

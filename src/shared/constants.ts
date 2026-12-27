@@ -6,6 +6,23 @@ export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 8
 export const SWARM_TITLE_MAX_CHARS = 120
 export const SWARM_PROMPT_SUGGESTION_MAX_CHARS = 240
 export const SWARM_TOPIC_MAX_BYTES = 1024
+export const MAX_TURN_BATCH_SIZE = 200
+
+const SAFE_SWARM_ID_PATTERN = /^[a-zA-Z0-9._-]+$/u
+const WINDOWS_RESERVED_SWARM_ID_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu
+
+export function isSafeSwarmId(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed !== value) return false
+  if (trimmed === '.' || trimmed === '..' || trimmed.endsWith('.')) return false
+  if (!SAFE_SWARM_ID_PATTERN.test(trimmed)) return false
+  return !WINDOWS_RESERVED_SWARM_ID_PATTERN.test(trimmed)
+}
+
+export function formatTurnIndexKey(turnNumber: number, openingSeq: number): string {
+  return `${String(turnNumber)}:${String(openingSeq)}`
+}
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
 export const SWARM_PUBLIC_ROLES = [
@@ -57,11 +74,10 @@ export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
   readonly variant: (typeof SWARM_PROMPT_VARIANTS)[number]
 }
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
-export const SWARM_DEPRECATED_COMMAND = 'beat'
 export const SWARM_SETTINGS_SUBCOMMAND = 'settings'
 export const SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE =
   'SwarmBeat settings opened. On non-GUI hosts, edit the swarmbeat config in your profile cordis.patch.yml.'
-export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND, SWARM_DEPRECATED_COMMAND] as const
+export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND] as const
 export const SWARM_DISPLAY_COMMANDS = [...SWARM_REGISTERED_COMMANDS, 'agy-swarm'] as const
 
 const REGISTERED_COMMAND_SET = new Set<string>(SWARM_REGISTERED_COMMANDS)

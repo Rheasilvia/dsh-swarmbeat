@@ -1,42 +1,5 @@
-import { mkdirSync } from 'node:fs'
-import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { MemberConfinementState } from '@shared'
-import { canonicalizePath, isSamePath } from '@host/platform'
 import { SWARM_DENIED_BUILTIN_TOOLS } from '@host/plugins'
-import { lookupOptionalService, type DshSandboxPolicyService } from '@host/compat'
-
-export interface WritableRootGrantContext {
-  readonly ctx: Context
-  readonly session: Agent['session']
-  readonly activeWorkingDirectory: string | undefined
-  readonly registeredDirs: string[]
-  readonly disposers: Array<() => void>
-}
-
-export function grantSessionWritableRoot(
-  grantCtx: WritableRootGrantContext,
-  directory: string,
-): void {
-  mkdirSync(directory, { recursive: true })
-  const physicalDirectory = canonicalizePath(directory)
-  if (
-    grantCtx.activeWorkingDirectory !== undefined &&
-    isSamePath(grantCtx.activeWorkingDirectory, physicalDirectory)
-  ) {
-    return
-  }
-  if (grantCtx.registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
-    return
-  }
-  const sandboxPolicy = lookupOptionalService(grantCtx.ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
-    return
-  }
-  grantCtx.registeredDirs.push(physicalDirectory)
-  const dispose = sandboxPolicy.registerWritableRoot(grantCtx.session, physicalDirectory)
-  grantCtx.disposers.push(dispose)
-}
 
 function reviewCommandError(
   tool: string | undefined,
@@ -106,38 +69,4 @@ export function restrictBuiltinTools(
     release()
     throw error
   }
-}
-
-export function readSandboxMode(
-  sandboxPolicy: DshSandboxPolicyService | undefined,
-  session: Agent['session'],
-): string | undefined {
-  if (sandboxPolicy === undefined) return undefined
-  if (typeof sandboxPolicy.overrideOf === 'function') {
-    const ov = sandboxPolicy.overrideOf(session)
-    if (ov !== undefined) return ov
-  }
-  if (typeof sandboxPolicy.resolve === 'function') {
-    return sandboxPolicy.resolve({ session })?.mode
-  }
-  return sandboxPolicy.defaultMode
-}
-
-export function resolveVerifierSandboxConfinement(
-  ctx: Context,
-  session: Agent['session'],
-): MemberConfinementState {
-  const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined) return 'unverified'
-  if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
-  const appender = session as unknown as { append?: (type: string, data: unknown) => void }
-  if (typeof appender.append === 'function') {
-    try {
-      appender.append('sandbox/mode', { mode: 'read-only', source: 'verifier_confinement' })
-      if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
-    } catch {
-      return 'unverified'
-    }
-  }
-  return 'unverified'
 }

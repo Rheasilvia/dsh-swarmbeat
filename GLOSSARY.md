@@ -18,6 +18,8 @@ Use these terms consistently in design decisions, specifications, code, and test
 ## Board and channels
 
 - **Board** — The swarm's shared, append-only log of **Briefs**, progress reports, questions, answers, and **Control Records**. Sequence numbers increase with each entry.
+- **Board Format** — The representation of a swarm's durable **Board**, **Roster**, and related records. Its version is independent of the **DSH Host** release.
+- **Board Migration** — A change to the stored **Board Format** that preserves the swarm's identity, history, and progress.
 - **Message** — An ordinary communication posted to the **Board**. It may identify a channel and mention members.
 - **Home Channel** — A member's default destination channel when posting without naming one: its first active subscribed channel, or `main` when none is active.
 - **Control Record** — A **Board** entry that creates or archives a channel or changes subscriptions. It neither increases unread counts nor triggers a **Wakeup Signal**.
@@ -42,7 +44,8 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
 - **Post-Finish Isolation** — The boundary enforced while a swarm is **Finished** (and permanently for **Killed** members) that blocks external DSH subagent resume via `agent/created`, freezes non-`narrator` lifecycle hooks and mutating tools until **Reopen**, preserves the **Narrator**'s read-only settle window, and projects stale non-auxiliary members as `stopped` without rewriting disk history.
 - **Settled Swarm** — A **Finished** swarm whose post-finish **Narrator** settlement has also ended with no working members, so live board updates pause until **Reopen**.
-- **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
+- **Restart Recovery** — Restoring an unfinished swarm in its original root session after the **DSH Host** restarts. The swarm keeps its **Board**, progress, and manual pauses.
+- **Reopen** — Starting another round of a **Finished** swarm in the same root session through an explicit **Swarm activation command**. The **Board** continues its sequence with a `[reopened]` separator.
 
 ## Context handoff
 
@@ -51,6 +54,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Cold start** (starts fresh) — A new member begins with a **Brief** and no inherited **Transcript**.
 - **Fork Point** — The boundary immediately after the most recent **Turn** that ended before the fork request. A source with only metadata or an open first turn has no fork point.
 - **Fork** — A new member receives an independent copy of the source member's **Transcript** through the **Fork Point**, inclusive. Later activity in either session stays local to that session.
+- **Repaired Fork** — A **Fork** whose inherited **Transcript** needs missing tool outcomes or closing records to make an already ended **Turn** replayable. An open **Turn** remains outside the **Fork Point**.
 - **Fork Notice** (`<fork_notice>`) — The boundary declaration injected at a **Fork** that identifies the source session, states that child subagents and background jobs were not inherited, and names the new member's active working directory.
 - **Fork Preamble** — The introduction after a **Fork Notice** that identifies the new member, explains whose history it inherited, states whether the source member remains active or has stopped or been killed, and distinguishes prior plans from its own assignment.
 
@@ -65,21 +69,24 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 ## DeepSeek Harness integration
 
-- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0023](docs/adr/0023-swarmit-command-and-beat-compatibility.md) for the current activation command and historical session compatibility.
-- **Declared Compatibility Range** — The semver range in `package.json` (`engines.dsh` and host `peerDependencies`) defining which DSH versions may load SwarmBeat without blocking startup.
-- **Verified Host Matrix** — The pinned set of concrete DSH anchor versions and commits built and exercised end-to-end by candidate and release verification.
+- **SwarmBeat** — The DeepSeek Harness plugin distributed as [`dsh-swarmbeat`](https://github.com/Rheasilvia/dsh-swarmbeat) that coordinates a swarm and preserves its **Board** across restarts.
+- **DSH Host** — The running DeepSeek Harness instance that loads **SwarmBeat** and owns the members' sessions.
+- **Execution Host** — The machine on which a member's tools run. A remote **Execution Host** can differ from the machine running the **DSH Host**.
+- **Declared Compatibility Range** — The set of **DSH Host** releases that the **Bundle** declares compatible for installation.
+- **Runtime Compatibility** — Whether **SwarmBeat** can enable its services for the actual **DSH Host** release. The **Declared Compatibility Range** can be broader.
+- **Verified Host Matrix** — The pinned **DSH Host** releases, platforms, and client combinations exercised for a particular **SwarmBeat** candidate.
 - **Bundle** — An installable npm package that contributes Cordis configuration to a **Profile** through `dsh.bundle.patch`.
 - **Profile** — A runnable set of bundles and local settings under `$DSH_HOME/profiles/<name>`, configured by `dsh.profile.bundles` and `cordis.patch.yml`.
 - **Deep Module** — A cohesive module that exposes a small public interface and keeps its internal collaboration private.
 - **Seam** — A boundary where an implementation can be replaced without changing its callers.
 - **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
 - **Slot** — A DSH extension point where a client plugin registers or injects a view.
-- **Swarm activation command** (`/swarmit`) — The primary root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. An exact `/swarmit settings` invocation opens the **Settings Popover** without activating or reopening a swarm; `/beat` remains a deprecated compatibility alias without the `settings` subcommand, and historical `/beat` and `/agy-swarm` entries remain viewable.
+- **Swarm activation command** — The root-session request to start a swarm or **Reopen** it with `/swarmit`, optionally followed by a goal. See [ADR-0035](docs/adr/0035-swarm-activation-and-session-history.md) for the retirement of the `/beat` alias.
 - **Settings Popover** — The transient panel anchored above the composer in a root session where the user views, edits, resets, and saves SwarmBeat's **Profile** configuration, opened by `/swarmit settings` even when activation is disabled.
 - **Live-applied setting** — A SwarmBeat **Profile** configuration option whose saved change takes effect on the next matching operation without restarting the plugin or disrupting active swarms (`enabled`, `maxLiveWorkers`, and `defaultWorkspaceMode`).
 - **Activation-scoped setting** — A SwarmBeat **Profile** configuration option captured when a swarm is first activated in memory and kept unchanged for already-running or in-memory **Reopen**ed swarms (`dataDir`, `channels`, and **Prompt Variant**).
 - **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
-- **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
+- **Session Projection** — A read-only view derived from the recorded events of one **DSH Host** session. A historical projection describes what the session recorded at that time.
 - **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and live **Multiplexed Board Stream** updates to Web and Desktop clients.
 - **Multiplexed Board Stream** — The single origin-wide live event stream on the **Read-only connection bridge** that carries **Board**, **Roster**, and **Swarm Stage** updates for one or more active swarms with resumable per-swarm cursors.
 - **Board Wake Notice** — A collapsible notification that delivers board activity within the current conversation group and identifies the **Board** as its source.
@@ -91,7 +98,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Reel** — The bounded highlight showcase of currently active **Stage Artifacts** present on **Swarm Stage** in the Overview view that traces visual and media milestones back to **Board** entries and links into the **Swarm Stage** for the full catalog.
 - **Stage Browser** — The searchable, filterable, directory-grouped navigation panel inside **Swarm Stage** for browsing large **Stage Artifact** collections without crowding the tab strip.
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
-- **Command Pill** — An inline badge for a leading `/swarmit`, `/beat`, or historical `/agy-swarm` command that opens the corresponding **Board**.
+- **Command Pill** — A badge on a recognized swarm command that opens the corresponding **Board** for viewing. Following a historical badge never triggers **Reopen**.
 - **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
 - **Mentions View** — The default mode inside the Graph tab that renders **Graph Replay** as a radial directed topology centered on the **Coordinator**, grouping peers into workstream or channel sectors with draggable pills, outward-bowed peer edges, and hover- or activity-triggered count badges.
 - **Hive View** — An alternate mode inside the Graph tab, sharing the **Graph Replay** transport bar with **Mentions View**, that renders a flat-top hexagonal honeycomb with the **Coordinator** at the center and outer tiles grouped by `view.json` workstream, active non-default channel, or individual **Worker**.

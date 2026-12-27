@@ -199,8 +199,8 @@ export const EXTENDED_LOCALE_ENTRIES = [
   ['settings.field.enabled.label', '启用 SwarmBeat', 'Enable SwarmBeat'],
   [
     'settings.field.enabled.hint',
-    '允许在根会话中使用 /swarmit 和 /beat 激活协作组。',
-    'Allow /swarmit and /beat activations in root sessions.',
+    '允许在根会话中使用 /swarmit 激活协作组。',
+    'Allow /swarmit activations in root sessions.',
   ],
   ['settings.field.maxLiveWorkers.label', '最大并行工作者数', 'Max live workers'],
   [

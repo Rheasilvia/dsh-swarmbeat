@@ -6,6 +6,7 @@ import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { buildSessionHeader, type Session, type SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DshAgentAdapter } from '@host/adapter'
 import { SwarmOrchestrator } from '@host/swarm'
@@ -60,6 +61,7 @@ function makeEventBus(): EventBus {
 
 function makeDshHarness(workspaceRoot: string) {
   const ctx = new Context()
+  provideDsh03RuntimeProvider(ctx)
   const followups: UserMessage[] = []
   const steers: UserMessage[] = []
   const tools = new Map<string, ToolDefinition>()

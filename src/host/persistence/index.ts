@@ -1,4 +1,39 @@
 export {
+  BOARD_MANAGED_FILES,
+  BOARD_MIGRATION_DIR,
+  BOARD_MIGRATION_JOURNAL_REL,
+  BOARD_MIGRATION_LATEST_BACKUP_REL,
+  DEFAULT_BOARD_FORMAT_POLICY,
+  DEFAULT_BOARD_FORMAT_VERSIONS,
+  boardMigrationJournalPath,
+  detectBoardFormat,
+  hasBoardMigrationJournal,
+  inspectInterruptedBoardMigration,
+  resolveBoardConversionChain,
+  type BoardBackupFileEntry,
+  type BoardConversionContext,
+  type BoardFormatConverter,
+  type BoardFormatDetectionResult,
+  type BoardFormatPolicy,
+  type BoardFormatReader,
+  type BoardManagedFileName,
+  type BoardMetadataLoadInput,
+  type BoardMetadataReadResult,
+  type BoardMigrationJournal,
+  type BoardStagedFileEntry,
+} from './board/format.ts'
+export {
+  migrateBoardUnderLease,
+  type BoardMigrationFaultHooks,
+  type BoardMigrationOutcome,
+} from './board/migrate.ts'
+export {
+  PersistedTaskWithPendingSchema,
+  StageManifestTargetSchema,
+  validateBoardTargetSet,
+} from './board/validate.ts'
+export {
+  DEFAULT_BOARD_FORMAT_READERS,
   loadValidatedBoardMetadata,
   validateMembersFileShape,
   validateRuntimeFileShape,
@@ -31,17 +66,43 @@ export {
 export {
   createSessionExecutorRepository,
   EMPTY_EXECUTOR_CONFIG,
+  EXECUTOR_SQLITE_SCHEMA,
   type PersistedSessionExecutorRecord,
   type SaveSessionExecutorCasInput,
   type SessionExecutorRepository,
 } from './sqlite/executor.ts'
 export {
+  createSqliteTurnIndexRepository,
+  createTurnIndexRepository,
+  TURN_INDEX_SQLITE_SCHEMA,
+  type TurnIndexItemQuery,
+  type TurnIndexKey,
+  type TurnIndexRepository,
+} from './turns.ts'
+export {
+  ensureSqliteComponentOnConnection,
+  inspectSqliteComponentOnConnection,
+  inspectSqliteComponentVersion,
+  SQLITE_MIGRATION_DIR,
+  SQLITE_MIGRATION_LATEST_BACKUP_REL,
+  type SqliteComponentSchema,
+  type SqliteEnsureMode,
+  type SqliteEnsureResult,
+  type SqliteInspectResult,
+  type SqliteMigrationFaultHooks,
+  type SqliteSchemaStep,
+} from './sqlite/migrate.ts'
+export {
   BoardStorageError,
   buildBoardDiagnostic,
   isBoardStorageError,
+  isSqliteStorageError,
+  SqliteStorageError,
   type BoardDiagnostic,
   type BoardDiagnosticCode,
   type BoardDiagnosticFileCategory,
+  type SqliteDiagnostic,
+  type SqliteDiagnosticCode,
 } from './core/diagnostics.ts'
 export {
   appendJsonLine,
@@ -65,8 +126,18 @@ export {
   resolveHostIo,
   runSqliteTx,
   type HostIo,
+  type SqliteEnsureOptions,
   type SqliteWriteOptions,
 } from './sqlite/io.ts'
+export {
+  createStorageMigration,
+  resolveStorageMigration,
+  StorageMigrationService,
+  type SharedStorageCheckReport,
+  type SqliteComponentHealth,
+  type SqliteComponentHealthState,
+  type StorageMigration,
+} from './migration.ts'
 export {
   BoardWriterLease,
   readSeqFloorState,

@@ -252,10 +252,19 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       const dialog = within(overlay).getByRole('dialog')
       expect(within(dialog).queryByRole('listbox')).toBeNull()
       expect(within(dialog).queryByRole('option', { name: /swarmit|beat/i })).toBeNull()
+      expect(dialog.textContent).toContain('/swarmit')
+      expect(dialog.textContent).not.toContain('/beat')
+      expect(createClientTranslator('zh')('settings.field.enabled.hint')).toContain('/swarmit')
+      expect(createClientTranslator('zh')('settings.field.enabled.hint')).not.toContain('/beat')
       const menu = within(overlay).getByRole('listbox', { name: 'Suggestions' })
       await waitFor(() => {
-        expect(menu.querySelectorAll('svg')).toHaveLength(2)
+        expect(menu.querySelectorAll('svg')).toHaveLength(1)
       })
+      expect(
+        within(menu)
+          .getByRole('option', { name: /^beat\s*Command$/ })
+          .querySelector('svg'),
+      ).toBeNull()
 
       overlayRender.unmount()
     } finally {

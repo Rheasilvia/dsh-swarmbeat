@@ -1,3 +1,4 @@
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -95,6 +96,7 @@ interface E2EAgent {
 }
 
 function setupE2EHarness(ctx: Context, wsDir: string) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, E2EAgent>()
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void
@@ -356,7 +358,8 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     await ctx.plugin(commandsEntry)
 
     const rootAgent = harness.spawnAgent('e2e-root')
-    const activationRes = await harness.commands.get('beat')!.handler({
+    expect(harness.commands.get('beat')).toBeUndefined()
+    const activationRes = await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-e2e' as never,
       agent: rootAgent.agent,
       rawInput: 'execute end to end flow',
@@ -596,6 +599,7 @@ describe('dsh-swarmbeat end-to-end integration', () => {
       .snapshotEvents()
       .map(pluginRecordOf)
       .filter((r) => r?.type === 'plugin:agy-swarm/state')
-    expect(pluginRecords.length).toBeGreaterThan(0)
+    expect(pluginRecords).toEqual([])
+    expect(ctx.agySwarm.getSwarm('e2e-root')?.board.projectionSummary().swarmId).toBe('e2e-root')
   })
 })

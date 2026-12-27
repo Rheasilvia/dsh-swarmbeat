@@ -59,12 +59,14 @@ export interface FakeConfigFormsService {
 
 export interface ApplyClientPluginOptions {
   readonly getSessionList?: () => SessionListSnapshot
+  readonly getBinding?: (sessionId: string) => unknown
   readonly refreshProjections?: (sessionId: string) => Promise<void>
   readonly omitSessions?: boolean
   readonly configForms?: FakeConfigFormsService
   readonly connection?: Record<string, unknown>
   readonly omitOn?: boolean
   readonly locale?: ClientTestLocale
+  readonly runtimeVersion?: string | null
 }
 
 export interface ClientSlotHarness {
@@ -124,7 +126,22 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     },
   }
 
+  const modulesService =
+    options.runtimeVersion === null
+      ? undefined
+      : {
+          version: 'client' as const,
+          manifest: {
+            rev: 'test-rev',
+            release: { version: options.runtimeVersion ?? '0.3.0-rc.5' },
+            modules: [],
+            plugins: [],
+          },
+        }
+
   const mockCtx = {
+    ...(modulesService !== undefined ? { modules: modulesService } : {}),
+    get: (name: string) => (name === 'modules' ? modulesService : undefined),
     effect: collectEffect,
     ...(options.omitOn === true
       ? {}
@@ -228,6 +245,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
               ...(options.refreshProjections !== undefined
                 ? { refreshProjections: options.refreshProjections }
                 : {}),
+              ...(options.getBinding !== undefined ? { binding: options.getBinding } : {}),
             }
       const sessionPanelActivities = {
         register: (source: RegisteredActivitySource) => {

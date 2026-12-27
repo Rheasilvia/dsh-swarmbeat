@@ -35,7 +35,7 @@ export class KeyedAsyncLock {
               })
             }))
       } catch (error) {
-        done()
+        void prev.finally(done)
         throw error
       }
     }
@@ -61,14 +61,14 @@ export function isSqliteBusyError(error: unknown): boolean {
 }
 
 export async function retrySqliteBusy<T>(
-  action: () => T,
+  action: () => T | Promise<T>,
   delaysMs: readonly number[] = [4, 12, 32, 64, 0],
   signal?: AbortSignal,
 ): Promise<T> {
   for (const ms of delaysMs) {
     if (signal?.aborted) throw abortError(signal)
     try {
-      return action()
+      return await action()
     } catch (error) {
       if (ms <= 0 || !isSqliteBusyError(error)) throw error
       await delay(ms, undefined, signal ? { signal } : undefined)

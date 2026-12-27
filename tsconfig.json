@@ -11,6 +11,7 @@
       "@host/commands": ["./src/host/commands.ts"],
       "@host/agent": ["./src/host/agent/index.ts"],
       "@host/adapter": ["./src/host/adapter/index.ts"],
+      "@host/providers": ["./src/host/providers/index.ts"],
       "@host/compat": ["./src/host/compat.ts"],
       "@host/platform": ["./src/host/platform/index.ts"],
       "@host/persistence": ["./src/host/persistence/index.ts"],

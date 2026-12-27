@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type * as nodeFs from 'node:fs'
+import type * as nodeFsPromises from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -399,6 +400,85 @@ describe('stage discovery (watcher and reconciliation)', () => {
         .artifacts.find((item) => item.target === 'pending-before-close.png'),
     ).toBeUndefined()
     expect(afterCloseCount).toBe(1)
+  })
+
+  it('keeps the first live file event when the asynchronous baseline also observes the write', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-first-write-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws)
+    writeFileSync(join(ws, 'untouched.png'), 'already present')
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const subscription = Promise.withResolvers<nodeFs.FSWatcher>()
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      return {
+        ...actual,
+        watch: (...args: Parameters<typeof actual.watch>) => {
+          const watcher = actual.watch(...args)
+          if (String(args[0]) === ws) subscription.resolve(watcher)
+          return watcher
+        },
+      }
+    })
+    vi.doMock('node:fs/promises', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFsPromises>()
+      return {
+        ...actual,
+        readdir: async (...args: Parameters<typeof actual.readdir>) => {
+          if (String(args[0]) === ws) {
+            entered.resolve()
+            await resume.promise
+          }
+          return actual.readdir(...args)
+        },
+      }
+    })
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const orch = new IsolatedOrchestrator({
+        dir: join(root, 'board'),
+        swarmId: 'stage-first-write',
+        workspaceRoot: ws,
+        adapter: createMockAdapter().adapter,
+        stageWatchDebounceMs: 30,
+      })
+      try {
+        orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+        await entered.promise
+        const watcher = await subscription.promise
+        writeFileSync(join(ws, 'first.png'), 'live')
+        watcher.emit('change', 'rename', 'first.png')
+        resume.resolve()
+        await vi.waitFor(() => {
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'first.png',
+          ])
+        })
+        expect(orch.board.stageSnapshot().stageVersion).toBe(1)
+        watcher.emit('change', 'change', 'first.png')
+        writeFileSync(join(ws, 'second.png'), 'next')
+        watcher.emit('change', 'rename', 'second.png')
+        await vi.waitFor(() => {
+          expect(
+            orch.board
+              .stageSnapshot()
+              .artifacts.map((item) => item.target)
+              .sort(),
+          ).toEqual(['first.png', 'second.png'])
+        })
+        expect(orch.board.stageSnapshot().stageVersion).toBe(2)
+      } finally {
+        orch.close()
+      }
+    } finally {
+      resume.resolve()
+      vi.doUnmock('node:fs')
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
   })
 
   it('uses 175ms default debounce when stageWatchDebounceMs is omitted', async () => {

@@ -50,6 +50,7 @@ export const HOST_EXTERNALS = [
   '@deepseek-ai/dsh-tools',
   '@deepseek-ai/dsh-working-directory',
   '@deepseek-ai/schemastery',
+  'umzug',
   'zod',
 ] as const
 
@@ -284,6 +285,14 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     sourcemap: emitSourcemap,
     minify: !isDev,
     outputOptions: {
+      ...(entryName === 'index'
+        ? {
+            chunkFileNames: 'providers/[name].js',
+            codeSplitting: {
+              groups: [{ name: 'shared', test: /src[\\/]host[\\/]providers[\\/]shared[\\/]/ }],
+            },
+          }
+        : {}),
       ...(!isDev ? { comments: false } : {}),
     },
     clean: false,

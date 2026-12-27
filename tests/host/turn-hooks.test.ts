@@ -1,3 +1,4 @@
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -123,6 +124,7 @@ function createMemorySession(id: string, cwd: string): Session {
 }
 
 function setupHookHarness(ctx: Context, workspaceDir: string) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, HookAgentHandle>()
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void
@@ -510,11 +512,11 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await ctx.plugin(commandsPlugin)
 
     const rootHandle = mock.createMockAgent('root-defer')
-    const beatInput = parseCommand('/beat coordinate slice')!
-    await mock.commands.get('beat')!.handler({
+    const swarmitInput = parseCommand('/swarmit coordinate slice')!
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-defer' as never,
       agent: rootHandle.agent,
-      rawInput: beatInput.rawInput,
+      rawInput: swarmitInput.rawInput,
       attachments: [],
       signal: new AbortController().signal,
     } as CommandInvocation)
@@ -1097,7 +1099,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await ctx.plugin(commandsPlugin)
 
     const rootHandle = mock.createMockAgent('root-dsh-bypass')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-bypass' as never,
       agent: rootHandle.agent,
       rawInput: 'verify self switch bypass in DSH',
@@ -1187,7 +1189,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await ctx.plugin(commandsPlugin)
 
     const rootHandle = mock.createMockAgent('root-prestep')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-prestep' as never,
       agent: rootHandle.agent,
       rawInput: 'verify pre-step head hook',
@@ -1199,7 +1201,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     emitTurnStart(rootHandle, 1)
 
     const userMsg = createUserMessage({
-      content: [{ type: 'text', text: '/beat verify pre-step head hook' }],
+      content: [{ type: 'text', text: '/swarmit verify pre-step head hook' }],
       source: { kind: 'user' },
     })
     const snapshotMsg = createUserMessage({
@@ -1388,7 +1390,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await ctx.plugin(commandsPlugin)
 
     const rootHandle = mock.createMockAgent('root-subagent-prestep')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-subagent-prestep' as never,
       agent: rootHandle.agent,
       rawInput: 'verify initial activation pre-step hook',
@@ -1592,7 +1594,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await ctx.plugin(commandsPlugin)
 
     const rootHandle = mock.createMockAgent('root-unaddressed-hook')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-unaddressed-hook' as never,
       agent: rootHandle.agent,
       rawInput: 'verify unaddressed post steer reason',
@@ -1824,7 +1826,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     const root2 = mock2.createMockAgent('root-recovery-midturn')
     root2.setStatus('running')
-    await mock2.commands.get('beat')!.handler({
+    await mock2.commands.get('swarmit')!.handler({
       commandId: 'cmd-mid-2' as never,
       agent: root2.agent,
       rawInput: 'continue',
@@ -1912,7 +1914,13 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       phase: 'waiting',
       wake_mode: 'mentions',
     })
-    expect(rootHandle.agent.session.snapshotEvents().length).toBeGreaterThan(statesBefore)
+    expect(
+      orchestrator.board.projectionSummary().members.find((m) => m.name === 'qa'),
+    ).toMatchObject({
+      state: 'waiting',
+      status: 'waiting',
+    })
+    expect(rootHandle.agent.session.snapshotEvents().length).toBe(statesBefore)
   })
 
   it('ignores pre-swarm turn events when /swarmit activates on a running fresh root session', async () => {
@@ -2162,13 +2170,8 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     const events = rootHandle.agent.session.snapshotEvents() as ReadonlyArray<{
       readonly type: string
-      readonly data?: { readonly prompt_suggestion?: unknown }
     }>
-    const latestState = events.filter((e) => e.type === 'plugin:agy-swarm/state').at(-1)
-    expect(latestState?.data?.prompt_suggestion).toMatchObject({
-      text: 'Ask @alpha to share benchmark numbers',
-      seq: orchestrator.board.head,
-    })
+    expect(events.filter((e) => e.type === 'plugin:agy-swarm/state')).toEqual([])
   })
 
   it('stamps wait_since, clears stale suggestions across turns, clears deferredSuggestPrompt on later explicit prompt, and guards settleTurn post-await', async () => {

@@ -96,7 +96,7 @@ function readTurnNumber(data: unknown): number | null {
   return typeof turn === 'number' && Number.isSafeInteger(turn) ? turn : null
 }
 
-function isSyntheticToolResult(event: SessionEvent): boolean {
+export function isSyntheticToolResult(event: SessionEvent): boolean {
   if (event.type !== 'tool/result') return false
   const data = event.data as unknown
   if (!isRecord(data)) return false
@@ -329,20 +329,53 @@ export function validateForkSessionPrefix(
   return Object.freeze(checked.events)
 }
 
+const REPAIRABLE_TURN_END_KINDS = new Set([
+  'error',
+  'aborted',
+  'cancelled',
+  'canceled',
+  'failed',
+  'failure',
+  'interrupted',
+])
+
+export function isRepairableTurnEndKind(kind: string): boolean {
+  return REPAIRABLE_TURN_END_KINDS.has(kind)
+}
+
+const FORK_BOUNDARY_CODES = new Set([
+  'SESSION_FORK_PREFIX_NOT_PERSISTED',
+  'SESSION_FORK_INHERITED_COUNT_MISMATCH',
+  'EXEC_HOSTS_UNAVAILABLE',
+  'EXEC_HOST_SELECTION_INVALID',
+  'INVALID_BOUNDARY',
+  'UNSUPPORTED_CAPABILITY',
+])
+
+const FORK_BOUNDARY_RE =
+  /seeded session|inherited event count|fork inherits \d+ events but shares|parentSource|fork parent|fork boundary|cannot restore preset/i
+
 export function isForkBoundaryRejection(error: unknown): boolean {
-  if (error instanceof SwarmAddCodedError) return error.code === 'fork_boundary_unsupported'
-  if (typeof error === 'object' && error !== null) {
-    const record = error as { readonly code?: unknown; readonly name?: unknown }
-    if (
-      record.code === 'SESSION_FORK_PREFIX_NOT_PERSISTED' ||
-      record.code === 'INVALID_BOUNDARY' ||
-      record.code === 'UNSUPPORTED_CAPABILITY' ||
-      record.name === 'SessionForkError'
-    ) {
-      return true
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current != null; depth += 1) {
+    if (current instanceof SwarmAddCodedError) return current.code === 'fork_boundary_unsupported'
+    if (typeof current === 'object') {
+      const rec = current as {
+        readonly code?: unknown
+        readonly name?: unknown
+        readonly cause?: unknown
+      }
+      if (
+        (typeof rec.code === 'string' && FORK_BOUNDARY_CODES.has(rec.code)) ||
+        rec.name === 'SessionForkError' ||
+        FORK_BOUNDARY_RE.test(errorMessage(current))
+      ) {
+        return true
+      }
+      current = rec.cause
+      continue
     }
+    return FORK_BOUNDARY_RE.test(errorMessage(current))
   }
-  return /seeded session|inherited event count|parentSource|fork parent|fork boundary|cannot restore preset/i.test(
-    errorMessage(error),
-  )
+  return false
 }

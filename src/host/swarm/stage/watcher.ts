@@ -369,10 +369,8 @@ export class StageWorkspaceWatcher {
       const fileStat = tryStat(inspected.path)
       if (fileStat === null || !fileStat.isFile()) return
       const nextFingerprint = toFingerprint(fileStat)
-      const prevFingerprint = entry.stats.get(relPath)
-      if (prevFingerprint !== undefined && fingerprintsEqual(prevFingerprint, nextFingerprint)) {
-        return
-      }
+      const previous = entry.stats.get(relPath)
+      if (previous && !previous.baselineOnly && fingerprintsEqual(previous, nextFingerprint)) return
       entry.stats.set(relPath, nextFingerprint)
       if (!isExplicit && !hasActiveStageMember(this.#opts.board)) return
 

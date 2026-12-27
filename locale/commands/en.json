@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SwarmBeat commands",
-    "description": "Registers /swarmit and /swarmit settings for root sessions (/beat is deprecated)."
+    "description": "Registers /swarmit and /swarmit settings for root sessions."
   }
 }

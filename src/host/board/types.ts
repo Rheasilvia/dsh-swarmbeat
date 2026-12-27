@@ -24,7 +24,12 @@ import {
   type SwarmWakeMode,
   type WorkspaceDescriptor,
 } from '@shared'
-import { isControlRecord, postsFromMessages, type PersistedSwarmStatus } from '@host/persistence'
+import {
+  isControlRecord,
+  postsFromMessages,
+  type BoardFormatPolicy,
+  type PersistedSwarmStatus,
+} from '@host/persistence'
 
 import type { BoardRateLimiter } from './messaging/limiter.ts'
 
@@ -39,6 +44,8 @@ export interface BoardOptions {
   readonly recoverOnMount?: boolean
   readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
   readonly rateLimiter?: BoardRateLimiter
+  readonly formatPolicy?: BoardFormatPolicy
+  readonly onMigrationInvalidated?: (dir: string) => void
 }
 
 export interface BoardRosterOptions {
@@ -49,6 +56,7 @@ export interface BoardRosterOptions {
   readonly recoverOnMount?: boolean
   readonly assertWritable?: () => void
   readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
+  readonly formatPolicy?: BoardFormatPolicy
   readonly onChange: () => void
 }
 
@@ -162,6 +170,7 @@ export interface AppendPostInput {
   readonly assign_ver?: number
   readonly directed_brief?: true
   readonly deferBroadcast?: boolean
+  readonly closesRound?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
 }
@@ -302,6 +311,7 @@ export interface LookupRequestInput {
   readonly thread_id?: string | null
   readonly assign_ver?: number
   readonly deferBroadcast?: boolean
+  readonly closesRound?: boolean
 }
 
 export interface RecordDeliveryInput {

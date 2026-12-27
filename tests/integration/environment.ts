@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,4 +42,8 @@ export function checkArchiveSource(source: string | undefined, archive: string) 
   assert(source && source.startsWith('file:'))
   const path = source.startsWith('file://') ? fileURLToPath(source) : source.slice(5)
   assert.equal(resolve(path), archive)
+}
+
+export function detectDshStorageBackend(dshHome: string): 'sqlite' | 'jsonl' {
+  return existsSync(join(dshHome, 'sessions.sqlite')) ? 'sqlite' : 'jsonl'
 }

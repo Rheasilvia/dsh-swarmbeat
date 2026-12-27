@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import * as hostPlugin from '@host'
 import { KeyedAsyncLock, retrySqliteBusy } from '@host/platform'
 
@@ -61,6 +62,24 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
     expect(await p3).toBe(3)
     expect(order).toEqual(['k1:1:start', 'k2:1', 'k1:1:end', 'k1:3'])
     await lock.drainAll()
+  })
+
+  it('keeps the active owner when the last queued SQLite operation aborts', async () => {
+    const lock = new KeyedAsyncLock()
+    const gate = Promise.withResolvers<void>()
+    const order: string[] = []
+    const active = lock.withLock('sqlite', async () => {
+      await gate.promise
+      order.push('commit')
+    })
+    const ctrl = new AbortController()
+    const queued = lock.withLock('sqlite', () => order.push('cancelled'), ctrl.signal)
+    ctrl.abort(new Error('cancelled'))
+    await expect(queued).rejects.toThrow('cancelled')
+    const next = lock.withLock('sqlite', () => order.push('write'))
+    gate.resolve()
+    await Promise.all([active, next, lock.drainAll()])
+    expect(order).toEqual(['commit', 'write'])
   })
 
   it('retries SQLITE_BUSY/LOCKED errors including extended WAL codes and propagates non-busy errors immediately', async () => {
@@ -168,6 +187,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const routes = new Map<string, ConnectionFetchRoute>()
     const header = buildSessionHeader('root-future' as SessionId)
     const fakeAgent = { id: 'root-future' as SessionId, session: { header } } as unknown as Agent
@@ -208,6 +228,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const routes = new Map<string, ConnectionFetchRoute>()
     const header = buildSessionHeader('root-http' as SessionId)
     const fakeAgent = {
@@ -388,6 +409,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
       mkdirSync(profileDir, { recursive: true })
       const ctx = new Context()
       contexts.push(ctx)
+      provideDsh03Runtime(ctx)
       const routes = new Map<string, ConnectionFetchRoute>()
       const liveAgents = new Map<string, Agent>()
       const sessionListeners: Array<(session: Agent['session']) => void> = []
@@ -559,6 +581,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const routes = new Map<string, ConnectionFetchRoute>()
     let releaseFlush!: () => void
     const flushGate = new Promise<void>((resolve) => {
@@ -691,6 +714,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const routes = new Map<string, ConnectionFetchRoute>()
     const header = buildSessionHeader('root-late' as SessionId)
     const fakeAgent = {
@@ -753,6 +777,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideDsh03Runtime(ctx)
     const routes = new Map<string, ConnectionFetchRoute>()
     const agents = new Map<string, Agent>()
     let holdFlush = false
@@ -867,6 +892,7 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
 
       const ctx = new Context()
       contexts.push(ctx)
+      provideDsh03Runtime(ctx)
       await ctx.plugin(LlmRuntime)
       class StubLlm extends LlmAdapter {
         override async listModels(provider: string) {

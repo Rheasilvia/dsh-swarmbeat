@@ -45,11 +45,18 @@ export function view(page: Page) {
     await input.fill(message)
     await input.press('Enter')
   }
-  const discover = async (
-    query: '/' | '/swarmit' | '/beat' = '/swarmit',
-    command: 'swarmit' | 'beat' = query === '/beat' ? 'beat' : 'swarmit',
-  ) => {
+  const clearSlash = async () => {
+    await input.press('Escape')
+    await input.press('ControlOrMeta+a')
+    await input.press('Backspace')
+  }
+  const openSlash = async (query: '/' | '/swarmit' = '/') => {
+    await input.click()
     await input.fill(query)
+    await input.press('End')
+  }
+  const discover = async (query: '/' | '/swarmit' = '/swarmit', command: 'swarmit' = 'swarmit') => {
+    await openSlash(query)
     const option = page.getByRole('option', { name: new RegExp('^' + command + ' ') })
     await option.waitFor()
     const icon = option.locator('svg[aria-hidden="true"]')
@@ -74,10 +81,7 @@ export function view(page: Page) {
   const activate = async (message: string) => {
     const spaceIndex = message.indexOf(' ')
     const rawCommand = spaceIndex >= 0 ? message.slice(1, spaceIndex) : message.slice(1)
-    assert(
-      message.startsWith('/') && (rawCommand === 'swarmit' || rawCommand === 'beat'),
-      'Unsupported command: ' + message,
-    )
+    assert(message.startsWith('/') && rawCommand === 'swarmit', 'Unsupported command: ' + message)
     const body = spaceIndex >= 0 ? message.slice(spaceIndex + 1) : ''
     await (await discover('/', rawCommand)).click()
     await input.press('End')
@@ -87,7 +91,32 @@ export function view(page: Page) {
   const enabled = page.getByRole('switch', { name: 'Enable SwarmBeat', checked: true })
   const bar = page.getByRole('region', { name: 'Swarm (Running)' })
   const board = page.getByRole('region', { name: 'Swarm Board', exact: true })
-  return { button, input, text, tab, send, discover, activate, enabled, bar, board }
+  return {
+    button,
+    input,
+    text,
+    tab,
+    send,
+    clearSlash,
+    openSlash,
+    discover,
+    activate,
+    enabled,
+    bar,
+    board,
+  }
+}
+
+export async function selectSwarmBeatPlugin(page: Page) {
+  const toggleSwitch = page.getByRole('switch', { name: 'Enable SwarmBeat' })
+  const navItem = page
+    .getByRole('navigation', { name: 'Plugin navigation' })
+    .getByRole('button', { name: 'SwarmBeat', exact: true })
+  await toggleSwitch.or(navItem).first().waitFor()
+  if (!(await toggleSwitch.isVisible()) && (await navItem.isVisible())) {
+    await navItem.click()
+  }
+  await toggleSwitch.waitFor()
 }
 
 export async function startReview(
@@ -100,11 +129,14 @@ export async function startReview(
   commandsTurn1Tools = undefined
   const { button, enabled, send, activate, text, bar } = view(page)
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await enabled.waitFor()
   await record('enabled')
   await button('New session').filter({ hasText: 'New Session' }).click()
   await button('Add workspace').click()
-  const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' })
+  const picker = page.getByRole('dialog', {
+    name: /^(Select Workspace Directory|Select folder)$/,
+  })
   const folder = basename(workspace)
   const row = picker.getByRole('listitem').getByRole('button', { name: folder, exact: true })
   await row.click()
@@ -219,7 +251,7 @@ async function checkHistoricalWorker(model: Provider, phase: 'live' | 'restart')
 }
 
 export async function review(page: Page, model: Provider, record: Evidence) {
-  const { button, text, bar, board, tab, send, discover, input } = view(page)
+  const { button, text, bar, board, tab, send, clearSlash, openSlash, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
     const next = await model.next('coordinator')
     assert.match(next.result, /"kind":"inherit"/)
@@ -337,16 +369,19 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await record('member-chat')
   await chat.getByRole('button', { name: 'Close' }).click()
   await tab('Board').click()
-  const beatOption = await discover('/', 'beat')
-  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
-  await beatOption.click()
+  await openSlash('/')
+  await page.getByRole('option', { name: /^swarmit / }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
+  await clearSlash()
+  const swarmitOption = await discover('/', 'swarmit')
+  await swarmitOption.click()
   await input.press('End')
   await input.press('Enter')
-  const aliasCard = page.getByRole('button', {
+  const bareCard = page.getByRole('button', {
     name: /Swarm Launch.*Swarm activated|Swarm 协作启动.*已激活 Swarm 协作/,
   })
-  await aliasCard.waitFor()
-  assert.match(await aliasCard.innerText(), /\/swarmit \[goal\]/)
+  await bareCard.waitFor()
+  assert.match(await bareCard.innerText(), /\/swarmit \[goal\]/)
   sent.say('Defaults checked.')
   wake.call('read_board', { since: 1 })
   const unread = await model.next('commands')
@@ -377,46 +412,58 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   const response = await checkHistoricalWorker(model, 'live')
   response.say('Yes, the review is complete.')
   await text('Yes, the review is complete.').waitFor()
+  await input.click()
+  await input.fill('/beat Check retired alias.')
+  await input.press('Escape')
+  await input.press('Enter')
+  const retiredAlias = await model.next('coordinator')
+  assert(
+    retiredAlias.fresh.some((line) => line.includes('/beat Check retired alias.')),
+    'Expected /beat text to pass through as ordinary chat',
+  )
+  assert(!retiredAlias.tools.includes('swarm'), '/beat must not reopen a finished swarm')
+  assert(retiredAlias.tools.includes('subagent'))
+  retiredAlias.say('Handled /beat as ordinary chat.')
+  await text('Handled /beat as ordinary chat.').waitFor()
+  assert.equal(await bar.count(), 0)
+  assert.equal(await page.getByRole('button', { name: '/beat', exact: true }).count(), 0)
   model.idle()
   await record('finished')
 }
 
 async function noCommand(page: Page) {
-  const { input } = view(page)
-  await input.fill('/')
+  const { clearSlash, openSlash } = view(page)
+  await openSlash('/')
   await page.getByRole('option', { name: /^Compact / }).waitFor()
   assert.equal(await page.getByRole('option', { name: /^swarmit / }).count(), 0)
   assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
-  await input.press('Escape')
-  await input.fill('')
+  await clearSlash()
 }
 
 export async function toggle(page: Page, record: Evidence) {
-  const { button, enabled, discover, input } = view(page)
+  const { button, enabled, clearSlash, discover } = view(page)
   const disabled = page.getByRole('switch', {
     name: 'Enable SwarmBeat',
     checked: false,
     disabled: false,
   })
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await enabled.click()
   await disabled.waitFor()
   await record('disabled')
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await disabled.click()
   await page
     .getByRole('switch', { name: 'Enable SwarmBeat', checked: true, disabled: false })
     .waitFor()
   await button('New session').filter({ hasText: 'New Session' }).click()
   await discover()
-  await input.press('Escape')
-  await input.fill('')
-  const beatOption = await discover('/', 'beat')
-  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
-  await input.press('Escape')
-  await input.fill('')
+  assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
+  await clearSlash()
   await openOriginal(page)
   await checkPanel(
     page,
@@ -537,13 +584,21 @@ export async function history(page: Page, model: Provider, record: Evidence) {
 }
 
 export async function uninstalled(page: Page, model: Provider, record: Evidence) {
-  const { button, send, text } = view(page)
+  const { button, input, text } = view(page)
   await button('Plugins').click()
-  await button('View Voice input').waitFor()
+  const pluginNav = page.getByRole('navigation', { name: 'Plugin navigation' })
+  await button('View Voice input')
+    .or(pluginNav.getByRole('button', { name: 'Voice input', exact: true }))
+    .first()
+    .waitFor()
   assert.equal(await page.getByRole('switch', { name: 'Enable SwarmBeat' }).count(), 0)
+  assert.equal(await pluginNav.getByRole('button', { name: 'SwarmBeat', exact: true }).count(), 0)
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
-  await send('Ready for a new task?')
+  await page.getByRole('button', { name: 'Send message', exact: true, disabled: true }).waitFor()
+  await input.click()
+  await page.keyboard.insertText('Ready for a new task?')
+  await button('Send message').click()
   const normal = await model.next('coordinator')
   assert(normal.text.includes('Ready for a new task?'))
   assert(normal.tools.includes('subagent') && !normal.tools.includes('swarm'))

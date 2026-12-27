@@ -137,7 +137,7 @@ async function verifySource({ label, spec, expected, binary = cli, registry }: S
       )
       match(denied, /ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED/)
       const key = `${name}@${gitSpec}`
-      ok(denied.includes(key), 'Unexpected Git approval key')
+      ok(denied.replace(/\r?\n[ \t]+/g, '').includes(key), 'Unexpected Git approval key')
       appendFileSync(
         join(dir, 'pnpm-workspace.yaml'),
         `\nallowBuilds:\n  ${JSON.stringify(key)}: true\n`,
@@ -173,6 +173,27 @@ async function verifySource({ label, spec, expected, binary = cli, registry }: S
 
 let metadataHits = 0
 let downloads = 0
+const metadataRoutes = new Set([
+  '/@deepseek-ai%2fschemastery',
+  '/@deepseek-ai%2fcosmokit',
+  '/@standard-schema%2fspec',
+])
+const dependencyList = z.object({
+  dependencies: z.record(z.string(), z.unknown()).optional(),
+  optionalDependencies: z.record(z.string(), z.unknown()).optional(),
+})
+function includeDependencies(entry: unknown) {
+  const { dependencies, optionalDependencies } = dependencyList.parse(entry)
+  for (const [id, child] of Object.entries({ ...dependencies, ...optionalDependencies })) {
+    metadataRoutes.add('/' + id.replace('/', '%2f').toLowerCase())
+    includeDependencies(child)
+  }
+}
+const installed = execFileSync('pnpm', ['list', '--prod', '--depth', 'Infinity', '--json'], {
+  cwd: root,
+  encoding: 'utf8',
+})
+includeDependencies(z.array(dependencyList).parse(JSON.parse(installed))[0])
 const archiveRoute = `/${name}/-/${name}-${pkg.version}.tgz`
 const registry = createServer((request, response) => {
   const route = request.url ?? ''
@@ -192,9 +213,7 @@ const registry = createServer((request, response) => {
         versions: { [version]: { ...pkg, dist: { integrity, tarball: origin + archiveRoute } } },
       }),
     )
-  } else if (
-    /^\/(?:@deepseek-ai%2f(?:schemastery|cosmokit)|@standard-schema%2fspec|zod)$/i.test(route)
-  ) {
+  } else if (metadataRoutes.has(route.toLowerCase())) {
     response.writeHead(302, { location: 'https://registry.npmjs.org' + route })
     response.end()
   } else {

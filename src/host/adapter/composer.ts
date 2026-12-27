@@ -1,5 +1,3 @@
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
@@ -7,7 +5,6 @@ import {
   isMonitorMember,
   isNarratorMember,
   isVerifierMember,
-  memberWorkspacesOf,
   resolvePublicRole,
   type MemberConfinementState,
   type SwarmMemberDuty,
@@ -16,8 +13,6 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import { skillsForPublicRole, type AssembledPromptSection } from '@host/agent'
-import { SwarmAddCodedError } from '@host/swarm'
-import { isSamePath } from '@host/platform'
 import {
   buildSwarmToolsForMember,
   MONITOR_DENIED_TOOLS,
@@ -25,13 +20,9 @@ import {
   VERIFIER_SHELL_DENIED_TOOLS,
   VERIFIER_WRITE_DENIED_TOOLS,
 } from '@host/plugins'
-import { lookupOptionalService, readAgentWorkingDirectory } from '@host/compat'
-import {
-  grantSessionWritableRoot,
-  resolveVerifierSandboxConfinement,
-  restrictBuiltinTools,
-  type WritableRootGrantContext,
-} from './spawn/confinement.ts'
+import { lookupOptionalService } from '@host/compat'
+import { restrictBuiltinTools } from './spawn/confinement.ts'
+import type { DshRuntimeProvider } from './provider.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { drainDisposers, type DshSessionRegistry } from './sessions.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './hooks.ts'
@@ -50,6 +41,7 @@ function safeSectionOrder(agentCtx: Context): number {
 
 export interface DshAgentComposerDeps {
   readonly ctx: Context
+  readonly provider: DshRuntimeProvider
   readonly registry: DshSessionRegistry
   readonly requireRuntime: () => DshAdapterRuntime
   readonly channels?: boolean
@@ -152,6 +144,8 @@ export class DshAgentComposer {
 
   wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {
     wireDshAgentLifecycle(
+      this.#deps.ctx,
+      this.#deps.provider,
       this.#deps.registry,
       this.#deps.requireRuntime(),
       agent,
@@ -180,115 +174,79 @@ export class DshAgentComposer {
     const { ctx, registry } = this.#deps
     if (registry.hasComposed(agent)) return
     registry.markComposed(agent)
-    const runtime = this.#deps.requireRuntime()
-    const roleFields = {
-      role: spec.role,
-      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
-    }
-    const memberRef = { name: spec.memberName, ...roleFields }
-    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
-      channels: this.#chOn(),
-      role: spec.role,
-      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
-    })
-    const capabilities = getRoleCapabilities(memberRef)
-    const narrator = isNarratorMember(memberRef)
-    const monitor = isMonitorMember(memberRef)
-    const verifier = isVerifierMember(memberRef)
-
-    let extraDenied: readonly string[] = []
-    if (verifier) {
-      const confinement = resolveVerifierSandboxConfinement(ctx, agent.session)
-      const name = spec.memberName.toLowerCase()
-      this.#conf.set(name, confinement)
-      registry.registerMemberDisposer(name, () => this.#conf.delete(name))
-      spec.onConfinementResolved?.(confinement)
-      extraDenied =
-        confinement === 'verified'
-          ? VERIFIER_WRITE_DENIED_TOOLS
-          : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
-    } else if (monitor) {
-      extraDenied = MONITOR_DENIED_TOOLS
-    } else if (narrator) {
-      extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
-    }
-
-    registry.registerMemberDisposer(
-      spec.memberName,
-      agent.ctx.tools.register(tools.swarm),
-      ...(tools.swarm_task !== undefined ? [agent.ctx.tools.register(tools.swarm_task)] : []),
-      ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
-      agent.ctx.tools.register(tools.read_board),
-      agent.ctx.tools.register(tools.swarm_wait),
-      ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
-        ? [agent.ctx.tools.register(tools.stage_artifact)]
-        : []),
-      ...this.#regSkills(agent, resolvePublicRole(memberRef)),
-      ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
-    )
-
-    this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
-
-    if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
-      const workspace = spec.workspace
-      const wd = lookupOptionalService(ctx, 'workingDirectory')
-      try {
-        const matches = () => {
-          if (typeof wd?.get !== 'function') return false
-          const current = wd.get(agent.session)
-          return typeof current === 'string' && isSamePath(current, workspace.path)
-        }
-        if (workspace.kind !== 'inherit' || !matches()) {
-          if (workspace.owned && workspace.path.length > 0) {
-            mkdirSync(workspace.path, { recursive: true })
-          }
-          if (typeof wd?.set === 'function') {
-            await wd.set(agent, workspace.path)
-          } else if (spec.forked) {
-            throw new Error('working directory setter unavailable')
-          }
-        }
-        if (spec.forked && !matches()) throw new Error('working directory not confirmed')
-      } catch (cause) {
-        if (!spec.forked) throw cause
-        throw new SwarmAddCodedError(
-          'fork_boundary_unsupported',
-          `cannot verify the workspace for forked worker ${JSON.stringify(spec.memberName)}`,
-          { cause },
-        )
-      }
-    }
-
-    const activeWorkingDirectory = readAgentWorkingDirectory(ctx, agent)
-    const writableDisposers: Array<() => void> = []
-    const grantCtx: WritableRootGrantContext = {
-      ctx,
-      session: agent.session,
-      activeWorkingDirectory,
-      registeredDirs: [],
-      disposers: writableDisposers,
-    }
     try {
-      if (!verifier) {
-        for (const ws of memberWorkspacesOf(spec)) {
-          if (ws.owned && ws.path.length > 0) {
-            grantSessionWritableRoot(grantCtx, ws.path)
-          }
-        }
+      const runtime = this.#deps.requireRuntime()
+      const roleFields = {
+        role: spec.role,
+        ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+        ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
       }
-      if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
-        grantSessionWritableRoot(grantCtx, dirname(spec.overviewFile))
+      const memberRef = { name: spec.memberName, ...roleFields }
+      const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
+        channels: this.#chOn(),
+        role: spec.role,
+        ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+        ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+      })
+      const capabilities = getRoleCapabilities(memberRef)
+      const narrator = isNarratorMember(memberRef)
+      const monitor = isMonitorMember(memberRef)
+      const verifier = isVerifierMember(memberRef)
+
+      let extraDenied: readonly string[] = []
+      if (verifier) {
+        const confinement = this.#deps.provider.resolveVerifierConfinement(ctx, agent.session)
+        const name = spec.memberName.toLowerCase()
+        this.#conf.set(name, confinement)
+        registry.registerMemberDisposer(name, () => this.#conf.delete(name))
+        spec.onConfinementResolved?.(confinement)
+        extraDenied =
+          confinement === 'verified'
+            ? VERIFIER_WRITE_DENIED_TOOLS
+            : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
+      } else if (monitor) {
+        extraDenied = MONITOR_DENIED_TOOLS
+      } else if (narrator) {
+        extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
       }
-    } finally {
-      registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
+
+      registry.registerMemberDisposer(
+        spec.memberName,
+        agent.ctx.tools.register(tools.swarm),
+        ...(tools.swarm_task !== undefined ? [agent.ctx.tools.register(tools.swarm_task)] : []),
+        ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
+        agent.ctx.tools.register(tools.read_board),
+        agent.ctx.tools.register(tools.swarm_wait),
+        ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
+          ? [agent.ctx.tools.register(tools.stage_artifact)]
+          : []),
+        ...this.#regSkills(agent, resolvePublicRole(memberRef)),
+        ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
+      )
+
+      this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
+
+      const workspaceDisposers = await this.#deps.provider.bindMemberWorkspaces({
+        ctx,
+        agent,
+        memberName: spec.memberName,
+        forked: spec.forked === true,
+        verifier,
+        narrator,
+        workspace: spec.workspace,
+        ...(spec.workspaces !== undefined ? { workspaces: spec.workspaces } : {}),
+        ...(spec.overviewFile !== undefined ? { overviewFile: spec.overviewFile } : {}),
+      })
+      registry.registerMemberDisposer(spec.memberName, ...workspaceDisposers)
+      this.wireAgentLifecycle(
+        agent,
+        spec.memberName,
+        spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
+      )
+    } catch (error) {
+      registry.unmarkComposed(agent)
+      throw error
     }
-    this.wireAgentLifecycle(
-      agent,
-      spec.memberName,
-      spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
-    )
   }
 
   #regSkills(agent: Agent, publicRole: SwarmPublicRole): Array<() => void> {

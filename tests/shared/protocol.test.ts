@@ -64,7 +64,6 @@ import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_DEFAULT_PAGE_BYTES,
-  SWARM_DEPRECATED_COMMAND,
   SWARM_DISPLAY_COMMANDS,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_LIVE_WORKERS_MAX,
@@ -141,15 +140,14 @@ describe('protocol package', () => {
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expect(SWARM_PRIMARY_COMMAND).toBe('swarmit')
-    expect(SWARM_DEPRECATED_COMMAND).toBe('beat')
-    expect(SWARM_REGISTERED_COMMANDS).toEqual(['swarmit', 'beat'])
-    expect(SWARM_DISPLAY_COMMANDS).toEqual(['swarmit', 'beat', 'agy-swarm'])
+    expect(SWARM_REGISTERED_COMMANDS).toEqual(['swarmit'])
+    expect(SWARM_DISPLAY_COMMANDS).toEqual(['swarmit', 'agy-swarm'])
     expect(isSwarmRegisteredCommand('swarmit')).toBe(true)
-    expect(isSwarmRegisteredCommand('beat')).toBe(true)
+    expect(isSwarmRegisteredCommand('beat')).toBe(false)
     expect(isSwarmRegisteredCommand('agy-swarm')).toBe(false)
     expect(isSwarmRegisteredCommand(undefined)).toBe(false)
-    expectTypeOf<SwarmRegisteredCommand>().toEqualTypeOf<'swarmit' | 'beat'>()
-    expectTypeOf<SwarmDisplayCommand>().toEqualTypeOf<'swarmit' | 'beat' | 'agy-swarm'>()
+    expectTypeOf<SwarmRegisteredCommand>().toEqualTypeOf<'swarmit'>()
+    expectTypeOf<SwarmDisplayCommand>().toEqualTypeOf<'swarmit' | 'agy-swarm'>()
     expect(NATIVE_MEMBER_KEYS).toHaveLength(15)
     expectTypeOf<keyof NativeMemberRecord>().toEqualTypeOf<(typeof NATIVE_MEMBER_KEYS)[number]>()
     expectTypeOf<SwarmMemberRole>().toEqualTypeOf<
@@ -167,6 +165,7 @@ describe('protocol package', () => {
       'SWARM_PLACEHOLDER_NAMES',
       'SWARM_RESERVED_NAMES',
       'SWARM_RESERVED_CHANNELS',
+      'SWARM_DEPRECATED_COMMAND',
       'SWARM_PROTOCOL_VERSION',
       'getSwarmProtocolDescriptor',
       'normalizeDshSubagentName',

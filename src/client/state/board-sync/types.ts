@@ -1,9 +1,11 @@
-import type {
-  DecoratedBoardMessage,
-  StageSnapshot,
-  SwarmGraphSnapshot,
-  SwarmOverviewView,
-  SwarmProjectionSnapshot,
+import {
+  getRoleCapabilities,
+  isSwarmMemberRole,
+  type DecoratedBoardMessage,
+  type StageSnapshot,
+  type SwarmGraphSnapshot,
+  type SwarmOverviewView,
+  type SwarmProjectionSnapshot,
 } from '@shared'
 
 export const SWARM_BOARD_VIEW_TABS = ['overview', 'board', 'stage', 'graph', 'members'] as const
@@ -146,6 +148,7 @@ export interface BoardSyncStoreOptions {
   readonly debounceMs?: number
   readonly leaseMs?: number
   readonly heartbeatMs?: number
+  readonly onSnapshot?: (swarmId: string, snapshot: SwarmProjectionSnapshot) => void
 }
 
 export interface BoardSyncStore {
@@ -256,6 +259,54 @@ export function computeMaxSeq(
 
 export function createEmptyStageSnapshot(swarmId: string, head = 0): StageSnapshot {
   return { swarmId, head, artifacts: [] }
+}
+
+function isLivePostFinishMember(raw: unknown): raw is Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null) return false
+  const m = raw as Record<string, unknown>
+  if (m['killed'] === true || m['retired'] === true) return false
+  const role = isSwarmMemberRole(m['role']) ? m['role'] : undefined
+  const name = typeof m['name'] === 'string' ? m['name'] : ''
+  if (role === undefined && name.length === 0) return false
+  return getRoleCapabilities({ name, ...(role !== undefined ? { role } : {}) }).wakeableAfterFinish
+}
+
+function isSettledMembers(members: unknown, working: number): boolean {
+  if (working !== 0) return false
+  if (!Array.isArray(members)) return true
+  for (const raw of members) {
+    if (!isLivePostFinishMember(raw)) continue
+    if (raw['state'] === 'working') return false
+  }
+  return true
+}
+
+export function isSettledSwarmSnapshot(snapshot: {
+  readonly finished: boolean
+  readonly counts: { readonly working: number }
+  readonly members?: readonly {
+    readonly name?: string
+    readonly role?: string
+    readonly state?: string
+    readonly killed?: boolean
+    readonly retired?: boolean
+  }[]
+}): boolean {
+  if (!snapshot.finished) return false
+  return isSettledMembers(snapshot.members, snapshot.counts.working)
+}
+
+export function readSnapshotSettled(payload: unknown): boolean | null {
+  if (typeof payload !== 'object' || payload === null) return null
+  const record = payload as Record<string, unknown>
+  const counts = record['counts']
+  if (typeof record['finished'] !== 'boolean' || typeof counts !== 'object' || counts === null) {
+    return null
+  }
+  const working = (counts as Record<string, unknown>)['working']
+  if (typeof working !== 'number') return null
+  if (!record['finished']) return false
+  return isSettledMembers(record['members'], working)
 }
 
 export function createStaticBoardSyncState(input: StaticBoardSyncInput): BoardSyncState {

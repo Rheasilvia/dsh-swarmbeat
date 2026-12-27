@@ -131,7 +131,7 @@ export class Board {
   onPost(fn: (message: S.DecoratedBoardMessage) => void): () => void {
     return this.#on('post', fn)
   }
-  onWake(fn: (message: S.DecoratedBoardMessage, retry?: readonly string[]) => void) {
+  onWake(fn: PostExecutionDeps['onPost']) {
     return this.#on('wake', fn)
   }
   onChange(fn: () => void): () => void {
@@ -378,8 +378,8 @@ export class Board {
     this.#emitter.removeAllListeners()
   }
 
-  readonly #emitPost: PostExecutionDeps['onPost'] = (decorated, retry) => {
-    this.#emitter.emit('wake', decorated, retry)
+  readonly #emitPost: PostExecutionDeps['onPost'] = (decorated, retry, closesRound) => {
+    this.#emitter.emit('wake', decorated, retry, closesRound)
     if (retry) return
     this.#emitter.emit('post', decorated)
     this.#emitter.emit('change')

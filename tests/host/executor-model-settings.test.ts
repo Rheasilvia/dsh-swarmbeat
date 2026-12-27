@@ -30,6 +30,7 @@ import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SwarmModelsApiResponseSchema, type SwarmModelsApiResponse } from '@shared'
 import * as commandsPlugin from '@host/commands'
@@ -67,6 +68,7 @@ function makeHarness(
     readonly denyRunCodeRestrict?: boolean
   } = {},
 ) {
+  provideDsh03Runtime(ctx)
   const agents = new Map<string, FakeAgentHandle>()
   const commands = new Map<string, CommandDefinition>()
   const routes = new Map<string, ConnectionFetchRoute>()
@@ -196,6 +198,11 @@ function makeHarness(
           current = { ...next }
           modelSelections.push({ ...next })
         },
+      },
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        clear: () => undefined,
       },
       followup: (msg: UserMessage) => {
         followups.push(msg)

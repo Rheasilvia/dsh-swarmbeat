@@ -76,10 +76,17 @@ jobs:
               - key: rc3
                 version: 0.3.0-rc.5
                 revision: 42235f1263a2e7bd2e07617d27f498dcbb77a261
+                macRunner: macos-15
+                xcode: 26.3
+              - key: rc4
+                version: 0.4.0-rc.1
+                revision: a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+                macRunner: xcode-27
+                xcode: 27.3
             `;
-            const hosts = [...raw.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g)]
-              .map((m) => ({ key: m[1], version: m[2], revision: m[3] }));
-            if (hosts.length !== 1) process.exit(1);
+            const hosts = [...raw.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})\n\s+macRunner: (\S+)\n\s+xcode: (\d+\.\d+)/g)]
+              .map((m) => ({ key: m[1], version: m[2], revision: m[3], macRunner: m[4], xcode: m[5] }));
+            if (hosts.length !== 2) process.exit(1);
             console.log(JSON.stringify(hosts));
           ')"
           {
@@ -128,27 +135,17 @@ jobs:
             (cd ../candidate && sha256sum -c *.sha256)
           fi
           mkdir -p ../reports
-      - id: cache-cli
-        uses: actions/cache@v6.1.0
+      - uses: actions/cache@v6.1.0
         with:
-          path: ../cli
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
+          path: ${{ runner.temp }}/dsh-npm/_cacache
+          key: dsh-npm-web-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
       - name: Install isolated CLI
-        run: |
-          if [[ ! -f ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ]]; then
-            npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@$VERSION"
-          fi
-      - name: Exercise Web in Chrome and check non-GUI profiles
+        env:
+          npm_config_cache: ${{ runner.temp }}/dsh-npm
+        run: npm install --prefer-offline --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@$VERSION"
+      - name: Exercise Web in Chrome, OS sandbox boundaries, and non-GUI profiles
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            bash .github/scripts/run-parallel.sh \
-              "test:web" 'pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"' \
-              "dsh-profiles" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > "../reports/profiles-${KEY}.jsonl"'
-          else
-            pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"
-          fi
-
           case "$RUNNER_OS" in
             macOS) destination=../reports/macos ;;
             Windows) destination=../reports/windows ;;
@@ -156,6 +153,27 @@ jobs:
             *) exit 1 ;;
           esac
           mkdir -p "$destination/web-$KEY"
+          anchor_line="$([[ "$KEY" == rc3 ]] && echo 0.3 || echo 0.4)"
+          export DESTINATION="$destination"
+          export ANCHOR_LINE="$anchor_line"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash .github/scripts/run-parallel.sh \
+              "test:web" 'pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA" "$REVISION"' \
+              "dsh-profiles" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz "$GITHUB_SHA" "$REVISION" > "../reports/profiles-${KEY}.jsonl"' \
+              "os-boundaries" 'pnpm exec tsx tests/integration/dual-anchor/run.ts --suites boundaries --archive ../candidate/*.tgz --out "$DESTINATION" --revision "$GITHUB_SHA" --anchor-key "$KEY" --anchor-line "$ANCHOR_LINE" --anchor-modules ../cli/node_modules --anchor-revision "$REVISION"'
+          else
+            pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA" "$REVISION"
+            pnpm exec tsx tests/integration/dual-anchor/run.ts \
+              --suites boundaries \
+              --archive ../candidate/*.tgz \
+              --out "$destination" \
+              --revision "$GITHUB_SHA" \
+              --anchor-key "$KEY" \
+              --anchor-line "$anchor_line" \
+              --anchor-modules ../cli/node_modules \
+              --anchor-revision "$REVISION"
+          fi
+
           cp ../web/report.json "$destination/web-$KEY/"
       - name: Collect failure diagnostics
         if: failure()
@@ -187,9 +205,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos, windows-2025]
         host: ${{ fromJSON(needs.pack.outputs.hosts) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos' && matrix.host.macRunner || matrix.os }}
     name: desktop / ${{ matrix.os }} / DSH ${{ matrix.host.version }}
     timeout-minutes: 40
     env:
@@ -212,7 +230,7 @@ jobs:
           echo "CHROME_DEVEL_SANDBOX=/usr/local/sbin/chrome-devel-sandbox" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: ${{ (runner.os == 'Linux' && matrix.host.key == 'rc3') && '0' || '1' }}
+          fetch-depth: ${{ runner.os == 'Linux' && '0' || '1' }}
           persist-credentials: false
       - uses: ./.github/actions/setup-pnpm
       - uses: actions/download-artifact@v8.0.2
@@ -228,11 +246,10 @@ jobs:
             (cd ../candidate && sha256sum -c *.sha256)
           fi
           mkdir -p ../reports
-      - id: cache-pnpm11
-        uses: actions/cache@v6.1.0
+      - uses: actions/cache@v6.1.0
         with:
-          path: ../pnpm11
-          key: dsh-pnpm11-${{ runner.os }}-${{ runner.arch }}-11.28.5
+          path: ${{ runner.temp }}/dsh-npm/_cacache
+          key: dsh-npm-desktop-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}-pnpm11.28.5
       - uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/electron-cache
@@ -245,21 +262,31 @@ jobs:
           key: dsh-host-store-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-pnpm11.28.5
           restore-keys: |
             dsh-host-store-${{ runner.os }}-${{ runner.arch }}-
+      - id: xcode
+        name: Select Xcode for the native Desktop host
+        if: runner.os == 'macOS'
+        env:
+          XCODE_VERSION: ${{ matrix.host.xcode }}
+        run: |
+          export DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+          xcrun swift --version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "cache_suffix=-xcode-$XCODE_VERSION" >> "$GITHUB_OUTPUT"
       - id: cache-artifacts
         if: inputs.bypass_host_cache != true
         uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
-          key: dsh-host-artifacts-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-node24.24.0-pnpm11.28.5-v1
+          key: dsh-host-artifacts-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-node24.24.0-pnpm11.28.5-v1${{ steps.xcode.outputs.cache_suffix }}
       - name: Install isolated pnpm 11
-        run: |
-          if [[ ! -d ../pnpm11/node_modules/pnpm ]]; then
-            npm install --ignore-scripts --prefix ../pnpm11 pnpm@11.28.5
-          fi
+        env:
+          npm_config_cache: ${{ runner.temp }}/dsh-npm
+        run: npm install --prefer-offline --ignore-scripts --prefix ../pnpm11 pnpm@11.28.5
       - name: Build or restore pinned Desktop host
         env:
           ARTIFACTS_CACHE_HIT: ${{ steps.cache-artifacts.outputs.cache-hit }}
-          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          electron_config_cache: ${{ runner.temp }}/electron-cache
           HOST_STORE: ${{ runner.temp }}/dsh-host-pnpm-store
           ARTIFACTS_TAR: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
         run: |
@@ -299,21 +326,15 @@ jobs:
           fi
           cd apps/desktop/node_modules/electron
           node install.js
-      - id: cache-cli
-        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
-        uses: actions/cache@v6.1.0
-        with:
-          path: ../cli
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
-      - name: Exercise Electron Desktop, source installs, and compatibility
-        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
+      - name: Exercise Electron Desktop, pack smoke, and install sources
+        if: runner.os == 'Linux'
+        env:
+          npm_config_cache: ${{ runner.temp }}/dsh-npm
         run: |
           set -euo pipefail
-          prep_args=("build" "pnpm run build")
-          if [[ ! -x ../cli/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-cli" 'npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@${VERSION}"')
-          fi
-          bash .github/scripts/run-parallel.sh "${prep_args[@]}"
+          bash .github/scripts/run-parallel.sh \
+            "build" "pnpm run build" \
+            "install-cli" 'npm install --prefer-offline --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@${VERSION}"'
 
           landlock_src="$(find ../cli/node_modules -path '*/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run' -type f | head -n 1)"
           test -n "$landlock_src"
@@ -329,23 +350,19 @@ jobs:
           bash .github/scripts/run-parallel.sh \
             "test:desktop" 'xvfb-run -a pnpm run test:desktop ../host ../candidate/*.tgz ../desktop "$GITHUB_SHA"' \
             "pack-smoke" "pnpm run test:pack-smoke ../candidate/*.tgz" \
-            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json" \
-            "sources-12" "node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log" \
-            "sources-11" 'PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log'
+            "sources-12" 'node scripts/test-install-sources.ts ../candidate/*.tgz | tee "../reports/sources-${KEY}-12.log"' \
+            "sources-11" 'PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee "../reports/sources-${KEY}-11.log"'
 
           test -z "$(git status --porcelain)"
           mkdir -p "../reports/desktop-$KEY"
           cp ../desktop/report.json "../reports/desktop-$KEY/"
       - name: Exercise the Electron application and its CLI
-        if: "!(runner.os == 'Linux' && matrix.host.key == 'rc3')"
+        if: runner.os != 'Linux'
         run: |
-          launch=()
-          if [[ "$RUNNER_OS" == Linux ]]; then launch=(xvfb-run -a); fi
-          "${launch[@]}" pnpm run test:desktop ../host ../candidate/*.tgz ../desktop "$GITHUB_SHA"
+          pnpm run test:desktop ../host ../candidate/*.tgz ../desktop "$GITHUB_SHA"
           case "$RUNNER_OS" in
             macOS) destination=../reports/macos ;;
             Windows) destination=../reports/windows ;;
-            Linux) destination=../reports ;;
             *) exit 1 ;;
           esac
           mkdir -p "$destination/desktop-$KEY"
@@ -375,8 +392,72 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  compatibility:
+    needs: pack
+    runs-on: ubuntu-24.04
+    name: compatibility / dual-anchor & dual-SDK
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: candidate
+          path: candidate
+      - name: Verify candidate checksum
+        run: |
+          mv candidate ../candidate
+          (cd ../candidate && sha256sum -c *.sha256)
+          mkdir -p ../reports
+      - id: hosts
+        name: Resolve pinned anchor versions
+        env:
+          HOSTS_JSON: ${{ needs.pack.outputs.hosts }}
+        run: |
+          IFS=$'\t' read -r rc3_version rc4_version < <(node -e '
+            const hosts = new Map(JSON.parse(process.env.HOSTS_JSON).map((h) => [h.key, h.version]));
+            const rc3 = hosts.get("rc3");
+            const rc4 = hosts.get("rc4");
+            if (!rc3 || !rc4) process.exit(1);
+            console.log([rc3, rc4].join("\t"));
+          ')
+          {
+            echo "rc3=${rc3_version}"
+            echo "rc4=${rc4_version}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/dsh-npm/_cacache
+          key: dsh-npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.hosts.outputs.rc3 }}-${{ steps.hosts.outputs.rc4 }}
+      - name: Verify dual-host compatibility and real DSH 0.4 SDK typecheck
+        env:
+          npm_config_cache: ${{ runner.temp }}/dsh-npm
+          RC3_VERSION: ${{ steps.hosts.outputs.rc3 }}
+          RC4_VERSION: ${{ steps.hosts.outputs.rc4 }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/run-parallel.sh \
+            "install-rc3" 'npm install --prefer-offline --ignore-scripts --prefix ../rc3 "@deepseek-ai/dsh@${RC3_VERSION}"' \
+            "install-rc4" 'npm install --prefer-offline --ignore-scripts --prefix ../rc4 "@deepseek-ai/dsh@${RC4_VERSION}"'
+
+          bash .github/scripts/run-parallel.sh \
+            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.5.0 ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json' \
+            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules'
+
+          test -z "$(git status --porcelain)"
+      - run: mv ../reports reports
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reports-compatibility
+          path: reports
+          if-no-files-found: error
+          retention-days: 7
+
   verify:
-    needs: [web, desktop]
+    needs: [web, desktop, compatibility]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

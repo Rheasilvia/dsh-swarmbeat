@@ -1,6 +1,19 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Session, SessionId, SessionMessageProjection } from '@deepseek-ai/dsh-session'
+import type {
+  Session,
+  SessionEvent,
+  SessionHeader,
+  SessionHeaderMeta,
+  SessionId,
+  SessionLogOffset,
+  SessionMessageProjection,
+} from '@deepseek-ai/dsh-session'
+import {
+  evaluateDshRuntimeSources,
+  type DshRuntimeCompatibilityResult,
+  type DshRuntimeVersionSource,
+} from '@shared'
 
 export interface DshAgentPresetsService {
   readonly composedPreset?: (ctx: Context) => string | undefined
@@ -13,11 +26,17 @@ export interface DshPermissionPresetsService {
   readonly current?: (session: Session) => string | undefined
 }
 
+export interface DshSandboxResolvedPolicy {
+  readonly mode?: string
+  readonly workspaceRoot?: string
+  readonly additionalWritableRoots?: readonly string[]
+}
+
 export interface DshSandboxPolicyService {
   readonly overrideOf?: (session: Session) => string | undefined
   readonly resolve?: (request?: {
     readonly session?: Session
-  }) => { readonly mode?: string } | undefined
+  }) => DshSandboxResolvedPolicy | undefined
   readonly defaultMode?: string
   readonly registerWritableRoot?: (session: Session, directory: string) => () => void
 }
@@ -26,9 +45,66 @@ export interface DshApprovalService {
   readonly overrideOf?: (session: Session) => string | undefined
 }
 
+export interface DshWorkingDirectoryHost {
+  readonly id: string
+  readonly cwd: string
+}
+
 export interface DshWorkingDirectoryService {
   readonly get?: (session: Session) => string
-  readonly set?: (target: Agent, path: string) => Promise<string>
+  readonly set?: (
+    target: Agent,
+    path: string,
+    signal?: AbortSignal,
+    host?: DshWorkingDirectoryHost | null,
+  ) => Promise<string>
+  readonly host?: (session: Session) => DshWorkingDirectoryHost | undefined
+  readonly setHost?: (
+    target: Agent,
+    host: DshWorkingDirectoryHost | null,
+    signal?: AbortSignal,
+  ) => Promise<void>
+}
+
+export type DshAllowedExecHost =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }
+
+export interface DshExecHostPolicyService {
+  readonly localAlias?: string
+  readonly canSwitchHosts?: (session: Session) => boolean
+  readonly allowedHosts?: (session: Session) => readonly DshAllowedExecHost[]
+  readonly setAllowedHosts?: (session: Session, hosts: readonly DshAllowedExecHost[]) => void
+  readonly currentHost?: (session: Session) => DshAllowedExecHost
+  readonly setCurrentHost?: (
+    agent: Agent,
+    host: DshAllowedExecHost,
+    signal?: AbortSignal,
+  ) => Promise<void>
+}
+
+export interface DshWritableSessionData {
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffset
+  close(): Promise<void>
+}
+
+export interface DshSessionDataCreateOptions {
+  readonly seed?: readonly SessionEvent[]
+  readonly inheritedEventCount?: SessionLogOffset
+  readonly parentSource?: {
+    readonly sessionId: SessionId
+    readonly endSeq: SessionLogOffset
+  }
+  readonly signal?: AbortSignal
+}
+
+export interface DshSessionDataService {
+  readonly create?: (
+    id: SessionId,
+    meta?: SessionHeaderMeta,
+    options?: DshSessionDataCreateOptions,
+  ) => Promise<DshWritableSessionData>
 }
 
 export interface DshSessionsService {
@@ -77,6 +153,21 @@ export interface DshJobsService {
 export interface DshProfileContextService {
   readonly home: string
   readonly dir?: string
+  readonly runtimeVersion?: unknown
+}
+
+export interface DshPluginPackageResolutionEntry {
+  readonly name?: unknown
+  readonly version?: unknown
+  readonly scope?: unknown
+  readonly packageDir?: unknown
+  readonly declarer?: unknown
+}
+
+export interface DshPluginPackagesService {
+  readonly resolution?: {
+    readonly entries?: readonly DshPluginPackageResolutionEntry[]
+  }
 }
 
 export interface DshSkillRegistration {
@@ -98,8 +189,10 @@ export interface DshOptionalServiceMap {
   readonly agents: NonNullable<Context['agents']>
   readonly subagents: NonNullable<Context['subagents']>
   readonly sessions: DshSessionsService
+  readonly sessionData: DshSessionDataService
   readonly sessionPersistence: DshSessionPersistenceService
   readonly workingDirectory: DshWorkingDirectoryService
+  readonly execHostPolicy: DshExecHostPolicyService
   readonly llm: DshLlmService
   readonly subagentModelSelection: DshSubagentModelSelection
   readonly sandboxPolicy: DshSandboxPolicyService
@@ -109,6 +202,7 @@ export interface DshOptionalServiceMap {
   readonly systemPrompt: DshSystemPromptService
   readonly jobs: DshJobsService
   readonly profileContext: DshProfileContextService
+  readonly pluginPackages: DshPluginPackagesService
   readonly skills: DshSkillsService
   readonly tools: unknown
 }
@@ -212,4 +306,69 @@ export async function flushSessionPersistence(ctx: Context): Promise<void> {
   if (persistence !== undefined && typeof persistence.flush === 'function') {
     await persistence.flush().catch(() => undefined)
   }
+}
+
+const DSH_APP_BOOT_PACKAGE = '@deepseek-ai/dsh-app-boot'
+
+export function evaluateHostRuntimeCompatibility(ctx: Context): DshRuntimeCompatibilityResult {
+  const profileContext = lookupOptionalService(ctx, 'profileContext')
+  const pluginPackages = lookupOptionalService(ctx, 'pluginPackages')
+  const sources: DshRuntimeVersionSource[] = []
+
+  if (
+    typeof profileContext === 'object' &&
+    profileContext !== null &&
+    'runtimeVersion' in profileContext &&
+    profileContext.runtimeVersion !== undefined
+  ) {
+    sources.push({
+      source: 'profileContext.runtimeVersion',
+      version: profileContext.runtimeVersion,
+    })
+  }
+
+  const resolution =
+    typeof pluginPackages === 'object' && pluginPackages !== null
+      ? pluginPackages.resolution
+      : undefined
+  if (typeof resolution === 'object' && resolution !== null && 'entries' in resolution) {
+    const rawEntries: unknown = resolution.entries
+    if (rawEntries !== undefined && !Array.isArray(rawEntries)) {
+      return {
+        compatible: false,
+        reason: 'malformed',
+        detail: 'DSH pluginPackages.resolution.entries is malformed.',
+      }
+    }
+    if (Array.isArray(rawEntries)) {
+      const appBootEntries: DshPluginPackageResolutionEntry[] = []
+      for (const candidate of rawEntries) {
+        if (typeof candidate !== 'object' || candidate === null) continue
+        const entry = candidate as DshPluginPackageResolutionEntry
+        if (entry.name === DSH_APP_BOOT_PACKAGE && entry.scope === 'installation') {
+          appBootEntries.push(entry)
+        }
+      }
+      if (appBootEntries.length > 1) {
+        return {
+          compatible: false,
+          reason: 'conflicting',
+          detail: `Multiple installation-scope ${DSH_APP_BOOT_PACKAGE} entries found in pluginPackages.resolution.entries.`,
+        }
+      }
+      const uniqueEntry = appBootEntries[0]
+      if (
+        uniqueEntry !== undefined &&
+        'version' in uniqueEntry &&
+        uniqueEntry.version !== undefined
+      ) {
+        sources.push({
+          source: `pluginPackages(${DSH_APP_BOOT_PACKAGE})`,
+          version: uniqueEntry.version,
+        })
+      }
+    }
+  }
+
+  return evaluateDshRuntimeSources(sources)
 }

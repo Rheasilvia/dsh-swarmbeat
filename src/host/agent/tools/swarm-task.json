@@ -2,7 +2,7 @@
   "name": "swarm_task",
   "description": "Track, assign, submit, and review swarm tasks.",
   "variants": {
-    "coordinator": "Track before add: create (review_policy:independent for formal review), assign Worker owner (omit brief after add; assign actual author to unowned QA), assign_reviewer Verifier (adding a verifier alone grants no review authority), get/list (refreshes stale refs), update/move/reopen.",
+    "coordinator": "create before add (formal review_policy=independent). assign Worker (omit brief after add, actual author for unowned QA). Verifier has no review authority until assign_reviewer. get/list refresh stale refs. update for state, move for thread_id only (required), reopen.",
     "worker": "Call get first: update ordinary work to done, or for independent review post results then submit (req: task_id, expected_revision, evidence:[{seq}] or staged {artifact_id, revision}) and @mention reviewer with submission_id (republishes need fresh review; report missing assignments to @coordinator).",
     "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; notify @coordinator on returned).",
     "monitor": "Read-only task inspection (get/list).",

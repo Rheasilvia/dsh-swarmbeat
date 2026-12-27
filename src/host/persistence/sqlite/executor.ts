@@ -1,6 +1,8 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { SwarmExecutorModelConfig } from '@shared'
-import { runSqliteTx, type HostIo } from './io.ts'
+import { SqliteStorageError } from '../core/diagnostics.ts'
+import type { HostIo } from './io.ts'
+import type { SqliteComponentSchema } from './migrate.ts'
 
 export interface PersistedSessionExecutorRecord extends SwarmExecutorModelConfig {
   readonly rev: number
@@ -37,14 +39,40 @@ export const EMPTY_EXECUTOR_CONFIG: SwarmExecutorModelConfig = {
   effort: '',
 }
 
+export const EXECUTOR_SQLITE_SCHEMA: SqliteComponentSchema = {
+  component: 'executor',
+  targetVersion: 1,
+  verifyTables: ['executor_root_preferences', 'executor_home_defaults'],
+  init: (db) => {
+    db.exec(
+      'CREATE TABLE executor_root_preferences(id TEXT PRIMARY KEY,rev INTEGER NOT NULL,value TEXT NOT NULL) STRICT;CREATE TABLE executor_home_defaults(scope TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT',
+    )
+  },
+}
+
 const isText = (v: unknown): v is string => typeof v === 'string' && (v === '' || v.trim() !== '')
 const isVer = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
 function parseConfig(raw: string): SwarmExecutorModelConfig {
   if (raw === '') return { ...EMPTY_EXECUTOR_CONFIG }
-  const parsed: unknown = JSON.parse(raw)
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new SqliteStorageError(
+      'corrupt_schema',
+      'executor',
+      'Configured Executor settings contain corrupt JSON and cannot be read.',
+    )
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new SqliteStorageError(
+      'corrupt_schema',
+      'executor',
+      'Configured Executor settings have an invalid record format.',
+    )
+  }
   const { provider, model, effort } = parsed as Record<string, unknown>
   if (
     !isText(provider) ||
@@ -52,41 +80,19 @@ function parseConfig(raw: string): SwarmExecutorModelConfig {
     !isText(effort) ||
     Boolean(provider) !== Boolean(model)
   ) {
-    throw new Error()
+    throw new SqliteStorageError(
+      'corrupt_schema',
+      'executor',
+      'Configured Executor settings contain invalid provider, model, or effort values.',
+    )
   }
   return { provider, model, effort }
 }
 
-function ensureSchema(db: DatabaseSync): void {
-  const readVer = () =>
-    (
-      db.prepare("SELECT version FROM swarmbeat_schema WHERE component='executor'").get() as
-        { readonly version?: unknown } | undefined
-    )?.version
-  const has = db
-    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='swarmbeat_schema'")
-    .get()
-  const present = has ? readVer() : undefined
-  if (present !== undefined) {
-    if (present !== 1) throw new Error()
-    return
-  }
-  runSqliteTx(db, () => {
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS swarmbeat_schema(component TEXT PRIMARY KEY, version INTEGER NOT NULL) STRICT',
-    )
-    const ver = readVer()
-    if (ver === undefined) {
-      db.exec(
-        "CREATE TABLE executor_root_preferences(id TEXT PRIMARY KEY,rev INTEGER NOT NULL,value TEXT NOT NULL) STRICT;CREATE TABLE executor_home_defaults(scope TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;INSERT INTO swarmbeat_schema VALUES('executor',1)",
-      )
-    } else if (ver !== 1) {
-      throw new Error()
-    }
-  })
-}
-
-export function createSessionExecutorRepository(io: HostIo): SessionExecutorRepository {
+export function createSessionExecutorRepository(
+  io: HostIo,
+  getSchema: () => SqliteComponentSchema = () => EXECUTOR_SQLITE_SCHEMA,
+): SessionExecutorRepository {
   const cache = new WeakMap<DatabaseSync, Statements>()
 
   const stmts = (db: DatabaseSync): Statements => {
@@ -113,7 +119,13 @@ export function createSessionExecutorRepository(io: HostIo): SessionExecutorRepo
   const readRow = (db: DatabaseSync, key: string): PersistedSessionExecutorRecord => {
     const r = stmts(db).row.get(key) as
       { readonly rev?: unknown; readonly value?: unknown } | undefined
-    if (r && (!isVer(r.rev) || typeof r.value !== 'string')) throw new Error()
+    if (r && (!isVer(r.rev) || typeof r.value !== 'string')) {
+      throw new SqliteStorageError(
+        'corrupt_schema',
+        'executor',
+        'Configured Executor settings row is unreadable or damaged.',
+      )
+    }
     return {
       rev: (r?.rev as number | undefined) ?? 0,
       ...parseConfig((r?.value as string | undefined) ?? ''),
@@ -125,27 +137,62 @@ export function createSessionExecutorRepository(io: HostIo): SessionExecutorRepo
     return typeof r?.value === 'string' ? r.value : ''
   }
 
+  const assertSyncReadable = (): boolean => {
+    if (!io.hasSqliteFile()) return false
+    const schema = getSchema()
+    const inspected = io.inspectSqliteComponentSync(schema)
+    if (inspected.status === 'uninitialized') return false
+    if (inspected.status === 'needs_migration') {
+      throw new SqliteStorageError(
+        'migration_required',
+        schema.component,
+        `SwarmBeat SQLite component "${schema.component}" requires migration from version ${String(inspected.version)} before synchronous reads.`,
+        inspected.version,
+      )
+    }
+    return true
+  }
+
   return {
-    readHomeDefaultSync: () => io.readSqliteSync(readDefault, ensureSchema),
-    readHomeDefault: (signal) =>
-      io.readSqlite(readDefault, {
-        initSchema: ensureSchema,
+    readHomeDefaultSync: () => {
+      if (!assertSyncReadable()) return ''
+      return io.readSqliteSync(readDefault)
+    },
+    readHomeDefault: async (signal) => {
+      if (!io.hasSqliteFile()) return ''
+      const ensured = await io.ensureSqliteComponent(getSchema(), 'read', {
         ...(signal !== undefined ? { signal } : {}),
-      }),
-    readRootSync: (key) => io.readSqliteSync((db) => readRow(db, key), ensureSchema),
-    readRoot: (key, signal) =>
-      io.readSqlite((db) => readRow(db, key), {
-        initSchema: ensureSchema,
+      })
+      if (ensured.status === 'uninitialized') return ''
+      return io.readSqlite(readDefault, { ...(signal !== undefined ? { signal } : {}) })
+    },
+    readRootSync: (key) => {
+      if (!assertSyncReadable()) return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
+      return io.readSqliteSync((db) => readRow(db, key))
+    },
+    readRoot: async (key, signal) => {
+      if (!io.hasSqliteFile()) return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
+      const ensured = await io.ensureSqliteComponent(getSchema(), 'read', {
         ...(signal !== undefined ? { signal } : {}),
-      }),
-    initRoot: async (key, rawValue, signal) => {
-      await io.runSqliteWrite((db) => stmts(db).init.run(key, rawValue), {
-        initSchema: ensureSchema,
+      })
+      if (ensured.status === 'uninitialized') return { rev: 0, ...EMPTY_EXECUTOR_CONFIG }
+      return io.readSqlite((db) => readRow(db, key), {
         ...(signal !== undefined ? { signal } : {}),
       })
     },
-    saveRootCas: (input) =>
-      io.runSqliteWrite(
+    initRoot: async (key, rawValue, signal) => {
+      await io.ensureSqliteComponent(getSchema(), 'write', {
+        ...(signal !== undefined ? { signal } : {}),
+      })
+      await io.runSqliteWrite((db) => stmts(db).init.run(key, rawValue), {
+        ...(signal !== undefined ? { signal } : {}),
+      })
+    },
+    saveRootCas: async (input) => {
+      await io.ensureSqliteComponent(getSchema(), 'write', {
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      })
+      return io.runSqliteWrite(
         (db) => {
           if (input.signal?.aborted || input.canCommit?.() === false) return false
           const s = stmts(db)
@@ -155,9 +202,9 @@ export function createSessionExecutorRepository(io: HostIo): SessionExecutorRepo
           return true
         },
         {
-          initSchema: ensureSchema,
           ...(input.signal !== undefined ? { signal: input.signal } : {}),
         },
-      ),
+      )
+    },
   }
 }

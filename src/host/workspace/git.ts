@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { readErrorCode } from '@host/platform'
 
 export interface WorkspaceGitSpawnOptions {
@@ -101,6 +103,33 @@ const defaultGitRunner: WorkspaceGitRunner = (command, args, options) =>
       child.stdin.end()
     }
   })
+
+function readGitPath(file: string): string {
+  const stat = lstatSync(file)
+  if (!stat.isFile() || stat.size > 65536) return ''
+  return readFileSync(file, 'utf8').replace(/[\r\n]+$/u, '')
+}
+
+export function hasWorktreeLink(path: string): boolean {
+  try {
+    const directory = realpathSync.native(path)
+    const link = join(directory, '.git')
+    const target = /^gitdir: (.+)$/u.exec(readGitPath(link))?.[1]
+    if (!target) return false
+    const admin = resolve(directory, target)
+    const backLink = readGitPath(join(admin, 'gitdir'))
+    const common = readGitPath(join(admin, 'commondir'))
+    return (
+      backLink.length > 0 &&
+      common.length > 0 &&
+      relative(realpathSync.native(resolve(admin, backLink)), link) === '' &&
+      statSync(resolve(admin, common)).isDirectory() &&
+      statSync(join(admin, 'HEAD')).isFile()
+    )
+  } catch {
+    return false
+  }
+}
 
 export function cleanGitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }

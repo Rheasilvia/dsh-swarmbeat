@@ -13,7 +13,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
-import { isolatedEnvironment } from '../environment.ts'
+import { detectDshStorageBackend, isolatedEnvironment } from '../environment.ts'
 
 function version(dir: string) {
   return z
@@ -70,6 +70,9 @@ export async function runtime(repo: string, home: string, url: string) {
   const desktop = version(app)
   const pnpmVersion = version(pnpm)
   const dsh = version(cliDir)
+  const hostRevision = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim()
   const { DESKTOP_HOST_PROTOCOL_VERSION } = z
     .object({ DESKTOP_HOST_PROTOCOL_VERSION: z.number() })
     .parse(await import(pathToFileURL(join(app, 'src/host-protocol.ts')).href))
@@ -133,6 +136,14 @@ export async function runtime(repo: string, home: string, url: string) {
     app,
     env,
     cli,
-    versions: { desktop, dsh, nodeVersion, pnpmVersion, target },
+    versions: {
+      desktop,
+      dsh,
+      hostRevision,
+      storageBackend: detectDshStorageBackend(join(home, '.dsh')),
+      nodeVersion,
+      pnpmVersion,
+      target,
+    },
   }
 }

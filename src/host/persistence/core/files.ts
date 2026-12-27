@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   appendFileSync,
   existsSync,
@@ -8,8 +9,22 @@ import {
   statSync,
   readFileSync,
 } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { errorMessage, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError, type BoardDiagnosticFileCategory } from './diagnostics.ts'
+
+export function isMigrationId(value: string): boolean {
+  return /^\d+-[0-9a-f]{8}$/u.test(value)
+}
+
+export function isMigrationBackup(pointer: {
+  readonly migrationId: string
+  readonly backupPath: string
+}): boolean {
+  return (
+    isMigrationId(pointer.migrationId) && pointer.backupPath === `backups/${pointer.migrationId}`
+  )
+}
 
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
@@ -144,4 +159,66 @@ export function copyDefined<T extends object, K extends keyof T>(
 export function readJsonLines(filePath: string): readonly string[] {
   if (!existsSync(filePath)) return []
   return readFileSync(filePath, 'utf8').split(/\r?\n/u)
+}
+
+export function sha256Hex(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+export function recordFailedMigrationRun(
+  runDir: string,
+  migrationId: string,
+  error: unknown,
+  mode?: number,
+): void {
+  try {
+    mkdirSync(runDir, mode !== undefined ? { recursive: true, mode } : { recursive: true })
+    writeJsonAtomic(join(runDir, 'error.json'), {
+      migrationId,
+      failedAt: nowIso(),
+      error: errorMessage(error),
+    })
+  } catch {
+    return
+  }
+}
+
+export function resolveVersionStepChain<
+  T extends { readonly fromVersion: number; readonly toVersion: number },
+>(
+  fromVersion: number,
+  isTarget: (version: number) => boolean,
+  steps: readonly T[],
+  isValidStep: (step: T) => boolean = () => true,
+): readonly T[] | null {
+  if (isTarget(fromVersion)) return []
+  const byFrom = new Map<number, T[]>()
+  for (const step of steps) {
+    if (
+      !Number.isSafeInteger(step.fromVersion) ||
+      !Number.isSafeInteger(step.toVersion) ||
+      step.fromVersion === step.toVersion ||
+      !isValidStep(step)
+    ) {
+      continue
+    }
+    const list = byFrom.get(step.fromVersion) ?? []
+    list.push(step)
+    byFrom.set(step.fromVersion, list)
+  }
+  const queue: Array<{ readonly version: number; readonly chain: readonly T[] }> = [
+    { version: fromVersion, chain: [] },
+  ]
+  const visited = new Set<number>([fromVersion])
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const step of byFrom.get(current.version) ?? []) {
+      if (visited.has(step.toVersion)) continue
+      const next = [...current.chain, step]
+      if (isTarget(step.toVersion)) return next
+      visited.add(step.toVersion)
+      queue.push({ version: step.toVersion, chain: next })
+    }
+  }
+  return null
 }

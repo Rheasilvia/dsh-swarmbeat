@@ -1,8 +1,10 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { getRoleCapabilities } from '@shared'
 import { isQuotaError, type PreStepContext } from '@host/swarm'
+import type { DshRuntimeProvider } from './provider.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './sessions.ts'
 import { recordTurnBoundary, restoreTurnBoundary } from './members/control.ts'
@@ -41,6 +43,8 @@ function insertBeforeSnapshots(
 }
 
 export function wireDshAgentLifecycle(
+  ctx: Context,
+  provider: DshRuntimeProvider,
   registry: DshSessionRegistry,
   runtime: DshAdapterRuntime,
   agent: Agent,
@@ -153,7 +157,8 @@ export function wireDshAgentLifecycle(
           quotaHandledTurn = null
           return
         }
-        const alreadyHandled = reason.kind === 'error' && quotaHandledTurn === turn
+        runtime.recordLastTurnEnd(memberName, Number(event.seq))
+        const alreadyHandled = quotaHandledTurn === turn
         quotaHandledTurn = null
         if (reason.kind === 'error') {
           if (!alreadyHandled)
@@ -162,7 +167,7 @@ export function wireDshAgentLifecycle(
           return
         }
         const aborted = reason.kind === 'aborted' || reason.kind === 'interrupted'
-        if (aborted) runtime.onTurnAborted(memberName)
+        if (aborted && !alreadyHandled) runtime.onTurnAborted(memberName)
         runtime.onTurnEnd?.(memberName, turn, aborted)
       }
     }),
@@ -192,6 +197,28 @@ export function wireDshAgentLifecycle(
         if (awaitingInitialTurnStart) return next()
         const decision = await next()
         if (decision.kind === 'reject' || signal.aborted) return decision
+        if (provider.verifyPreStepBoundary !== undefined) {
+          const check = await provider.verifyPreStepBoundary({
+            ctx,
+            agent,
+            memberName,
+            step,
+            signal,
+          })
+          if (!check.ok) {
+            if (typeof ctx.logger?.warn === 'function') {
+              ctx.logger.warn(`SwarmBeat boundary guard blocked @${memberName}: ${check.reason}`)
+            }
+            const member = runtime.resolveMember(memberName)
+            const blockedAfterFinish =
+              runtime.isFinished?.() === true &&
+              (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
+            if (!blockedAfterFinish) {
+              void runtime.onTurnError(memberName, new Error(check.reason)).catch(() => undefined)
+            }
+            return { kind: 'reject', reason: check.reason } as PreStepDecision
+          }
+        }
         if (runtime.resolveMember(memberName)?.manual_pause) return { kind: 'reject' }
         const allowHeadHook = step === 1 && decision.messages.length > 0
         let preStepMessages: PreStepContext['messages'] = allowHeadHook ? messages : []
@@ -259,21 +286,24 @@ export function wireDshAgentLifecycle(
         warnedSeq = read?.seq
       })
     }),
-    agent.ctx.on('agent/request-error', async (payload, next) => {
-      if (awaitingInitialTurnStart) return next()
-      if (isQuotaError(payload.failure)) {
+    provider.registerRequestFailureHook(agent, async ({ turn, failure }) => {
+      if (awaitingInitialTurnStart) return 'delegate'
+      if (isQuotaError(failure)) {
         const member = runtime.resolveMember(memberName)
         if (
           runtime.isFinished?.() === true &&
           (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
         ) {
-          return next()
+          return 'delegate'
         }
-        quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
-        await runtime.onTurnError(memberName, payload.failure)
-        return undefined
+        if (turn !== undefined && quotaHandledTurn === turn) {
+          return 'handled'
+        }
+        quotaHandledTurn = turn ?? null
+        await runtime.onTurnError(memberName, failure)
+        return 'handled'
       }
-      return next()
+      return 'delegate'
     }),
   ]
   if (memberName === 'coordinator') registry.registerDisposer(...disposers)

@@ -105,21 +105,22 @@ export async function executeBoardPost(
       channels: deps.board.listChannels().map((ch) => ch.name),
       acceptUnknownChannels: true,
     }).ordered.length > 0
+  const closesRound = isCoordinatorLeadingDone && !hasMention
   const existingDuplicate = deps.board.lookupRequestId({
     agent: actor.name,
+    closesRound,
     ...postFields,
   })
   const resumeUnfinishedDone =
     existingDuplicate !== null &&
-    isCoordinatorLeadingDone &&
-    !hasMention &&
+    closesRound &&
     !deps.board.finished &&
     existingDuplicate.seq >= deps.board.currentRoundStartSeq() &&
     !deps.board.hasFinishedPostSeq(existingDuplicate.seq)
   if (existingDuplicate !== null && !resumeUnfinishedDone) {
     return formatOutcome(existingDuplicate, existingDuplicate.warnings, true)
   }
-  if (isCoordinatorLeadingDone && !hasMention) {
+  if (closesRound) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.spawner.hasPendingAdds(),
       postMessage: async () => {
@@ -127,6 +128,7 @@ export async function executeBoardPost(
           existingDuplicate ??
           (await deps.board.append({
             agent: actor.name,
+            closesRound,
             ...postFields,
             beforeCommit: () => assertIndependentReviewsAccepted(deps.board),
           }))

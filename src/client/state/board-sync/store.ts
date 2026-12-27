@@ -1,5 +1,7 @@
+import { SwarmProjectionSnapshotSchema } from '@shared'
 import {
   createMultiplexCoordinator,
+  isSettledSwarmSnapshot,
   readSnapshotSettled,
 } from '@client/state/board-sync/transport/multiplexer'
 import { SwarmSyncSession } from './session.ts'
@@ -49,24 +51,27 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
     ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
   })
 
-  const explicitSettled = new Set<string>()
   const sessionTransport: BoardTransport = {
-    fetch: coordinator.isMultiplexed
-      ? async (request, signal) => {
-          const result = await baseTransport.fetch(request, signal)
-          if (
-            result.ok &&
-            request.endpoint === 'snapshot' &&
-            !explicitSettled.has(request.swarmId)
-          ) {
-            const settled = readSnapshotSettled(result.payload)
-            if (settled !== null) {
-              coordinator.setSettled(request.swarmId, settled)
-            }
+    fetch: async (request, signal) => {
+      const result = await baseTransport.fetch(request, signal)
+      if (
+        result.ok &&
+        request.endpoint === 'snapshot' &&
+        coordinator.isMultiplexed &&
+        sessions.get(request.swarmId)?.publicState.status !== 'ready'
+      ) {
+        const parsed = SwarmProjectionSnapshotSchema.safeParse(result.payload)
+        if (parsed.success) {
+          coordinator.setSettled(request.swarmId, isSettledSwarmSnapshot(parsed.data))
+        } else {
+          const settled = readSnapshotSettled(result.payload)
+          if (settled !== null) {
+            coordinator.setSettled(request.swarmId, settled)
           }
-          return result
         }
-      : (request, signal) => baseTransport.fetch(request, signal),
+      }
+      return result
+    },
     subscribeEvents: (swarmId, observer) => coordinator.subscribeEvents(swarmId, observer),
   }
 
@@ -107,7 +112,12 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       touchLru(existing)
       return existing
     }
-    const created = new SwarmSyncSession(swarmId, sessionTransport, pageLimit)
+    const created = new SwarmSyncSession(swarmId, sessionTransport, pageLimit, (snapshot) => {
+      if (coordinator.isMultiplexed) {
+        coordinator.setSettled(swarmId, isSettledSwarmSnapshot(snapshot))
+      }
+      options.onSnapshot?.(swarmId, snapshot)
+    })
     if (paused) created.setPaused(true)
     sessions.set(swarmId, created)
     unsubscribedShells.delete(swarmId)
@@ -189,7 +199,6 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
 
     setSettled(swarmId, settled) {
       if (disposed) return
-      explicitSettled.add(swarmId)
       coordinator.setSettled(swarmId, settled)
     },
 
@@ -228,7 +237,6 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       }
       sessions.clear()
       unsubscribedShells.clear()
-      explicitSettled.clear()
     },
   }
 }

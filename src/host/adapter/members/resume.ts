@@ -3,9 +3,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { getRoleCapabilities, isCoordinatorMember, type SwarmMemberRecord } from '@shared'
-import { lookupOptionalService, requireDshAgents } from '@host/compat'
+import { lookupOptionalService } from '@host/compat'
 import type { DshAgentComposer } from '../composer.ts'
-import { composeResumedAgentPreset } from './presets.ts'
+import type { DshRuntimeProvider } from '../provider.ts'
 import { restoreTurnBoundary } from './control.ts'
 import type { DshAdapterRuntime } from '../runtime.ts'
 import type { DshSessionRegistry } from '../sessions.ts'
@@ -203,35 +203,29 @@ export async function handleDshMemberCreated(
   ) {
     return
   }
-  try {
-    await deps.attach(member, deps.agent)
-  } catch {
-    return
-  }
+  await deps.attach(member, deps.agent)
 }
 
 export async function resumeDshMember(
   deps: MemberAttachBaseDeps & {
     readonly ctx: Context
     readonly rootAgent: Agent
+    readonly provider: DshRuntimeProvider
     readonly member: SwarmMemberRecord
     readonly knownId: SessionId
+    readonly signal?: AbortSignal
   },
 ): Promise<Agent | null> {
-  const { ctx, rootAgent, knownId, ...attachDeps } = deps
-  const agentRegistry = requireDshAgents(ctx)
+  const { ctx, rootAgent, provider, knownId, signal, ...attachDeps } = deps
   const referenceParent =
     attachDeps.registry.resolveAgentByName(ctx, attachDeps.member.added_by) ?? rootAgent
-  const resumed = await agentRegistry.resume({
-    resumeSessionId: knownId,
-    setup: async (childCtx, childAgent) => {
-      await composeResumedAgentPreset({
-        childCtx,
-        childAgent,
-        referenceParent,
-        hostCtx: ctx,
-      })
-    },
+  const resumed = await provider.resumeMemberSession({
+    ctx,
+    rootAgent,
+    referenceParent,
+    member: attachDeps.member,
+    sessionId: knownId,
+    ...(signal !== undefined ? { signal } : {}),
   })
   return attachLiveDshMember({
     ...attachDeps,
