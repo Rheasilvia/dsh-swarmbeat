@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
 import {
-  TaskBoardSnapshotSchema,
-  TaskRecordSchema,
   TaskGoalSchema,
   TaskThreadSchema,
   type BoardEventRecord,
@@ -12,7 +9,12 @@ import {
   type TaskRecord,
   type TaskThread,
 } from '@shared'
-import { BoardStorageError, nowIso, type BoardEventsLog } from '@host/persistence'
+import {
+  BoardStorageError,
+  nowIso,
+  PersistedTaskWithPendingSchema,
+  type BoardEventsLog,
+} from '@host/persistence'
 
 export interface PendingTaskEvent extends BoardEventRecord {
   readonly prev_task?: TaskRecord
@@ -22,25 +24,8 @@ export type PersistedTaskSnapshot = TaskBoardSnapshot & {
   readonly pending_event?: PendingTaskEvent
 }
 
-const s = z.string()
-const PersistedTaskSnapshotSchema = TaskBoardSnapshotSchema.extend({
-  pending_event: z
-    .object({
-      event_seq: z.number().int().positive(),
-      board_seq: z.number().int().min(0),
-      cut_phase: z.literal('between_posts'),
-      time: s,
-      actor: s.min(1),
-      type: s.min(1),
-      object_id: s.optional(),
-      data: z.record(s, z.unknown()),
-      prev_task: TaskRecordSchema.optional(),
-    })
-    .optional(),
-})
-
 export function parsePersistedTaskSnapshot(raw: unknown): PersistedTaskSnapshot | null {
-  const parsed = PersistedTaskSnapshotSchema.safeParse(raw)
+  const parsed = PersistedTaskWithPendingSchema.safeParse(raw)
   return parsed.success ? (parsed.data as PersistedTaskSnapshot) : null
 }
 

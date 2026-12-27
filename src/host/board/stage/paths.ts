@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, readFileSync } from 'node:fs'
-import { z } from 'zod'
 import {
   excludeDirsForRoot,
   inspectWorkspaceFile,
@@ -11,11 +10,10 @@ import {
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
   memberWorkspacesOf,
-  StageArtifactViewSchema,
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactView,
 } from '@shared'
-import { isPlainObject, readJson } from '@host/persistence'
+import { isPlainObject, readJson, StageManifestTargetSchema } from '@host/persistence'
 import type { MutableMemberRecord } from '../types.ts'
 
 export interface PersistedArtifactFingerprint {
@@ -23,20 +21,6 @@ export interface PersistedArtifactFingerprint {
   readonly sha256: string
   readonly identity: string
 }
-
-const nonEmptyStr = z.string().min(1)
-const PersistedArtifactFingerprintSchema = z.object({
-  generationId: nonEmptyStr,
-  sha256: z.string().regex(/^[0-9a-f]{64}$/iu),
-  identity: nonEmptyStr,
-})
-
-const StageManifestSchema = z.object({
-  version: z.literal(1),
-  stageVersion: z.number().int().min(0).optional(),
-  artifacts: z.array(StageArtifactViewSchema),
-  fingerprints: z.record(nonEmptyStr, PersistedArtifactFingerprintSchema).optional(),
-})
 
 export interface LoadedStageManifest {
   readonly stageVersion: number
@@ -59,7 +43,7 @@ export function normalizeStageTitle(raw: string | undefined): string {
 export function loadStageManifestFromDisk(stageFile: string): LoadedStageManifest {
   const raw = readJson<unknown>(stageFile, null)
   if (raw === null) return { stageVersion: 0, artifacts: [], fingerprints: {} }
-  const parsed = StageManifestSchema.safeParse(raw)
+  const parsed = StageManifestTargetSchema.safeParse(raw)
   if (parsed.success) {
     return {
       stageVersion: parsed.data.stageVersion ?? 0,

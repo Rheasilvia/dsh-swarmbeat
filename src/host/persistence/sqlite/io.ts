@@ -1,10 +1,17 @@
-import { mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { KeyedAsyncLock, retrySqliteBusy, writeJsonAtomic } from '@host/platform'
 import { lookupOptionalService } from '@host/compat'
+import {
+  ensureSqliteComponentOnConnection,
+  type SqliteComponentSchema,
+  type SqliteEnsureMode,
+  type SqliteEnsureResult,
+  type SqliteMigrationFaultHooks,
+} from './migrate.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -17,12 +24,29 @@ export interface SqliteWriteOptions {
   readonly signal?: AbortSignal
 }
 
+export interface SqliteEnsureOptions {
+  readonly signal?: AbortSignal
+  readonly faultHooks?: SqliteMigrationFaultHooks
+}
+
 export interface HostIo {
   hasProfile(): boolean
+  hasSqliteFile(): boolean
+  sqliteFilePath(): string | null
   withLock<T>(key: string, work: () => Promise<T> | T, signal?: AbortSignal): Promise<T>
   readSqliteSync<T>(work: (db: DatabaseSync) => T, initSchema?: (db: DatabaseSync) => void): T
   readSqlite<T>(work: (db: DatabaseSync) => T, options?: SqliteWriteOptions): Promise<T>
   runSqliteWrite<T>(work: (db: DatabaseSync) => T, options?: SqliteWriteOptions): Promise<T>
+  ensureSqliteComponentSync(
+    schema: SqliteComponentSchema,
+    mode: SqliteEnsureMode,
+    options?: Pick<SqliteEnsureOptions, 'faultHooks'>,
+  ): SqliteEnsureResult
+  ensureSqliteComponent(
+    schema: SqliteComponentSchema,
+    mode: SqliteEnsureMode,
+    options?: SqliteEnsureOptions,
+  ): Promise<SqliteEnsureResult>
   confirmSessionDurable(agent: Agent, signal?: AbortSignal): Promise<void>
   writeJsonFile(filePath: string, value: unknown, signal?: AbortSignal): Promise<void>
   mutateConfig<T>(target: string, work: () => Promise<T> | T, signal?: AbortSignal): Promise<T>
@@ -59,6 +83,16 @@ export function createHostIo(ctx: Context): HostIo {
   }
   const assertOpen = () => {
     if (disposed) throw new Error('HostIoService disposed')
+  }
+  const resolveSqlitePathWithoutCreate = (): string | null => {
+    const p = profile()
+    if (!p) return null
+    if (dbPath !== null) return dbPath
+    return join(realpathSync(p.home), 'swarmbeat', 'swarmbeat.sqlite')
+  }
+  const hasSqliteFile = (): boolean => {
+    const candidate = resolveSqlitePathWithoutCreate()
+    return candidate !== null && existsSync(candidate)
   }
   const sqlitePath = (): string => {
     if (dbPath !== null) return dbPath
@@ -109,8 +143,30 @@ export function createHostIo(ctx: Context): HostIo {
     )
   }
 
+  const runEnsureComponentSync = (
+    schema: SqliteComponentSchema,
+    mode: SqliteEnsureMode,
+    faultHooks?: SqliteMigrationFaultHooks,
+  ): SqliteEnsureResult => {
+    assertOpen()
+    if (mode !== 'write' && !hasSqliteFile()) {
+      return { status: 'uninitialized', version: null }
+    }
+    const targetPath = sqlitePath()
+    const conn = openSqlite()
+    return ensureSqliteComponentOnConnection({
+      db: conn,
+      dbPath: targetPath,
+      schema,
+      mode,
+      ...(faultHooks !== undefined ? { faultHooks } : {}),
+    })
+  }
+
   return {
     hasProfile: () => profile() !== undefined,
+    hasSqliteFile,
+    sqliteFilePath: resolveSqlitePathWithoutCreate,
     withLock,
     readSqliteSync: (work, initSchema) => work(openSqlite(initSchema)),
     readSqlite: (work, options) =>
@@ -126,6 +182,25 @@ export function createHostIo(ctx: Context): HostIo {
           ),
         options?.signal,
       ),
+    ensureSqliteComponentSync: (schema, mode, options) =>
+      runEnsureComponentSync(schema, mode, options?.faultHooks),
+    ensureSqliteComponent: (schema, mode, options) => {
+      assertOpen()
+      if (mode !== 'write' && !hasSqliteFile()) {
+        return Promise.resolve({ status: 'uninitialized', version: null })
+      }
+      const targetPath = mode === 'write' ? sqlitePath() : resolveSqlitePathWithoutCreate()!
+      return withLock(
+        `sqlite:${targetPath}`,
+        () =>
+          retrySqliteBusy(
+            () => runEnsureComponentSync(schema, mode, options?.faultHooks),
+            undefined,
+            options?.signal,
+          ),
+        options?.signal,
+      )
+    },
     confirmSessionDurable: (agent, signal) =>
       withLock(
         `session:${agent.id}`,

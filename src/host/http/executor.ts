@@ -5,8 +5,13 @@ import { jsonResponse } from './response.ts'
 const isVer = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
-const reject = (status: number, headers?: Readonly<Record<string, string>>) =>
-  jsonResponse({ error: 'Executor' }, 'GET', status, headers)
+const reject = (status: number, headers?: Readonly<Record<string, string>>, reason?: string) =>
+  jsonResponse(
+    { error: 'Executor', ...(reason !== undefined ? { reason } : {}) },
+    'GET',
+    status,
+    headers,
+  )
 
 export function createExecutorRoute(
   getSessionExecutor?: () => SessionExecutorPort | null,
@@ -19,7 +24,9 @@ export function createExecutorRoute(
       const writing = request.method === 'POST'
       if (!writing && request.method !== 'GET') return reject(405, { Allow: 'GET, POST' })
       const executor = getSessionExecutor?.()
-      if (!executor || !executor.available) return reject(503)
+      if (!executor || !executor.available) {
+        return reject(503, undefined, 'capability_unavailable')
+      }
       if (
         writing &&
         request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
@@ -48,7 +55,20 @@ export function createExecutorRoute(
             request.signal,
           )
         : await executor.getForSession(id, request.signal)
-      return outcome.ok ? jsonResponse(outcome.snapshot, 'GET') : reject(outcome.status)
+      if (outcome.ok) return jsonResponse(outcome.snapshot, 'GET')
+      if (outcome.status === 503) {
+        const state = executor.storeState?.()
+        const reason =
+          state === 'unsupported_version'
+            ? 'unsupported_schema_version'
+            : state === 'damaged'
+              ? 'store_damaged'
+              : state === 'unavailable_capability'
+                ? 'capability_unavailable'
+                : 'unavailable'
+        return reject(503, undefined, reason)
+      }
+      return reject(outcome.status)
     },
   }
 }

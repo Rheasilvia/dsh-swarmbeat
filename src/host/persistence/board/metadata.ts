@@ -13,6 +13,13 @@ import {
 } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
 import { isPlainObject, readJsonStrict } from '../core/files.ts'
+import {
+  DEFAULT_BOARD_FORMAT_POLICY,
+  detectBoardFormat,
+  type BoardFormatPolicy,
+  type BoardFormatReader,
+  type BoardMetadataLoadInput,
+} from './format.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
 const WAKE_SET = new Set<string>(SWARM_WAKE_MODES)
@@ -105,11 +112,7 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
         ),
     ) ||
     !checkOpt(raw, ['created_at', 'swarm_id'], isStr) ||
-    !checkOpt(
-      raw,
-      ['format_version'],
-      (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
-    ) ||
+    !checkOpt(raw, ['format_version'], (v) => v === 1 || v === 2) ||
     !checkOpt(raw, ['monitor_mode'], inSet(MONITOR_MODE_SET)) ||
     !checkOpt(raw, ['monitor_threshold_ms'], (v) => isFinNum(v) && (v as number) > 0)
   ) {
@@ -117,7 +120,7 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
   }
   const members = raw['members']
   if (!isPlainObject(members)) return null
-  const requireV2 = typeof raw['format_version'] === 'number' && raw['format_version'] >= 2
+  const requireV2 = raw['format_version'] === 2
   if (!Object.values(members).every((entry) => isValidRuntimeMemberEntry(entry, requireV2))) {
     return null
   }
@@ -143,13 +146,7 @@ export function collectLegacyVerifierNames(
   return names
 }
 
-export function loadValidatedBoardMetadata(options: {
-  readonly dir: string
-  readonly membersFile: string
-  readonly runtimeFile: string
-  readonly swarmId: string
-  readonly defaultCreatedAt: string
-}): LoadedBoardMetadata {
+function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardMetadata {
   const hasFile = (name: string) => existsSync(join(options.dir, name))
   const hasMembers = existsSync(options.membersFile)
   const hasRuntime = existsSync(options.runtimeFile)
@@ -197,7 +194,7 @@ export function loadValidatedBoardMetadata(options: {
         members: {},
       }
 
-  if ((runtime.format_version ?? 1) >= 2) {
+  if (runtime.format_version === 2) {
     function extErr(msg: string): never {
       throw new BoardStorageError('corrupt_extension', 'extensions', msg)
     }
@@ -221,4 +218,28 @@ export function loadValidatedBoardMetadata(options: {
   }
 
   return { roster, runtime, existed, legacyVerifierNames }
+}
+
+export const DEFAULT_BOARD_FORMAT_READERS: readonly BoardFormatReader[] = [
+  { version: 1, readMetadata: loadBuiltInBoardMetadata },
+  { version: 2, readMetadata: loadBuiltInBoardMetadata },
+]
+
+export function loadValidatedBoardMetadata(
+  options: BoardMetadataLoadInput & {
+    readonly policy?: BoardFormatPolicy
+    readonly allowInterruptedJournal?: boolean
+  },
+): LoadedBoardMetadata {
+  const policy = options.policy ?? DEFAULT_BOARD_FORMAT_POLICY
+  const detected = detectBoardFormat(options.dir, policy, {
+    ...(options.allowInterruptedJournal !== undefined
+      ? { allowInterruptedJournal: options.allowInterruptedJournal }
+      : {}),
+  })
+  const customReader = policy.readers.get(detected.version)
+  if (customReader !== undefined) {
+    return customReader.readMetadata(options)
+  }
+  return loadBuiltInBoardMetadata(options)
 }

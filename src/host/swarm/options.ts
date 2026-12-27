@@ -1,4 +1,5 @@
 import type { Board } from '@host/board'
+import type { BoardFormatPolicy } from '@host/persistence'
 import {
   isNarratorMember,
   resolveEffectiveRole,
@@ -29,6 +30,8 @@ export interface SwarmOrchestratorOptions {
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
   readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
+  readonly formatPolicy?: BoardFormatPolicy
+  readonly onMigrationInvalidated?: (dir: string) => void
 }
 
 export interface EnsureCoordinatorOptions {
