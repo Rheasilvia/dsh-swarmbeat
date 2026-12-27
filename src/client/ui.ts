@@ -32,6 +32,10 @@ export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
 export { deriveHiveSummary } from '@client/features/graph/layout/hive'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'
+export {
+  SwarmHistoricalCommandRow,
+  type SwarmHistoricalCommandRowProps,
+} from './features/chat/SwarmHistoricalCommandRow.tsx'
 export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx'
 export { SwarmTurnTriggerView } from './features/chat/SwarmTurnTriggerView.tsx'
 export { SwarmTurnProcessView } from './features/chat/SwarmTurnProcessView.tsx'

@@ -1217,7 +1217,7 @@ describe('host package', () => {
     expect(commandsPlugin.inject).toEqual(['commands'])
   })
 
-  it('keeps non-swarm sessions isolated and activates swarm via /swarmit and via /beat', async () => {
+  it('keeps non-swarm sessions isolated, registers only /swarmit, and leaves /beat unregistered', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-host-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -1238,23 +1238,23 @@ describe('host package', () => {
 
     const ordinarySession = mock.createMockAgent('sess-ordinary')
     const rootSession = mock.createMockAgent('sess-root')
-    const beatRootSession = mock.createMockAgent('sess-root-beat')
 
     expect(ordinarySession.tools.size).toBe(0)
     expect(ordinarySession.promptSections.size).toBe(0)
     expect(rootSession.tools.size).toBe(0)
 
-    expect([...mock.commands.keys()]).toEqual(['swarmit', 'beat'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit'])
     expect(mock.commands.get('swarmit')?.description).toBe(
       'Start or reopen SwarmBeat in the root session',
     )
     expect(mock.commands.get('swarmit')?.input).toEqual({ hint: '[goal | settings]' })
-    expect(mock.commands.get('beat')?.description).toBe('Deprecated alias for /swarmit')
-    expect(mock.commands.get('beat')?.input).toEqual({ hint: '[goal]' })
+    expect(mock.commands.get('beat')).toBeUndefined()
     for (const line of [
       'explain /swarmit flow',
       '/swarmit-v2',
       '/swarmits',
+      '/beat',
+      '/beat ship feature cleanly',
       'explain /beat flow',
       '/beatles',
       '/beat-v2',
@@ -1264,14 +1264,9 @@ describe('host package', () => {
     }
 
     const bareSession = mock.createMockAgent('bare-root')
-    for (const [commandName, emptyInput] of [
-      ['swarmit', ''],
-      ['swarmit', '  '],
-      ['beat', ''],
-      ['beat', '  '],
-    ] as const) {
-      const bareResult = await mock.commands.get(commandName)!.handler({
-        commandId: `cmd-empty-${commandName}` as never,
+    for (const emptyInput of ['', '  '] as const) {
+      const bareResult = await mock.commands.get('swarmit')!.handler({
+        commandId: 'cmd-empty-swarmit' as never,
         agent: bareSession.agent,
         rawInput: emptyInput,
         attachments: [],
@@ -1279,12 +1274,8 @@ describe('host package', () => {
       } as CommandInvocation)
       expect(bareResult.kind).toBe('success')
       expect(bareResult.text).toContain('/swarmit [goal]')
-      if (commandName === 'swarmit') {
-        expect(bareResult.text).not.toMatch(/deprecated/i)
-      } else {
-        expect(bareResult.text).toMatch(/deprecated/i)
-        expect(bareResult.text).toContain('/beat')
-      }
+      expect(bareResult.text).not.toMatch(/deprecated/i)
+      expect(bareResult.text).not.toContain('/beat')
       expect(bareSession.followups).toHaveLength(0)
     }
 
@@ -1303,22 +1294,6 @@ describe('host package', () => {
       {
         source: { kind: 'user' },
         content: [{ type: 'text', text: '/swarmit ship feature cleanly' }],
-      },
-    ])
-
-    const beatInput = parseCommand('/beat ship feature cleanly ')!
-    const beatCmdResult = await mock.commands.get(beatInput.name)!.handler({
-      commandId: 'cmd-beat-1' as never,
-      agent: beatRootSession.agent,
-      rawInput: beatInput.rawInput,
-      attachments: [],
-      signal: new AbortController().signal,
-    } as CommandInvocation)
-    expect(beatCmdResult.kind).toBe('success')
-    expect(beatRootSession.followups).toMatchObject([
-      {
-        source: { kind: 'user' },
-        content: [{ type: 'text', text: '/beat ship feature cleanly' }],
       },
     ])
 
@@ -1486,7 +1461,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-api')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-2' as never,
       agent: rootSession.agent,
       rawInput: 'verify park guard and api',
@@ -2509,7 +2484,7 @@ describe('host package', () => {
     expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
   })
 
-  it('rejects /beat and /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
+  it('rejects /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -2529,8 +2504,8 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-session-resume')
-    const beatCommand = mock.commands.get('beat')!
-    const rootResult = await beatCommand.handler({
+    const swarmitCommand = mock.commands.get('swarmit')!
+    const rootResult = await swarmitCommand.handler({
       commandId: 'cmd-root' as never,
       agent: rootSession.agent,
       rawInput: 'verify root guard and cold resume',
@@ -2556,18 +2531,16 @@ describe('host package', () => {
 
     const workerId = mock.activations[0]!.childId!
     const initialWorkerHandle = mock.agents.get(workerId)!
-    for (const commandName of ['beat', 'swarmit'] as const) {
-      const workerCmdResult = await mock.commands.get(commandName)!.handler({
-        commandId: `cmd-worker-${commandName}` as never,
-        agent: initialWorkerHandle.agent,
-        rawInput: 'nested swarm attempt',
-        attachments: [],
-        signal: new AbortController().signal,
-      } as CommandInvocation)
-      expect(workerCmdResult.kind).toBe('error')
-      expect(workerCmdResult.text).toMatch(/\/swarmit.*root/)
-      expect(workerCmdResult.text).not.toContain('/beat')
-    }
+    const workerCmdResult = await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-worker-swarmit' as never,
+      agent: initialWorkerHandle.agent,
+      rawInput: 'nested swarm attempt',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(workerCmdResult.kind).toBe('error')
+    expect(workerCmdResult.text).toMatch(/\/swarmit.*root/)
+    expect(workerCmdResult.text).not.toContain('/beat')
 
     const waitRes = await initialWorkerHandle.tools
       .get('swarm_wait')!
@@ -2621,8 +2594,8 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-session-sandbox')
-    const beatCommand = mock.commands.get('beat')!
-    await beatCommand.handler({
+    const swarmitCommand = mock.commands.get('swarmit')!
+    await swarmitCommand.handler({
       commandId: 'cmd-sb' as never,
       agent: rootSession.agent,
       rawInput: 'verify sandbox writable roots',
@@ -2738,8 +2711,8 @@ describe('host package', () => {
     })
     await ctx.plugin(commandsPlugin)
     const session = mock.createMockAgent('persisted-root')
-    const beat = (rawInput: string) =>
-      mock.commands.get('beat')!.handler({
+    const invokeSwarmit = (rawInput: string) =>
+      mock.commands.get('swarmit')!.handler({
         commandId: CommandId('cmd-retry'),
         agent: session.agent,
         rawInput,
@@ -2747,7 +2720,7 @@ describe('host package', () => {
         signal: new AbortController().signal,
       } as CommandInvocation)
     if (mode === 'in memory') {
-      expect(await beat('')).toMatchObject({ kind: 'success' })
+      expect(await invokeSwarmit('')).toMatchObject({ kind: 'success' })
       const exec = {
         agent: session.agent,
         signal: new AbortController().signal,
@@ -2759,38 +2732,41 @@ describe('host package', () => {
       await session.tools.get('post_message')!.execute({ text: '[done] completed again' }, exec)
     }
     const board = () => ctx.agySwarm.getBoard('persisted-root')!
-    return { session, beat, board }
+    return { session, invokeSwarmit, board }
   }
 
   it.each(['after restart', 'in memory'])(
-    'reopens only once for concurrent /beat goals %s',
+    'reopens only once for concurrent /swarmit goals %s',
     async (mode) => {
-      const { beat, board, session } = await finishedSession(mode)
+      const { invokeSwarmit, board, session } = await finishedSession(mode)
       const head = board().head
-      expect(await Promise.all([beat('first'), beat('second')])).toMatchObject([
+      expect(await Promise.all([invokeSwarmit('first'), invokeSwarmit('second')])).toMatchObject([
         { kind: 'success' },
         { kind: 'success' },
       ])
       expect(session.restrictions).toHaveLength(1)
       expect(session.followups).toMatchObject([
-        { content: [{ text: '/beat first' }] },
-        { content: [{ text: '/beat second' }] },
+        { content: [{ text: '/swarmit first' }] },
+        { content: [{ text: '/swarmit second' }] },
       ])
       expect(board().head).toBe(head + 1)
     },
   )
 
   it.each(['after restart', 'in memory'])(
-    'preserves a finished board %s when /beat cannot append and allows a single retry',
+    'preserves a finished board %s when /swarmit cannot append and allows a single retry',
     async (mode) => {
-      const { beat, board, session } = await finishedSession(mode)
+      const { invokeSwarmit, board, session } = await finishedSession(mode)
       const head = board().head
       const tools = [...session.tools.keys()]
       const prompts = [...session.promptSections.keys()]
       vi.mocked(appendFileSync).mockImplementationOnce(() => {
         throw new Error('ENOSPC: board.jsonl')
       })
-      expect(await beat('dropped')).toMatchObject({ kind: 'error', text: 'ENOSPC: board.jsonl' })
+      expect(await invokeSwarmit('dropped')).toMatchObject({
+        kind: 'error',
+        text: 'ENOSPC: board.jsonl',
+      })
       expect(session.restrictions).toHaveLength(0)
       expect([...session.tools.keys()]).toEqual(tools)
       expect([...session.promptSections.keys()]).toEqual(prompts)
@@ -2798,9 +2774,9 @@ describe('host package', () => {
       expect(board().finished).toBe(true)
       expect(board().coordinator()?.finished).toBe(true)
       expect(board().head).toBe(head)
-      expect(await beat('retry')).toMatchObject({ kind: 'success' })
+      expect(await invokeSwarmit('retry')).toMatchObject({ kind: 'success' })
       expect(session.restrictions).toHaveLength(1)
-      expect(session.followups).toMatchObject([{ content: [{ text: '/beat retry' }] }])
+      expect(session.followups).toMatchObject([{ content: [{ text: '/swarmit retry' }] }])
       expect(board().finished).toBe(false)
       expect(board().posts().slice(-1)).toMatchObject([
         { seq: head + 2, text: '[reopened] Starting a new swarm round on this board.' },
@@ -2808,82 +2784,84 @@ describe('host package', () => {
     },
   )
 
-  it.each(['swarmit', 'beat'] as const)(
-    'reopens a finished pre-rename board after restart via /%s, preserving its projection and sequence',
-    async (commandName) => {
-      const root = mkdtempSync(join(tmpdir(), 'swarmbeat-legacy-'))
-      dirs.push(root)
-      const dataDir = join(root, 'data')
-      cpSync(
-        new URL('../fixtures/legacy-swarm/persisted-root/', import.meta.url),
-        join(dataDir, 'persisted-root'),
-        { recursive: true },
-      )
-      const ctx = new Context()
-      contexts.push(ctx)
-      const mock = createMockHarness(ctx, root)
-      await ctx.plugin(hostPlugin, {
-        enabled: true,
-        dataDir,
-        maxLiveWorkers: 8,
-        defaultWorkspaceMode: 'inherit',
-      })
-      await ctx.plugin(commandsPlugin)
-      const session = mock.createMockAgent('persisted-root')
-      const projection = mock.projections.get('agySwarm')!
-      const state = projection.apply(
-        projection.init(session.agent.session.header, 0 as never),
-        legacySession.projection as unknown as SessionEvent,
-      )
-      expect(state).toMatchObject({ swarmId: 'persisted-root', head: 2, finished: true })
-      expect(session.restrictions).toHaveLength(0)
-      const messages = async (): Promise<unknown> =>
-        (
-          await mock.routes
-            .get('/api/agy-swarm/messages')!
-            .fetch(
-              new Request('http://localhost/api/agy-swarm/messages?swarmId=persisted-root&since=0'),
-            )
-        ).json()
-      expect(await messages()).toMatchObject({
-        head: 2,
-        messages: [{ seq: 1 }, { seq: 2, text: '[done] hello before restart' }],
-      })
-      const events = await mock.routes
-        .get('/api/agy-swarm/events')!
-        .fetch(new Request('http://localhost/api/agy-swarm/events?swarmId=persisted-root'))
-      const reader = events.body!.getReader()
-      const frame = async () => new TextDecoder().decode((await reader.read()).value)
-      expect(await frame()).toContain('"head":2')
-      const result = await mock.commands.get(commandName)!.handler({
-        commandId: 'cmd-reopen' as never,
-        agent: session.agent,
-        rawInput: 'continue',
-        attachments: [],
-        signal: new AbortController().signal,
-      } as CommandInvocation)
-      expect(result.kind).toBe('success')
-      const timer = setTimeout(() => {
-        void reader.cancel()
-      }, 500)
-      try {
-        expect(await frame()).toContain('"head":3')
-      } finally {
-        clearTimeout(timer)
-        await reader.cancel()
-      }
-      expect(session.followups).toMatchObject([{ content: [{ text: `/${commandName} continue` }] }])
-      expect(session.restrictions).toHaveLength(1)
-      expect(await messages()).toMatchObject({
-        head: 3,
-        messages: [
-          { seq: 1 },
-          { seq: 2, text: '[done] hello before restart' },
-          { seq: 3, text: '[reopened] Starting a new swarm round on this board.' },
-        ],
-      })
-    },
-  )
+  it('reopens a finished pre-rename board after restart via /swarmit, preserving its projection and sequence while rejecting /beat', async () => {
+    const commandName = 'swarmit'
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-legacy-'))
+    dirs.push(root)
+    const dataDir = join(root, 'data')
+    cpSync(
+      new URL('../fixtures/legacy-swarm/persisted-root/', import.meta.url),
+      join(dataDir, 'persisted-root'),
+      { recursive: true },
+    )
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(commandsPlugin)
+    expect(mock.commands.get('beat')).toBeUndefined()
+    const session = mock.createMockAgent('persisted-root')
+    await expect(
+      ctx.agySwarm.activateForAgent(session.agent, 'blocked beat reopen', 'beat' as never),
+    ).rejects.toThrow(/Unsupported SwarmBeat command/)
+    const projection = mock.projections.get('agySwarm')!
+    const state = projection.apply(
+      projection.init(session.agent.session.header, 0 as never),
+      legacySession.projection as unknown as SessionEvent,
+    )
+    expect(state).toMatchObject({ swarmId: 'persisted-root', head: 2, finished: true })
+    expect(session.restrictions).toHaveLength(0)
+    const messages = async (): Promise<unknown> =>
+      (
+        await mock.routes
+          .get('/api/agy-swarm/messages')!
+          .fetch(
+            new Request('http://localhost/api/agy-swarm/messages?swarmId=persisted-root&since=0'),
+          )
+      ).json()
+    expect(await messages()).toMatchObject({
+      head: 2,
+      messages: [{ seq: 1 }, { seq: 2, text: '[done] hello before restart' }],
+    })
+    const events = await mock.routes
+      .get('/api/agy-swarm/events')!
+      .fetch(new Request('http://localhost/api/agy-swarm/events?swarmId=persisted-root'))
+    const reader = events.body!.getReader()
+    const frame = async () => new TextDecoder().decode((await reader.read()).value)
+    expect(await frame()).toContain('"head":2')
+    const result = await mock.commands.get(commandName)!.handler({
+      commandId: 'cmd-reopen' as never,
+      agent: session.agent,
+      rawInput: 'continue',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(result.kind).toBe('success')
+    const timer = setTimeout(() => {
+      void reader.cancel()
+    }, 500)
+    try {
+      expect(await frame()).toContain('"head":3')
+    } finally {
+      clearTimeout(timer)
+      await reader.cancel()
+    }
+    expect(session.followups).toMatchObject([{ content: [{ text: `/${commandName} continue` }] }])
+    expect(session.restrictions).toHaveLength(1)
+    expect(await messages()).toMatchObject({
+      head: 3,
+      messages: [
+        { seq: 1 },
+        { seq: 2, text: '[done] hello before restart' },
+        { seq: 3, text: '[reopened] Starting a new swarm round on this board.' },
+      ],
+    })
+  })
 
   it('serves persisted swarm boards read-only across fresh host restarts and rejects traversal', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-restart-'))
@@ -2903,7 +2881,7 @@ describe('host package', () => {
     await ctx1.plugin(commandsPlugin)
 
     const rootSession = mock1.createMockAgent('persisted-root')
-    await mock1.commands.get('beat')!.handler({
+    await mock1.commands.get('swarmit')!.handler({
       commandId: 'cmd-restart' as never,
       agent: rootSession.agent,
       rawInput: 'persist before restart',
@@ -3030,7 +3008,7 @@ describe('host package', () => {
     await ctx1.plugin(commandsPlugin)
 
     const root1 = mock1.createMockAgent('root-restart-revive')
-    await mock1.commands.get('beat')!.handler({
+    await mock1.commands.get('swarmit')!.handler({
       commandId: 'cmd-rr-1' as never,
       agent: root1.agent,
       rawInput: 'start unfinished work',
@@ -3106,7 +3084,7 @@ describe('host package', () => {
     expect(readOnlyBoard?.member('worker-paused')?.paused).toBe(true)
 
     const root2 = mock2.createMockAgent('root-restart-revive')
-    await mock2.commands.get('beat')!.handler({
+    await mock2.commands.get('swarmit')!.handler({
       commandId: 'cmd-rr-2' as never,
       agent: root2.agent,
       rawInput: 'continue after restart',
@@ -3331,7 +3309,7 @@ describe('host package', () => {
       await ctx2.agents.resume({ resumeSessionId: workerId as SessionId })
       expect(mock2.agents.get(workerId)!.tools.size).toBe(0)
 
-      await mock2.commands.get('beat')!.handler({
+      await mock2.commands.get('swarmit')!.handler({
         commandId: 'cmd-live-worker-reopen' as never,
         agent: root2.agent,
         rawInput: 'continue after restart',
@@ -3617,7 +3595,7 @@ describe('host package', () => {
 
       const root2 = mock2.createMockAgent('root-midturn-sync')
       root2.setStatus('running')
-      await mock2.commands.get('beat')!.handler({
+      await mock2.commands.get('swarmit')!.handler({
         commandId: 'cmd-midturn-sync' as never,
         agent: root2.agent,
         rawInput: 'resume mid-turn',
@@ -3885,7 +3863,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-lifecycle')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-lc-1' as never,
       agent: rootSession.agent,
       rawInput: 'build round 1',
@@ -3970,7 +3948,7 @@ describe('host package', () => {
     const latestSnapshot = ctx.agySwarm.getSwarm('root-lifecycle')!.board.projectionSummary()
     expect(latestSnapshot.latest_post?.preview).toContain('[done] round 1 complete')
 
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-lc-2' as never,
       agent: rootSession.agent,
       rawInput: 'build round 2',
@@ -4003,7 +3981,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-turnstart')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-ts-1' as never,
       agent: rootSession.agent,
       rawInput: 'verify back-to-back turn unlock',
@@ -4062,7 +4040,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-zero-unlock')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-z1' as never,
       agent: rootSession.agent,
       rawInput: 'zero-slice turn 1',
@@ -4108,7 +4086,7 @@ describe('host package', () => {
     expect(readRes).toMatchObject({ ok: true })
 
     const failedRoot = mock.createMockAgent('root-failed-add-unlock')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-fa1' as never,
       agent: failedRoot.agent,
       rawInput: 'failed add turn 1',
@@ -4174,7 +4152,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-collision')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-col-1' as never,
       agent: rootSession.agent,
       rawInput: 'test subagent name collision',
@@ -4235,7 +4213,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-prompt-sections')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-sections' as never,
       agent: rootSession.agent,
       rawInput: 'verify prompt section splitting',
@@ -4306,7 +4284,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-narrator-park')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-narrator-park' as never,
       agent: rootSession.agent,
       rawInput: 'verify narrator wake_mode across turn-stopping',
@@ -4395,7 +4373,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-add-preflight')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-add-preflight' as never,
       agent: rootSession.agent,
       rawInput: 'verify structured preflight through DSH tool',
@@ -4578,7 +4556,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-fork-capture')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-fork-capture' as never,
       agent: rootSession.agent,
       rawInput: 'verify DSH fork point capture',
@@ -4809,7 +4787,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-unified-root')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-unified-forks' as never,
       agent: rootSession.agent,
       rawInput: 'verify unified seeded forks',
@@ -4989,7 +4967,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-seeded-msg')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-seeded-msg' as never,
       agent: rootSession.agent,
       rawInput: 'verify combined followup and rollback',
@@ -5209,7 +5187,7 @@ describe('host package', () => {
         { mode: 'workspace-write', source: 'user' },
       )
 
-      await mock.commands.get('beat')!.handler({
+      await mock.commands.get('swarmit')!.handler({
         commandId: 'cmd-perms-ok' as never,
         agent: rootSession.agent,
         rawInput: 'verify delegated permissions',
@@ -5441,7 +5419,7 @@ describe('host package', () => {
       { mode: 'workspace-write', source: 'user' },
     )
 
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-perms-fail' as never,
       agent: rootSession.agent,
       rawInput: 'verify fail-closed permission gaps',
@@ -5862,7 +5840,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-peer-perms')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-peer-perms' as never,
       agent: rootSession.agent,
       rawInput: 'verify peer permission downgrade',
@@ -6025,7 +6003,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-pin-initial')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-pin-initial' as never,
       agent: rootSession.agent,
       rawInput: 'verify pinInitialPermission default sandbox compatibility',
@@ -6210,7 +6188,7 @@ describe('host package', () => {
       { mode: 'workspace-write', source: 'user' },
     )
 
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-class-inst' as never,
       agent: rootSession.agent,
       rawInput: 'verify class-instance services preserve this',
@@ -6341,7 +6319,7 @@ describe('host package', () => {
       'sandbox/mode',
       { mode: 'workspace-write', source: 'user' },
     )
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-partial-host' as never,
       agent: rootSession.agent,
       rawInput: 'verify host partial failure rollback and unlock',
@@ -6682,7 +6660,7 @@ describe('host package', () => {
     await ctx.plugin(toolsPlugin)
     await ctx.plugin(commandsPlugin)
     const coordinator = mock.createMockAgent('kill-fork')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'kill-fork' as never,
       agent: coordinator.agent,
       rawInput: 'verify cancellation',
@@ -6804,7 +6782,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-persisted-root')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-persisted-forks' as never,
       agent: rootSession.agent,
       rawInput: 'verify persisted inactive forks',
@@ -6899,7 +6877,7 @@ describe('host package', () => {
     expect(durableLogs.has(betaId)).toBe(true)
     expect(mock.agents.get(betaId)).toBeUndefined()
 
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-persisted-reopen' as never,
       agent: rootSession.agent,
       rawInput: 'reopen to fork stopped beta',
@@ -6996,7 +6974,7 @@ describe('host package', () => {
     await ctxNoPersistence.plugin(commandsPlugin)
 
     const rootNoPers = mockNoPersistence.createMockAgent('sess-no-pers')
-    await mockNoPersistence.commands.get('beat')!.handler({
+    await mockNoPersistence.commands.get('swarmit')!.handler({
       commandId: 'cmd-no-pers' as never,
       agent: rootNoPers.agent,
       rawInput: 'verify missing persistence service',
@@ -7079,7 +7057,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-persisted-edge')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-persisted-edge' as never,
       agent: rootSession.agent,
       rawInput: 'verify read-only persistence edge cases',
@@ -7432,7 +7410,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-tail-norm')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-tail-norm' as never,
       agent: rootSession.agent,
       rawInput: 'verify failed and cancelled tail normalization',
@@ -7665,7 +7643,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-unrepairable')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-unrepairable' as never,
       agent: rootSession.agent,
       rawInput: 'verify unrepairable fork fails closed',
@@ -7818,7 +7796,7 @@ describe('host package', () => {
 
     const rootSession = mock.createMockAgent('root-cold-preset')
     composedPresets.set(rootSession.agent.ctx, 'ptc')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-cold-preset' as never,
       agent: rootSession.agent,
       rawInput: 'verify cold resume preset composition',
@@ -7972,7 +7950,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-concurrent-resume')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-conc-resume' as never,
       agent: rootSession.agent,
       rawInput: 'verify concurrent cold resume deduplication',
@@ -8045,7 +8023,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-turn-end-err')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-turn-end-err' as never,
       agent: rootSession.agent,
       rawInput: 'verify turn/end error handling',
@@ -8238,7 +8216,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-turn-end-abort')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-turn-end-abort' as never,
       agent: rootSession.agent,
       rawInput: 'verify turn/end aborted convergence',
@@ -8426,7 +8404,7 @@ describe('host package', () => {
 
     const rootSession = mock.createMockAgent('root-resume-rollback')
     composedPresets.set(rootSession.agent.ctx, 'ptc')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-resume-rollback' as never,
       agent: rootSession.agent,
       rawInput: 'verify post-resume rollback and mismatched preset fail-closed',
@@ -8532,11 +8510,12 @@ describe('host package', () => {
 
     commandsPlugin.apply(getOnlyCtx)
     await Promise.resolve()
-    const beatCmd = registeredGetOnlyCommands.get('beat')!
-    expect(beatCmd).toBeDefined()
+    const swarmitCmd = registeredGetOnlyCommands.get('swarmit')!
+    expect(swarmitCmd).toBeDefined()
+    expect(registeredGetOnlyCommands.get('beat')).toBeUndefined()
 
     const rootSession = mock.createMockAgent('root-get-only')
-    const res = await beatCmd.handler({
+    const res = await swarmitCmd.handler({
       commandId: 'cmd-get-only' as never,
       agent: rootSession.agent,
       rawInput: 'start via get-only ctx',
@@ -8621,14 +8600,15 @@ describe('host package', () => {
     } as unknown as Context
     commandsPlugin.apply(reflectOnlyCtx)
     await Promise.resolve()
-    const reflectBeat = await registeredReflectOnlyCommands.get('beat')!.handler({
+    expect(registeredReflectOnlyCommands.get('beat')).toBeUndefined()
+    const reflectSwarmit = await registeredReflectOnlyCommands.get('swarmit')!.handler({
       commandId: 'cmd-reflect-only' as never,
       agent: rootSession.agent,
       rawInput: 're-verify via reflect-only ctx',
       attachments: [],
       signal: new AbortController().signal,
     } as CommandInvocation)
-    expect(reflectBeat.kind).toBe('success')
+    expect(reflectSwarmit.kind).toBe('success')
 
     adapter.dispose()
   })
@@ -8776,7 +8756,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-single-delivery')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-single-delivery' as never,
       agent: rootSession.agent,
       rawInput: 'verify single initial delivery',
@@ -8849,7 +8829,7 @@ describe('host package', () => {
     await shareCtx.plugin(commandsPlugin)
 
     const shareRootSession = shareMock.createMockAgent('root-ws-share')
-    await shareMock.commands.get('beat')!.handler({
+    await shareMock.commands.get('swarmit')!.handler({
       commandId: 'cmd-ws-share' as never,
       agent: shareRootSession.agent,
       rawInput: 'verify defaultWorkspaceMode share',
@@ -8951,7 +8931,7 @@ describe('host package', () => {
     await branchCtx.plugin(commandsPlugin)
 
     const branchRootSession = branchMock.createMockAgent('root-ws-branch')
-    await branchMock.commands.get('beat')!.handler({
+    await branchMock.commands.get('swarmit')!.handler({
       commandId: 'cmd-ws-branch' as never,
       agent: branchRootSession.agent,
       rawInput: 'verify defaultWorkspaceMode branch',
@@ -9038,7 +9018,7 @@ describe('host package', () => {
     await inheritCtx.plugin(commandsPlugin)
 
     const inheritRootSession = inheritMock.createMockAgent('root-ws-inherit')
-    await inheritMock.commands.get('beat')!.handler({
+    await inheritMock.commands.get('swarmit')!.handler({
       commandId: 'cmd-ws-inherit' as never,
       agent: inheritRootSession.agent,
       rawInput: 'verify defaultWorkspaceMode inherit',
@@ -9108,7 +9088,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-tool-enums')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-tool-enums' as never,
       agent: rootSession.agent,
       rawInput: 'verify tool enum parity',
@@ -9250,7 +9230,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-narrow-runtime')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-narrow-runtime' as never,
       agent: rootSession.agent,
       rawInput: 'verify narrow runtime bridge on cold resume and stop',
@@ -9387,7 +9367,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-fork-ws-host')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-fork-ws-host' as never,
       agent: rootSession.agent,
       rawInput: 'verify forked workspaces and DSH fork notice',
@@ -9507,7 +9487,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-no-channels')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-no-channels' as never,
       agent: rootSession.agent,
       rawInput: 'verify channels gating',
@@ -9678,7 +9658,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('sess-render')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-render' as never,
       agent: rootSession.agent,
       rawInput: 'verify dual-face rendering',
@@ -9860,7 +9840,7 @@ describe('host package', () => {
     await ctx.plugin(commandsPlugin)
 
     const rootSession = mock.createMockAgent('root-model-delivery')
-    await mock.commands.get('beat')!.handler({
+    await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-model-delivery' as never,
       agent: rootSession.agent,
       rawInput: 'verify inject vs followup model switch delivery',
@@ -10047,7 +10027,7 @@ describe('host package', () => {
     await ctx1.plugin(commandsPlugin)
 
     const root1 = mock1.createMockAgent('root-variant-channels')
-    await mock1.commands.get('beat')!.handler({
+    await mock1.commands.get('swarmit')!.handler({
       commandId: 'cmd-vc-1' as never,
       agent: root1.agent,
       rawInput: 'build channels',
@@ -10114,7 +10094,7 @@ describe('host package', () => {
     await ctx2.plugin(commandsPlugin)
 
     const root2 = mock2.createMockAgent('root-variant-channels')
-    await mock2.commands.get('beat')!.handler({
+    await mock2.commands.get('swarmit')!.handler({
       commandId: 'cmd-vc-2' as never,
       agent: root2.agent,
       rawInput: 'resume',
@@ -10166,7 +10146,7 @@ describe('host package', () => {
       await ctx.plugin(commandsPlugin)
 
       const rootSession = mock.createMockAgent(`root-close-${variant}`)
-      await mock.commands.get('beat')!.handler({
+      await mock.commands.get('swarmit')!.handler({
         commandId: `cmd-close-${variant}` as never,
         agent: rootSession.agent,
         rawInput: 'fix small typo',
@@ -10222,7 +10202,7 @@ describe('host package', () => {
     expect(sizingAttempt.rootSession.restrictions).toHaveLength(0)
   })
 
-  it('disposes both /swarmit and /beat registrations when the command plugin stops', async () => {
+  it('disposes /swarmit registration when the command plugin stops and never registers /beat', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-dispose-'))
     dirs.push(root)
     const ctx = new Context()
@@ -10237,12 +10217,12 @@ describe('host package', () => {
     })
     const fork = ctx.plugin(commandsPlugin)
     await fork
-    expect([...mock.commands.keys()]).toEqual(['swarmit', 'beat'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit'])
     await fork.dispose()
     expect([...mock.commands.keys()]).toEqual([])
   })
 
-  it('rejects both /swarmit and /beat when SwarmBeat is disabled or core host service is inactive', async () => {
+  it('rejects /swarmit when SwarmBeat is disabled or core host service is inactive and never registers /beat', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-disabled-'))
     dirs.push(root)
 
@@ -10262,28 +10242,27 @@ describe('host package', () => {
         })
       }
       await caseCtx.plugin(commandsPlugin)
+      expect(caseMock.commands.get('beat')).toBeUndefined()
       if (!scenario.mountHost) {
         expect(caseMock.commands.size).toBe(0)
         continue
       }
       const session = caseMock.createMockAgent(scenario.sessionId)
-      for (const commandName of ['swarmit', 'beat'] as const) {
-        const res = await caseMock.commands.get(commandName)!.handler({
-          commandId: `cmd-${scenario.sessionId}-${commandName}` as never,
-          agent: session.agent,
-          rawInput: 'should fail',
-          attachments: [],
-          signal: new AbortController().signal,
-        } as CommandInvocation)
-        expect(res.kind).toBe('error')
-        expect(res.text).toMatch(scenario.errorPattern)
-        expect(session.followups).toHaveLength(0)
-        expect(caseCtx.agySwarm.getSwarm(scenario.sessionId)).toBeNull()
-      }
+      const res = await caseMock.commands.get('swarmit')!.handler({
+        commandId: `cmd-${scenario.sessionId}-swarmit` as never,
+        agent: session.agent,
+        rawInput: 'should fail',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+      expect(res.kind).toBe('error')
+      expect(res.text).toMatch(scenario.errorPattern)
+      expect(session.followups).toHaveLength(0)
+      expect(caseCtx.agySwarm.getSwarm(scenario.sessionId)).toBeNull()
     }
   })
 
-  it('defaults activateForAgent to /swarmit, supports beat alias, and rejects unsupported commands', async () => {
+  it('defaults activateForAgent to /swarmit and rejects /beat alongside other unsupported commands', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-service-cmd-'))
     dirs.push(root)
     const ctx = new Context()
@@ -10302,12 +10281,8 @@ describe('host package', () => {
       { content: [{ text: '/swarmit default goal' }] },
     ])
 
-    const aliasSession = mock.createMockAgent('sess-alias-cmd')
-    await ctx.agySwarm.activateForAgent(aliasSession.agent, 'alias goal', 'beat')
-    expect(aliasSession.followups).toMatchObject([{ content: [{ text: '/beat alias goal' }] }])
-
     const invalidSession = mock.createMockAgent('sess-invalid-cmd')
-    for (const badCommand of ['agy-swarm', 'evil'] as const) {
+    for (const badCommand of ['beat', 'agy-swarm', 'evil'] as const) {
       await expect(
         ctx.agySwarm.activateForAgent(invalidSession.agent, 'nope', badCommand as never),
       ).rejects.toThrow(/Unsupported SwarmBeat command/)
@@ -10316,83 +10291,83 @@ describe('host package', () => {
     }
   })
 
-  it.each([
-    ['beat', 'swarmit'],
-    ['swarmit', 'beat'],
-  ] as const)(
-    'supports cross-command reopen from /%s to /%s on the same root session',
-    async (first, second) => {
-      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-cross-'))
-      dirs.push(root)
-      const ctx = new Context()
-      contexts.push(ctx)
-      const mock = createMockHarness(ctx, root)
-      await ctx.plugin(hostPlugin, {
-        enabled: true,
-        dataDir: join(root, 'data'),
-        maxLiveWorkers: 4,
-        defaultWorkspaceMode: 'inherit',
-      })
-      await ctx.plugin(toolsPlugin)
-      await ctx.plugin(commandsPlugin)
+  it('supports /swarmit reopen on the same root session and refuses /beat reopen', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-reopen-only-'))
+    dirs.push(root)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
 
-      const session = mock.createMockAgent(`cross-${first}-${second}`)
-      const invoke = (commandName: 'swarmit' | 'beat', commandId: string, rawInput: string) =>
-        mock.commands.get(commandName)!.handler({
-          commandId: commandId as never,
-          agent: session.agent,
-          rawInput,
-          attachments: [],
-          signal: new AbortController().signal,
-        } as CommandInvocation)
-      const runTurn = async (turn: number, work: () => Promise<void>) => {
-        for (const listener of session.sessionEventListeners) {
-          listener(session.agent.session, { type: 'turn/start', data: { turn } })
-        }
-        await work()
-        for (const listener of session.stopListeners) {
-          await listener({ agent: session.agent, turn, signal: new AbortController().signal })
-        }
-        for (const listener of session.sessionEventListeners) {
-          listener(session.agent.session, {
-            type: 'turn/end',
-            data: { turn, reason: { kind: 'completed' } },
-          })
-        }
-      }
-
-      expect((await invoke(first, 'cmd-first', 'initial task')).kind).toBe('success')
-
-      const exec = {
+    const session = mock.createMockAgent('reopen-swarmit-only')
+    const invoke = (commandId: string, rawInput: string) =>
+      mock.commands.get('swarmit')!.handler({
+        commandId: commandId as never,
         agent: session.agent,
+        rawInput,
+        attachments: [],
         signal: new AbortController().signal,
-        concludeTurn: vi.fn(),
-      } as unknown as ToolRunContext
-      await runTurn(1, async () => {
-        await session.tools
-          .get('swarm')!
-          .execute({ action: 'add', name: 'worker-1', brief: 'Finish first round' }, exec)
-      })
-      await runTurn(2, async () => {
-        await session.tools.get('post_message')!.execute({ text: '[done] first round done' }, exec)
-      })
+      } as CommandInvocation)
+    const runTurn = async (turn: number, work: () => Promise<void>) => {
+      for (const listener of session.sessionEventListeners) {
+        listener(session.agent.session, { type: 'turn/start', data: { turn } })
+      }
+      await work()
+      for (const listener of session.stopListeners) {
+        await listener({ agent: session.agent, turn, signal: new AbortController().signal })
+      }
+      for (const listener of session.sessionEventListeners) {
+        listener(session.agent.session, {
+          type: 'turn/end',
+          data: { turn, reason: { kind: 'completed' } },
+        })
+      }
+    }
 
-      const board = ctx.agySwarm.getBoard(session.agent.id)!
-      expect(board.finished).toBe(true)
-      const headBefore = board.head
+    expect((await invoke('cmd-first', 'initial task')).kind).toBe('success')
 
-      expect((await invoke(second, 'cmd-second', 'follow up')).kind).toBe('success')
-      expect(session.followups.at(-1)).toMatchObject({
-        content: [{ text: `/${second} follow up` }],
-      })
-      expect(board.finished).toBe(false)
-      expect(board.head).toBe(headBefore + 1)
-      expect(board.posts().at(-1)).toMatchObject({
-        seq: headBefore + 1,
-        text: '[reopened] Starting a new swarm round on this board.',
-      })
-    },
-  )
+    const exec = {
+      agent: session.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await runTurn(1, async () => {
+      await session.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'worker-1', brief: 'Finish first round' }, exec)
+    })
+    await runTurn(2, async () => {
+      await session.tools.get('post_message')!.execute({ text: '[done] first round done' }, exec)
+    })
+
+    const board = ctx.agySwarm.getBoard(session.agent.id)!
+    expect(board.finished).toBe(true)
+    const headBefore = board.head
+
+    await expect(
+      ctx.agySwarm.activateForAgent(session.agent, 'blocked beat reopen', 'beat' as never),
+    ).rejects.toThrow(/Unsupported SwarmBeat command/)
+    expect(board.finished).toBe(true)
+    expect(board.head).toBe(headBefore)
+
+    expect((await invoke('cmd-second', 'follow up')).kind).toBe('success')
+    expect(session.followups.at(-1)).toMatchObject({
+      content: [{ text: '/swarmit follow up' }],
+    })
+    expect(board.finished).toBe(false)
+    expect(board.head).toBe(headBefore + 1)
+    expect(board.posts().at(-1)).toMatchObject({
+      seq: headBefore + 1,
+      text: '[reopened] Starting a new swarm round on this board.',
+    })
+  })
 
   it('commits in-place volatile config updates without restarting AgySwarmService and applies enabled immediately', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-volatile-enabled-'))
@@ -10440,17 +10415,15 @@ describe('host package', () => {
     expect(orchestratorBefore.isClosed()).toBe(false)
 
     const blockedSession = mock.createMockAgent('sess-blocked')
-    for (const commandName of ['swarmit', 'beat'] as const) {
-      const blocked = await mock.commands.get(commandName)!.handler({
-        commandId: `cmd-blocked-${commandName}` as never,
-        agent: blockedSession.agent,
-        rawInput: 'should block',
-        attachments: [],
-        signal: new AbortController().signal,
-      } as CommandInvocation)
-      expect(blocked.kind).toBe('error')
-      expect(blocked.text).toMatch(/disabled/i)
-    }
+    const blocked = await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-blocked-swarmit' as never,
+      agent: blockedSession.agent,
+      rawInput: 'should block',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(blocked.kind).toBe('error')
+    expect(blocked.text).toMatch(/disabled/i)
     expect(blockedSession.followups).toHaveLength(0)
 
     const snapRes = await mock.routes
@@ -10709,7 +10682,7 @@ describe('host package', () => {
     expect(orchB.board.finished).toBe(true)
   })
 
-  it('handles exact /swarmit settings in root sessions without activating, reopening, or requiring enabled while routing trailing goals and /beat settings normally', async () => {
+  it('handles exact /swarmit settings in root sessions without activating, reopening, or requiring enabled while routing trailing goals normally and leaving /beat unregistered', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-settings-cmd-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -10731,13 +10704,10 @@ describe('host package', () => {
     await ctx.plugin(toolsPlugin)
     await ctx.plugin(commandsPlugin)
 
-    const invoke = (
-      agent: Agent,
-      commandName: 'swarmit' | 'beat',
-      rawInput: string,
-      id = `cmd-${commandName}`,
-    ) =>
-      mock.commands.get(commandName)!.handler({
+    expect(mock.commands.get('beat')).toBeUndefined()
+
+    const invoke = (agent: Agent, rawInput: string, id = 'cmd-swarmit') =>
+      mock.commands.get('swarmit')!.handler({
         commandId: id as never,
         agent,
         rawInput,
@@ -10747,7 +10717,7 @@ describe('host package', () => {
 
     const disabledRoot = mock.createMockAgent('sess-settings-disabled')
     for (const rawInput of ['settings', '  SETTINGS \n']) {
-      const res = await invoke(disabledRoot.agent, 'swarmit', rawInput)
+      const res = await invoke(disabledRoot.agent, rawInput)
       expect(res).toEqual({
         kind: 'success',
         text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
@@ -10756,23 +10726,18 @@ describe('host package', () => {
       expect(disabledRoot.followups).toHaveLength(0)
     }
 
-    for (const [commandName, rawInput] of [
-      ['swarmit', 'settings page is broken'],
-      ['beat', 'settings'],
-    ] as const) {
-      const blocked = await invoke(disabledRoot.agent, commandName, rawInput)
-      expect(blocked.kind).toBe('error')
-      expect(blocked.text).toMatch(/disabled/i)
-      expect(ctx.agySwarm.getSwarm('sess-settings-disabled')).toBeNull()
-      expect(disabledRoot.followups).toHaveLength(0)
-    }
+    const blocked = await invoke(disabledRoot.agent, 'settings page is broken')
+    expect(blocked.kind).toBe('error')
+    expect(blocked.text).toMatch(/disabled/i)
+    expect(ctx.agySwarm.getSwarm('sess-settings-disabled')).toBeNull()
+    expect(disabledRoot.followups).toHaveLength(0)
 
     const childByMeta = mock.createMockAgent(
       'sess-settings-child-meta',
       { provider: 'mock', model: 'mock-fast' },
       { meta: { parentSession: 'sess-settings-disabled' as SessionId, origin: 'subagent' } },
     )
-    const childMetaRes = await invoke(childByMeta.agent, 'swarmit', 'settings')
+    const childMetaRes = await invoke(childByMeta.agent, 'settings')
     expect(childMetaRes.kind).toBe('error')
     expect(childMetaRes.text).toContain('/swarmit settings')
     expect(childMetaRes.text).toMatch(/root/i)
@@ -10788,20 +10753,13 @@ describe('host package', () => {
     })
 
     const goalRoot = mock.createMockAgent('sess-settings-trailing')
-    const trailingRes = await invoke(goalRoot.agent, 'swarmit', 'settings page is broken')
+    const trailingRes = await invoke(goalRoot.agent, 'settings page is broken')
     expect(trailingRes.kind).toBe('success')
     expect(trailingRes.text).not.toBe(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE)
     expect(ctx.agySwarm.getSwarm('sess-settings-trailing')).not.toBeNull()
     expect(goalRoot.followups).toMatchObject([
       { content: [{ text: '/swarmit settings page is broken' }] },
     ])
-
-    const beatRoot = mock.createMockAgent('sess-beat-settings-goal')
-    const beatRes = await invoke(beatRoot.agent, 'beat', 'settings')
-    expect(beatRes.kind).toBe('success')
-    expect(beatRes.text).not.toBe(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE)
-    expect(ctx.agySwarm.getSwarm('sess-beat-settings-goal')).not.toBeNull()
-    expect(beatRoot.followups).toMatchObject([{ content: [{ text: '/beat settings' }] }])
 
     const orch = ctx.agySwarm.getSwarm('sess-settings-trailing')!
     const exec = {
@@ -10818,7 +10776,7 @@ describe('host package', () => {
     const spawnedWorkerId = mock.activations.find((entry) => entry.name === 'worker-1')?.childId
     expect(spawnedWorkerId).toBeDefined()
     const workerHandle = mock.agents.get(spawnedWorkerId!)!
-    const workerRes = await invoke(workerHandle.agent, 'swarmit', 'settings')
+    const workerRes = await invoke(workerHandle.agent, 'settings')
     expect(workerRes.kind).toBe('error')
     expect(workerRes.text).toContain('/swarmit settings')
     expect(workerHandle.followups).toHaveLength(0)
@@ -10828,7 +10786,7 @@ describe('host package', () => {
     const headAtFinish = orch.board.head
     const followupsAtFinish = goalRoot.followups.length
 
-    const finishedSettingsRes = await invoke(goalRoot.agent, 'swarmit', 'settings')
+    const finishedSettingsRes = await invoke(goalRoot.agent, 'settings')
     expect(finishedSettingsRes).toEqual({
       kind: 'success',
       text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,

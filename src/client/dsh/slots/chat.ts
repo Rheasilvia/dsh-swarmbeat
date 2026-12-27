@@ -1,95 +1,44 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {
-  UserTextNodeProps,
-  UserTextRule,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {
   InjectFace,
   PropsLocale,
   PropsRuntime,
   Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useSyncExternalStore, type ReactNode } from 'react'
-import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES, type SwarmDisplayCommand } from '@shared'
-import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/messages'
+import { createElement, useSyncExternalStore } from 'react'
+import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
-import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
-import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
 import { SwarmSettingsPopover } from '@client/features/session/settings/SwarmSettingsPopover'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
+import {
+  SWARM_HISTORICAL_COMMAND_NODE_KIND,
+  swarmHistoricalCommandDefinition,
+} from '@client/dsh/bridges/commands'
 import type { ComposerBridge } from '@client/dsh/bridges/composer'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
+import type { SwarmSettingsController } from '@client/dsh/bridges/settings'
+import type { SessionsHolder } from '@client/dsh/bridges/usage'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
-import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
-import { isRecord } from '@client/dsh/bridges/projection'
-import type { SwarmSettingsController } from '@client/dsh/bridges/settings'
 import {
-  readOptionalLocaleString,
   withSlotErrorBoundary,
   type OpenSwarmBoardHandler,
   type OpenSwarmSurfaceHandlers,
 } from './registry.ts'
-
-const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
-const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const
-
-declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
-  interface UserTextDataMap {
-    'agy-swarm-command': {
-      readonly name: SwarmDisplayCommand
-    }
-    'agy-swarm-board-wake': {
-      readonly kind: 'board-wake'
-    }
-  }
-}
-
-const swarmCommandUserTextRule: UserTextRule<typeof SWARM_COMMAND_RULE_ID> = {
-  id: SWARM_COMMAND_RULE_ID,
-  order: 15,
-  match(text, from) {
-    const trimmedStart = text.search(/\S/u)
-    if (trimmedStart < 0 || from > trimmedStart) return undefined
-    const name = SWARM_DISPLAY_COMMANDS.find((command) =>
-      text.startsWith(`/${command}`, trimmedStart),
-    )
-    if (name === undefined) return undefined
-    const end = trimmedStart + name.length + 1
-    if (end < text.length && !/\s/u.test(text.slice(end, end + 1))) return undefined
-    return {
-      id: SWARM_COMMAND_RULE_ID,
-      start: trimmedStart,
-      end,
-      data: { name },
-    }
-  },
-}
-
-const swarmLegacyWakeUserTextRule: UserTextRule<typeof SWARM_LEGACY_WAKE_RULE_ID> = {
-  id: SWARM_LEGACY_WAKE_RULE_ID,
-  order: 10,
-  match(text, from) {
-    if (from !== 0 || !isStrictLegacyBoardWakeEnvelope(text)) return undefined
-    return {
-      id: SWARM_LEGACY_WAKE_RULE_ID,
-      start: 0,
-      end: text.length,
-      data: { kind: 'board-wake' },
-    }
-  },
-}
-
-type SwarmCommandPillSlotProps = UserTextNodeProps<typeof SWARM_COMMAND_RULE_ID> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmBoardHandler>
-
-type SwarmLegacyWakeSlotProps = UserTextNodeProps<typeof SWARM_LEGACY_WAKE_RULE_ID> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmBoardHandler>
+import {
+  createCommandPillSlot,
+  createHistoricalCommandSlot,
+  createLegacyWakeSlot,
+  renderTurnTriggerPlainFallback,
+  SWARM_COMMAND_RULE_ID,
+  SWARM_LEGACY_WAKE_RULE_ID,
+  swarmCommandUserTextRule,
+  swarmLegacyWakeUserTextRule,
+} from './user-text.ts'
 
 type SwarmTurnTriggerSlotProps = PropsRuntime<'conversation.chat.node', 'turn-trigger'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
@@ -111,85 +60,11 @@ export interface RegisterChatSlotsOptions {
   readonly settingsController: SwarmSettingsController
   readonly syncStore: BoardSyncStore
   readonly liveStore: SwarmLiveStore
+  readonly sessionsHolder: SessionsHolder
   readonly uiPrefsStore: UiPreferencesStore
   readonly composerBridge: ComposerBridge
   readonly fallbackT: Translate<SwarmLocaleKey>
   readonly onOpenBoardStage: (swarmId: string, artifactId?: string) => void
-}
-
-function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
-  const fallbackTitle =
-    readOptionalLocaleString(props, 'slot.errorFallback') ?? 'Swarm view failed to render'
-  let plainText = ''
-  try {
-    if (isRecord(props)) {
-      const node = props['node']
-      const data = isRecord(node) ? node['data'] : undefined
-      const content = isRecord(data) ? data['content'] : undefined
-      if (Array.isArray(content)) {
-        const parts: string[] = []
-        for (const item of content) {
-          if (isRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string') {
-            parts.push(item['text'])
-          }
-        }
-        plainText = parts.join('\n')
-      }
-    }
-  } catch {
-    plainText = ''
-  }
-
-  return createElement(
-    'section',
-    { 'aria-label': fallbackTitle },
-    createElement('div', null, fallbackTitle),
-    plainText.length > 0 ? createElement('pre', null, plainText) : null,
-  )
-}
-
-function createCommandPillSlot(liveStore: SwarmLiveStore) {
-  return withSlotErrorBoundary(
-    function SwarmCommandPillSlot({
-      sessionId,
-      raw,
-      interactive,
-      useSessions,
-      openBoard,
-      t,
-    }: SwarmCommandPillSlotProps) {
-      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
-      return createElement(SwarmCommandPill, {
-        raw,
-        interactive,
-        t,
-        onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
-      })
-    },
-    { getResetKeys: (props) => [props.sessionId, props.raw] },
-  )
-}
-
-function createLegacyWakeSlot(liveStore: SwarmLiveStore) {
-  return withSlotErrorBoundary(
-    function SwarmLegacyWakeSlot({
-      sessionId,
-      raw,
-      interactive,
-      useSessions,
-      openBoard,
-      t,
-    }: SwarmLegacyWakeSlotProps) {
-      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
-      return createElement(SwarmLegacyWakeBubble, {
-        raw,
-        interactive,
-        t,
-        onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
-      })
-    },
-    { getResetKeys: (props) => [props.sessionId, props.raw] },
-  )
 }
 
 function createTurnTriggerSlot(liveStore: SwarmLiveStore) {
@@ -230,6 +105,7 @@ export function registerChatSlots({
   settingsController,
   syncStore,
   liveStore,
+  sessionsHolder,
   uiPrefsStore,
   composerBridge,
   fallbackT,
@@ -245,6 +121,7 @@ export function registerChatSlots({
     onOpenBoardStage,
   )
   const SwarmCommandPillSlot = createCommandPillSlot(liveStore)
+  const SwarmHistoricalCommandSlot = createHistoricalCommandSlot(sessionsHolder)
   const SwarmLegacyWakeSlot = createLegacyWakeSlot(liveStore)
   const SwarmTurnTriggerSlot = createTurnTriggerSlot(liveStore)
   const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
@@ -338,6 +215,7 @@ export function registerChatSlots({
   }
 
   ctx.inject(['uiConversation'], (scope) => {
+    scope.effect(() => scope.uiConversation.events.register(swarmHistoricalCommandDefinition))
     scope.effect(() => scope.uiConversation.userText.register(swarmCommandUserTextRule))
     scope.effect(() => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule))
   })
@@ -365,6 +243,18 @@ export function registerChatSlots({
         inject: injectOpenBoard,
       },
       SwarmLegacyWakeSlot,
+    ),
+  )
+
+  ctx.slots.inject('conversation.chat.node', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.node',
+        key: SWARM_HISTORICAL_COMMAND_NODE_KIND,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: injectOpenBoard,
+      },
+      SwarmHistoricalCommandSlot,
     ),
   )
 

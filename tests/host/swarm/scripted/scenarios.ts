@@ -115,7 +115,7 @@ export async function runScriptedScenario(
     await adapter.runTurn('coordinator', {
       kind: 'user',
       reason: 'user',
-      text: `/beat ${options.spec.goal}`,
+      text: `/swarmit ${options.spec.goal}`,
       messages: [],
       triggerSeq: null,
       seqs: [],

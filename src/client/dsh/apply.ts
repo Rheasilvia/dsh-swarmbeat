@@ -103,6 +103,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     settingsController,
     syncStore,
     liveStore,
+    sessionsHolder,
     uiPrefsStore,
     composerBridge,
     fallbackT: t,

@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-commands'
 import {
   isSwarmSettingsInvocation,
-  SWARM_DEPRECATED_COMMAND,
   SWARM_PRIMARY_COMMAND,
   SWARM_REGISTERED_COMMANDS,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
@@ -28,11 +27,6 @@ const COMMAND_COPY: Readonly<
     description: 'Start or reopen SwarmBeat in the root session',
     hint: `[goal | ${SWARM_SETTINGS_SUBCOMMAND}]`,
     bareMessage: `SwarmBeat activated. Send /${SWARM_PRIMARY_COMMAND} [goal] to start work.`,
-  },
-  [SWARM_DEPRECATED_COMMAND]: {
-    description: `Deprecated alias for /${SWARM_PRIMARY_COMMAND}`,
-    hint: '[goal]',
-    bareMessage: `SwarmBeat activated. /${SWARM_DEPRECATED_COMMAND} is deprecated; send /${SWARM_PRIMARY_COMMAND} [goal] to start work.`,
   },
 }
 

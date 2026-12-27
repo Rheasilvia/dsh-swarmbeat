@@ -1370,14 +1370,14 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctx.plugin(commandsEntry)
 
     const rootHandle = harness.spawnRootAgent('root-forks')
-    const beatRes = await harness.commands.get('beat')!.handler({
-      commandId: 'cmd-beat' as never,
+    const swarmitRes = await harness.commands.get('swarmit')!.handler({
+      commandId: 'cmd-swarmit' as never,
       agent: rootHandle.agent,
       rawInput: 'investigate and branch cleanly',
       attachments: [],
       signal: new AbortController().signal,
     } as CommandInvocation)
-    expect(beatRes.kind).toBe('success')
+    expect(swarmitRes.kind).toBe('success')
 
     const coordSwarm = rootHandle.tools.get('swarm')!
     const rootExec = {
@@ -1609,7 +1609,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctx.plugin(commandsEntry)
 
     const rootHandle = harness.spawnRootAgent('root-race')
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-race' as never,
       agent: rootHandle.agent,
       rawInput: 'verify failed/cancelled tails and batch race',
@@ -1929,7 +1929,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctx.plugin(commandsEntry)
 
     const rootHandle = harness.spawnRootAgent('root-persisted')
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-persisted' as never,
       agent: rootHandle.agent,
       rawInput: 'verify killed and stopped persisted forks',
@@ -1997,7 +1997,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(harness.durableLogs.has(betaId)).toBe(true)
     expect(harness.agents.get(betaId)).toBeUndefined()
 
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-reopen' as never,
       agent: rootHandle.agent,
       rawInput: 'reopen round to fork stopped beta',
@@ -2493,7 +2493,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctxNoPers.plugin(toolsEntry)
     await ctxNoPers.plugin(commandsEntry)
     const noPersRoot = noPersHarness.spawnRootAgent('root-no-pers')
-    await noPersHarness.commands.get('beat')!.handler({
+    await noPersHarness.commands.get('swarmit')!.handler({
       commandId: 'cmd-no-pers' as never,
       agent: noPersRoot.agent,
       rawInput: 'verify missing sessionPersistence service',
@@ -2553,7 +2553,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       { mode: 'workspace-write', source: 'user' },
     )
 
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-perms' as never,
       agent: rootHandle.agent,
       rawInput: 'verify delegated permissions and boundary rejections',
@@ -2783,7 +2783,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctx.plugin(commandsEntry)
 
     const rootHandle = harness.spawnRootAgent('root-downgrade')
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-downgrade' as never,
       agent: rootHandle.agent,
       rawInput: 'verify caller-vs-peer permission boundaries',
@@ -2988,7 +2988,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctxUnpinned.plugin(toolsEntry)
     await ctxUnpinned.plugin(commandsEntry)
     const unpinnedRoot = unpinnedHarness.spawnRootAgent('root-unpinned')
-    await unpinnedHarness.commands.get('beat')!.handler({
+    await unpinnedHarness.commands.get('swarmit')!.handler({
       commandId: 'cmd-unpinned' as never,
       agent: unpinnedRoot.agent,
       rawInput: 'verify unbridgeable gaps fail closed',
@@ -3154,7 +3154,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctxNoApproval.plugin(toolsEntry)
     await ctxNoApproval.plugin(commandsEntry)
     const noApprovalRoot = noApprovalHarness.spawnRootAgent('root-no-approval')
-    await noApprovalHarness.commands.get('beat')!.handler({
+    await noApprovalHarness.commands.get('swarmit')!.handler({
       commandId: 'cmd-no-approval' as never,
       agent: noApprovalRoot.agent,
       rawInput: 'verify missing approval fails closed on approval/policy seed',
@@ -3247,7 +3247,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       'sandbox/mode',
       { mode: 'workspace-write', source: 'user' },
     )
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-codes' as never,
       agent: rootHandle.agent,
       rawInput: 'verify all six swarm add codes and Turn 1 partial_failure recovery',
@@ -3786,7 +3786,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       assistantText: 'MISMATCH_SOURCE_FACT',
       closeTurn: true,
     })
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-mismatch' as never,
       agent: rootHandle.agent,
       rawInput: 'verify SESSION_FORK_INHERITED_COUNT_MISMATCH mapping',
@@ -3905,7 +3905,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     await ctx.plugin(commandsEntry)
 
     const rootHandle = harness.spawnRootAgent('root-inbox')
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-inbox' as never,
       agent: rootHandle.agent,
       rawInput: 'verify child inbox clearing and source/resumed isolation',
@@ -4077,7 +4077,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       { preset: 'auto' },
     )
 
-    await harness.commands.get('beat')!.handler({
+    await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-verifier-preset' as never,
       agent: rootHandle.agent,
       rawInput: 'verify Verifier preset isolation under elevated auto caller',

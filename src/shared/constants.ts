@@ -57,11 +57,10 @@ export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
   readonly variant: (typeof SWARM_PROMPT_VARIANTS)[number]
 }
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
-export const SWARM_DEPRECATED_COMMAND = 'beat'
 export const SWARM_SETTINGS_SUBCOMMAND = 'settings'
 export const SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE =
   'SwarmBeat settings opened. On non-GUI hosts, edit the swarmbeat config in your profile cordis.patch.yml.'
-export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND, SWARM_DEPRECATED_COMMAND] as const
+export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND] as const
 export const SWARM_DISPLAY_COMMANDS = [...SWARM_REGISTERED_COMMANDS, 'agy-swarm'] as const
 
 const REGISTERED_COMMAND_SET = new Set<string>(SWARM_REGISTERED_COMMANDS)

@@ -358,7 +358,8 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     await ctx.plugin(commandsEntry)
 
     const rootAgent = harness.spawnAgent('e2e-root')
-    const activationRes = await harness.commands.get('beat')!.handler({
+    expect(harness.commands.get('beat')).toBeUndefined()
+    const activationRes = await harness.commands.get('swarmit')!.handler({
       commandId: 'cmd-e2e' as never,
       agent: rootAgent.agent,
       rawInput: 'execute end to end flow',

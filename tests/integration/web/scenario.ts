@@ -45,10 +45,7 @@ export function view(page: Page) {
     await input.fill(message)
     await input.press('Enter')
   }
-  const discover = async (
-    query: '/' | '/swarmit' | '/beat' = '/swarmit',
-    command: 'swarmit' | 'beat' = query === '/beat' ? 'beat' : 'swarmit',
-  ) => {
+  const discover = async (query: '/' | '/swarmit' = '/swarmit', command: 'swarmit' = 'swarmit') => {
     await input.fill(query)
     const option = page.getByRole('option', { name: new RegExp('^' + command + ' ') })
     await option.waitFor()
@@ -74,10 +71,7 @@ export function view(page: Page) {
   const activate = async (message: string) => {
     const spaceIndex = message.indexOf(' ')
     const rawCommand = spaceIndex >= 0 ? message.slice(1, spaceIndex) : message.slice(1)
-    assert(
-      message.startsWith('/') && (rawCommand === 'swarmit' || rawCommand === 'beat'),
-      'Unsupported command: ' + message,
-    )
+    assert(message.startsWith('/') && rawCommand === 'swarmit', 'Unsupported command: ' + message)
     const body = spaceIndex >= 0 ? message.slice(spaceIndex + 1) : ''
     await (await discover('/', rawCommand)).click()
     await input.press('End')
@@ -337,16 +331,20 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await record('member-chat')
   await chat.getByRole('button', { name: 'Close' }).click()
   await tab('Board').click()
-  const beatOption = await discover('/', 'beat')
-  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
-  await beatOption.click()
+  await input.fill('/')
+  await page.getByRole('option', { name: /^swarmit / }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
+  await input.press('Escape')
+  await input.fill('')
+  const swarmitOption = await discover('/', 'swarmit')
+  await swarmitOption.click()
   await input.press('End')
   await input.press('Enter')
-  const aliasCard = page.getByRole('button', {
+  const bareCard = page.getByRole('button', {
     name: /Swarm Launch.*Swarm activated|Swarm 协作启动.*已激活 Swarm 协作/,
   })
-  await aliasCard.waitFor()
-  assert.match(await aliasCard.innerText(), /\/swarmit \[goal\]/)
+  await bareCard.waitFor()
+  assert.match(await bareCard.innerText(), /\/swarmit \[goal\]/)
   sent.say('Defaults checked.')
   wake.call('read_board', { since: 1 })
   const unread = await model.next('commands')
@@ -411,10 +409,7 @@ export async function toggle(page: Page, record: Evidence) {
     .waitFor()
   await button('New session').filter({ hasText: 'New Session' }).click()
   await discover()
-  await input.press('Escape')
-  await input.fill('')
-  const beatOption = await discover('/', 'beat')
-  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
+  assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
   await input.press('Escape')
   await input.fill('')
   await openOriginal(page)

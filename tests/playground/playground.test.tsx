@@ -637,4 +637,23 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       expect(text.toLowerCase(), file).not.toContain('<!doctype html')
     }
   })
+
+  it('previews the verified historical /beat Command Pill beside the command card for read-only Board viewing while keeping /beat out of settings copy', async () => {
+    const user = userEvent.setup()
+    const rendered = render(<SwarmPlaygroundWorkbench initialLocale="en" />)
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    expect(screen.getByRole('tab', { name: 'Members' })).toHaveAttribute('aria-selected', 'true')
+
+    const historicalPill = screen.getByRole('button', { name: '/beat' })
+    expect(historicalPill).toBeVisible()
+    await user.click(historicalPill)
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    const dialog = screen.getByRole('dialog', { name: 'SwarmBeat Settings' })
+    expect(dialog.textContent).toContain('/swarmit')
+    expect(dialog.textContent).not.toContain('/beat')
+    await expectNoA11yViolations(rendered.container)
+  })
 })

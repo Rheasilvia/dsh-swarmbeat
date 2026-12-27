@@ -11,11 +11,18 @@ import {
   type SessionList,
 } from './projection.ts'
 
+export interface SessionEventSourceHandle {
+  readonly getSnapshot: () => unknown
+  readonly subscribe: (listener: () => void) => () => void
+}
+
 export interface SessionsHandle {
   readonly token: object
   readonly list: SessionList
   readonly refreshProjections?: (sessionId: string) => Promise<void>
   readonly readMinOwnSeq?: (sessionId: string) => number
+  readonly readInheritedEventCount?: (sessionId: string) => number
+  readonly getEventSource?: (sessionId: string) => SessionEventSourceHandle | null
 }
 
 export interface SessionsHolder {
@@ -101,23 +108,55 @@ function snapshotsEqual(a: SessionTokenUsageSnapshot, b: SessionTokenUsageSnapsh
   )
 }
 
+function readSessionBindingFromService(
+  service: Record<string, unknown>,
+  sessionId: string,
+): Record<string, unknown> | null {
+  const bindingFn = service['binding']
+  if (typeof bindingFn !== 'function') return null
+  const binding: unknown = (bindingFn as (id: string) => unknown).call(service, sessionId)
+  return isRecord(binding) ? binding : null
+}
+
+function readInheritedEventCountFromService(
+  service: Record<string, unknown>,
+  sessionId: string,
+): number {
+  const binding = readSessionBindingFromService(service, sessionId)
+  if (binding === null) return 0
+  const session = binding['session']
+  if (isRecord(session) && typeof session['inheritedEventCount'] === 'number') {
+    const count = session['inheritedEventCount']
+    if (Number.isSafeInteger(count) && count > 0) return count
+  }
+  return 0
+}
+
+function getEventSourceFromService(
+  service: Record<string, unknown>,
+  sessionId: string,
+): SessionEventSourceHandle | null {
+  const binding = readSessionBindingFromService(service, sessionId)
+  if (binding === null) return null
+  const eventSource = binding['eventSource']
+  if (
+    !isRecord(eventSource) ||
+    typeof eventSource['getSnapshot'] !== 'function' ||
+    typeof eventSource['subscribe'] !== 'function'
+  ) {
+    return null
+  }
+  return eventSource as unknown as SessionEventSourceHandle
+}
+
 function readSessionMinOwnSeqFromService(
   service: Record<string, unknown>,
   sessionId: string,
 ): number {
-  const bindingFn = service['binding']
-  if (typeof bindingFn !== 'function') return 0
-  const binding: unknown = (bindingFn as (id: string) => unknown).call(service, sessionId)
-  if (!isRecord(binding)) return 0
-  let minOwnSeq = 0
-  const session = binding['session']
-  if (isRecord(session) && typeof session['inheritedEventCount'] === 'number') {
-    const count = session['inheritedEventCount']
-    if (Number.isSafeInteger(count) && count > minOwnSeq) minOwnSeq = count
-  }
-  const eventSource = binding['eventSource']
-  if (!isRecord(eventSource) || typeof eventSource['getSnapshot'] !== 'function') return minOwnSeq
-  const snapshot: unknown = (eventSource['getSnapshot'] as () => unknown).call(eventSource)
+  let minOwnSeq = readInheritedEventCountFromService(service, sessionId)
+  const eventSource = getEventSourceFromService(service, sessionId)
+  if (eventSource === null) return minOwnSeq
+  const snapshot: unknown = eventSource.getSnapshot()
   if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) return minOwnSeq
   for (const item of snapshot['entries']) {
     if (!isRecord(item) || item['type'] !== 'event') continue
@@ -161,6 +200,9 @@ export function createSessionsHolder(ctx: ClientContext): SessionsHolder {
       list,
       ...(refreshProjections !== undefined ? { refreshProjections } : {}),
       readMinOwnSeq: (sessionId) => readSessionMinOwnSeqFromService(rawService, sessionId),
+      readInheritedEventCount: (sessionId) =>
+        readInheritedEventCountFromService(rawService, sessionId),
+      getEventSource: (sessionId) => getEventSourceFromService(rawService, sessionId),
     }
     notify()
     scope.effect(() => () => {

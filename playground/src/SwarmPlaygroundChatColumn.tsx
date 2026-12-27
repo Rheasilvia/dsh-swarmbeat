@@ -7,6 +7,7 @@ import type { StageHostMode } from '@client/prefs'
 import {
   SwarmCommandCard,
   SwarmCommandPill,
+  SwarmHistoricalCommandRow,
   SwarmLegacyWakeBubble,
   SwarmSessionSection,
   SwarmStagePipWindow,
@@ -186,6 +187,7 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
         onOpenStageBoard={onDockStageToBoard}
       />
       <SwarmCommandCard node={commandCardNode} t={t} />
+      <SwarmHistoricalCommandRow raw="/beat" t={t} onOpenBoard={onOpenBoard} />
       <SwarmToolCard phase="result" toolName="swarm" block={toolCardBlock} t={t} />
       <SwarmSettingsPreview t={t} pt={pt} />
     </div>

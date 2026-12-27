@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin } from './helpers/client-slot-harness.ts'
 
-it('shows one decorative icon on /swarmit and /beat only as DSH reuses menu rows', async () => {
+it('shows one decorative icon on /swarmit only and never claims /beat as DSH reuses menu rows', async () => {
   const harness = applyClientPlugin()
   const Overlay = harness.registeredSlots.find(
     ({ descriptor }) => descriptor.name === 'conversation.input.overlay',
@@ -59,71 +59,69 @@ it('shows one decorative icon on /swarmit and /beat only as DSH reuses menu rows
 
     await waitFor(() => {
       expect(swarmitRow.querySelector('svg')).toBeVisible()
-      expect(beatRow.querySelector('svg')).toBeVisible()
     })
-    for (const row of [swarmitRow, beatRow]) {
-      const icon = row.querySelector('svg')
-      expect(icon).toHaveAttribute('aria-hidden', 'true')
-      expect(icon).toHaveAttribute('fill', 'none')
-      expect(icon).toHaveAttribute('stroke', 'currentColor')
-      expect(icon?.parentElement).toHaveAttribute('aria-hidden', 'true')
-    }
+    const icon = swarmitRow.querySelector('svg')
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    expect(icon).toHaveAttribute('fill', 'none')
+    expect(icon).toHaveAttribute('stroke', 'currentColor')
+    expect(icon?.parentElement).toHaveAttribute('aria-hidden', 'true')
+    expect(beatRow.querySelector('svg')).toBeNull()
     expect(legacyRow.querySelector('svg')).toBeNull()
     expect(helpRow.querySelector('svg')).toBeNull()
-    expect(overlay.querySelectorAll('svg')).toHaveLength(2)
+    expect(overlay.querySelectorAll('svg')).toHaveLength(1)
     await expectNoA11yViolations(overlay)
 
     const rendersBeforeUnrelatedMutation = onRender.mock.calls.length
     helpLabel.nodeValue = 'clear'
+    beatLabel.nodeValue = 'beatles'
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(onRender).toHaveBeenCalledTimes(rendersBeforeUnrelatedMutation)
+    expect(beatRow.querySelector('svg')).toBeNull()
+    beatLabel.nodeValue = 'beat'
 
-    for (const [targetLabel, mutatedText, originalText, visibleRow, hiddenRow] of [
-      [beatLabel, 'beatles', 'beat', swarmitRow, beatRow],
-      [swarmitLabel, 'swarmit-v2', 'swarmit', beatRow, swarmitRow],
-    ] as const) {
-      targetLabel.nodeValue = mutatedText
-      await waitFor(() => {
-        expect(overlay.querySelectorAll('svg')).toHaveLength(1)
-        expect(visibleRow.querySelector('svg')).toBeVisible()
-        expect(hiddenRow.querySelector('svg')).toBeNull()
-      })
-      targetLabel.nodeValue = originalText
-      await waitFor(() => expect(overlay.querySelectorAll('svg')).toHaveLength(2))
-    }
+    swarmitLabel.nodeValue = 'swarmit-v2'
+    await waitFor(() => {
+      expect(overlay.querySelectorAll('svg')).toHaveLength(0)
+      expect(swarmitRow.querySelector('svg')).toBeNull()
+    })
+    swarmitLabel.nodeValue = 'swarmit'
+    await waitFor(() => {
+      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
+      expect(swarmitRow.querySelector('svg')).toBeVisible()
+    })
 
     swarmitRow.insertAdjacentHTML('afterbegin', '<span aria-hidden="true"><svg></svg></span>')
     await waitFor(() => {
       expect(swarmitRow.querySelectorAll('svg')).toHaveLength(1)
-      expect(overlay.querySelectorAll('svg')).toHaveLength(2)
+      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
     })
     swarmitRow.firstElementChild?.remove()
     await waitFor(() => {
       expect(swarmitRow.querySelector('svg')).toHaveAttribute('stroke', 'currentColor')
-      expect(overlay.querySelectorAll('svg')).toHaveLength(2)
+      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
     })
 
     swarmitRow.setAttribute('id', 'dsh-slash-option-skill-2')
     await waitFor(() => {
       expect(swarmitRow.querySelector('svg')).toBeNull()
-      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
+      expect(overlay.querySelectorAll('svg')).toHaveLength(0)
     })
     swarmitRow.setAttribute('id', 'dsh-slash-option-command-0')
-    await waitFor(() => expect(overlay.querySelectorAll('svg')).toHaveLength(2))
+    await waitFor(() => expect(overlay.querySelectorAll('svg')).toHaveLength(1))
 
     swarmitRow.firstElementChild?.setAttribute('aria-hidden', 'true')
     await waitFor(() => {
       expect(swarmitRow.querySelector('svg')).toBeNull()
-      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
+      expect(overlay.querySelectorAll('svg')).toHaveLength(0)
     })
     swarmitRow.firstElementChild?.removeAttribute('aria-hidden')
-    await waitFor(() => expect(overlay.querySelectorAll('svg')).toHaveLength(2))
+    await waitFor(() => expect(overlay.querySelectorAll('svg')).toHaveLength(1))
 
     beatRow.remove()
     swarmitLabel.nodeValue = 'beat'
     await waitFor(() => {
-      expect(swarmitRow.querySelectorAll('svg')).toHaveLength(1)
-      expect(overlay.querySelectorAll('svg')).toHaveLength(1)
+      expect(swarmitRow.querySelector('svg')).toBeNull()
+      expect(overlay.querySelectorAll('svg')).toHaveLength(0)
     })
   } finally {
     unmount()

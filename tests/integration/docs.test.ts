@@ -468,7 +468,7 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       })
       .parse(JSON.parse(read(file)))
     expect(parsed.meta.description, file).toContain('/swarmit settings')
-    expect(parsed.meta.description, file).toContain('/beat')
+    expect(parsed.meta.description, file).not.toContain('/beat')
   }
 })
 
