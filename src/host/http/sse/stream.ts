@@ -1,6 +1,7 @@
 import type { DecoratedBoardMessage, StageSnapshot, SwarmProjectionSnapshot } from '@shared'
 import type { Board } from '@host/board'
 import { errorMessage } from '@host/platform'
+import { jsonResponse } from '../response.ts'
 import {
   collectReplayMessages,
   formatSseFrame,
@@ -89,8 +90,18 @@ export function createSwarmSseHub(
   const activeStreams = new Set<() => void>()
 
   const handleRequest = (request: Request, url: URL): Response => {
-    const resolved = resolveStreamRequest(provider, request, url)
+    const resolved = resolveStreamRequest(provider, request, url, warn)
     if (resolved.boards.length === 0) {
+      if (resolved.unavailableError !== undefined) {
+        return jsonResponse(
+          {
+            error: resolved.unavailableError.message,
+            diagnostic: resolved.unavailableError.diagnostic,
+          },
+          request.method,
+          503,
+        )
+      }
       return jsonNotFoundResponse(resolved.notFoundMessage, request.method)
     }
     if (request.method === 'HEAD') {

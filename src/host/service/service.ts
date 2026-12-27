@@ -13,11 +13,11 @@ import {
   createSessionExecutorRepository,
   hasPersistedBoardData,
   isBoardStorageError,
-  readPersistedSwarmStatus,
   resolveHostIo,
+  resolveStorageMigration,
   type HostIo,
+  type StorageMigration,
 } from '@host/persistence'
-import { errorMessage } from '@host/platform'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { ColdBoardCache } from './cache.ts'
 import {
@@ -29,6 +29,7 @@ import {
 import { registerSwarmProjection } from '../projection.ts'
 import type { SessionExecutorPort, SwarmLookupProvider } from './ports.ts'
 import { createSessionExecutorService, type SessionExecutorService } from './executor.ts'
+import { shouldAutoRehydrateBoard, warnServiceRehydrate } from './rehydrate.ts'
 import {
   assertUnmountedMemberResumeAllowed,
   enqueueCoordinatorGoal,
@@ -57,6 +58,8 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly teardowns: Array<() => void> = []
   private ioRuntime: HostIo | null = null
   private ownsIo = false
+  private migration: StorageMigration | null = null
+  private ownsMigration = false
   private sessionExecutor: SessionExecutorService | null = null
   private disposed = false
 
@@ -71,28 +74,35 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
 
   protected [Service.init](): void {
     const resolvedIo = resolveHostIo(this.ctx)
+    const resolvedMig = resolveStorageMigration(this.ctx, resolvedIo.io)
     this.ioRuntime = resolvedIo.io
     this.ownsIo = resolvedIo.owned
+    this.migration = resolvedMig.migration
+    this.ownsMigration = resolvedMig.owned
     const executor = createSessionExecutorService(
       this.ctx,
       {
-        repository: createSessionExecutorRepository(resolvedIo.io),
+        repository: createSessionExecutorRepository(resolvedIo.io, () =>
+          resolvedMig.migration.getSqliteComponentSchema('executor'),
+        ),
         confirmSessionDurable: (agent, signal) =>
           resolvedIo.io.confirmSessionDurable(agent, signal),
         isAvailable: () => resolvedIo.io.hasProfile(),
+        getStoreState: () => resolvedMig.migration.getSqliteComponentStatus('executor').state,
       },
       (agent) => this.isRoot(agent),
     )
     this.sessionExecutor = executor
     this.teardowns.push(
       () => executor.dispose(),
+      resolvedMig.migration.onBoardInvalidated((dir) => this.cold.delete(dir)),
       registerSwarmProjection(this.ctx),
       this.ctx.on('agent/created', async ({ agent, source }) => {
         let isRoot: boolean
         try {
           isRoot = this.isRoot(agent)
         } catch (error) {
-          this.warnRehydrate(agent.id, error)
+          warnServiceRehydrate(this.ctx, agent.id, error)
           return
         }
         if (!isRoot) {
@@ -102,6 +112,9 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
               pluginConfig: this.cfg,
               agent,
               isSwarmMounted: (rootId) => this.swarms.has(rootId),
+              ...(this.migration !== null
+                ? { formatPolicy: this.migration.getBoardFormatPolicy() }
+                : {}),
             })
           }
           return
@@ -133,11 +146,13 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       return null
     }
     const fallbackWorkspaceRoot = findLiveAgentWorkspaceRoot(this.ctx, trimmed)
+    const formatPolicy = this.migration?.getBoardFormatPolicy()
     try {
       return this.cold.getOrLoad({
         dir,
         swarmId: trimmed,
         ...(fallbackWorkspaceRoot !== undefined ? { fallbackWorkspaceRoot } : {}),
+        ...(formatPolicy !== undefined ? { formatPolicy } : {}),
       })
     } catch (error) {
       if (isBoardStorageError(error)) this.cold.delete(dir)
@@ -156,8 +171,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   orchestratorForSession(sessionId: string): SwarmOrchestrator | null {
-    const swarmId = this.bySession.get(sessionId)
-    return swarmId !== undefined ? (this.swarms.get(swarmId)?.orchestrator ?? null) : null
+    return this.getEntryBySession(sessionId)?.orchestrator ?? null
   }
 
   getSessionExecutor(): SessionExecutorPort | null {
@@ -188,12 +202,9 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       throw new Error(`/${SWARM_PRIMARY_COMMAND} can only be activated from a root session.`)
     }
     const assertActive = () => {
-      if (this.isInactive(rootAgent)) {
-        throw new Error('SwarmBeat root session is no longer active.')
-      }
+      if (this.isInactive(rootAgent)) throw new Error('SwarmBeat root session is no longer active.')
     }
     assertActive()
-
     const sessionId = rootAgent.id
     let activation = this.pending.get(sessionId)
     if (!activation) {
@@ -205,13 +216,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       if (entry === null) {
         assertActive()
         const current = this.pending.get(sessionId)
-        const reopened =
+        activation =
           current !== undefined && current !== activation
             ? current
             : this.activateRoot(rootAgent, { autoRehydrate: false })
-        this.pending.set(sessionId, reopened)
-        activation = reopened
-        entry = await reopened
+        this.pending.set(sessionId, activation)
+        entry = await activation
       }
       if (entry === null) throw new Error('SwarmBeat root session is no longer active.')
       enqueueCoordinatorGoal(rootAgent, rawGoal, commandName)
@@ -228,6 +238,11 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     for (const agent of agents.list()) void this.rehydrateRoot(agent)
   }
 
+  private getEntryBySession(sessionId: string): SwarmEntry | undefined {
+    const swarmId = this.bySession.get(sessionId)
+    return swarmId !== undefined ? this.swarms.get(swarmId) : undefined
+  }
+
   private async rehydrateRoot(agent: Agent): Promise<void> {
     let sessionId = 'unknown'
     let activation: Promise<SwarmEntry | null> | undefined
@@ -242,36 +257,31 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
         ) {
           return
         }
-        const existingSwarmId = this.bySession.get(sessionId)
-        if (existingSwarmId !== undefined) {
-          const existing = this.swarms.get(existingSwarmId)
-          if (existing !== undefined) {
-            if (existing.rootAgent === agent) return
-            this.disposeRoot(sessionId)
-          }
+        const existing = this.getEntryBySession(sessionId)
+        if (existing !== undefined) {
+          if (existing.rootAgent === agent) return
+          this.disposeRoot(sessionId)
         }
-        const dir = resolveSwarmRootDir(this.cfg, sessionId)
-        const persisted = readPersistedSwarmStatus(dir)
-        if (persisted === 'corrupt') {
-          this.warnRehydrate(sessionId, new Error('corrupt board metadata; mount skipped'))
+        if (
+          !shouldAutoRehydrateBoard(
+            this.ctx,
+            this.migration,
+            sessionId,
+            resolveSwarmRootDir(this.cfg, sessionId),
+          )
+        ) {
           return
         }
-        if (persisted !== 'unfinished') return
         const inFlight = this.pending.get(sessionId)
         const joinedOther = inFlight !== undefined && inFlight !== activation
-        if (joinedOther) {
-          activation = inFlight
-        } else {
-          const started = this.activateRoot(agent, { autoRehydrate: true })
-          this.pending.set(sessionId, started)
-          activation = started
-        }
+        activation = joinedOther ? inFlight : this.activateRoot(agent, { autoRehydrate: true })
+        if (!joinedOther) this.pending.set(sessionId, activation)
         const entry = await activation
         if (this.pending.get(sessionId) === activation) this.pending.delete(sessionId)
         if ((entry !== null && entry.rootAgent === agent) || !joinedOther) return
       }
     } catch (error) {
-      this.warnRehydrate(sessionId, error)
+      warnServiceRehydrate(this.ctx, sessionId, error)
     } finally {
       if (activation !== undefined && this.pending.get(sessionId) === activation) {
         this.pending.delete(sessionId)
@@ -279,39 +289,29 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     }
   }
 
-  private warnRehydrate(sessionId: string, error: unknown): void {
-    const message = `swarm auto-rehydrate failed for ${sessionId}: ${errorMessage(error)}`
-    if (typeof this.ctx.logger?.warn === 'function') this.ctx.logger.warn(message)
-    else process.stderr.write(`${message}\n`)
-  }
-
   private async activateRoot(
     rootAgent: Agent,
     options: { readonly autoRehydrate?: boolean } = {},
   ): Promise<SwarmEntry | null> {
-    const existingSwarmId = this.bySession.get(rootAgent.id)
-    if (existingSwarmId !== undefined) {
-      const existing = this.swarms.get(existingSwarmId)
-      if (existing !== undefined) {
-        if (existing.rootAgent !== rootAgent) {
-          this.disposeRoot(rootAgent.id)
-        } else if (existing.orchestrator.board.finished || existing.orchestrator.isFinishing()) {
-          if (options.autoRehydrate === true) return existing
-          const model = rootAgent.model.current()?.model
-          try {
-            await existing.orchestrator.reopen(model !== undefined ? { model } : {})
-          } catch (error) {
-            if (!this.isInactive(rootAgent)) throw error
-          }
-          if (this.isInactive(rootAgent)) {
-            this.disposeRoot(rootAgent.id, rootAgent)
-            return null
-          }
-          return existing
-        } else return existing
-      }
+    const existing = this.getEntryBySession(rootAgent.id)
+    if (existing !== undefined) {
+      if (existing.rootAgent !== rootAgent) {
+        this.disposeRoot(rootAgent.id)
+      } else if (existing.orchestrator.board.finished || existing.orchestrator.isFinishing()) {
+        if (options.autoRehydrate === true) return existing
+        const model = rootAgent.model.current()?.model
+        try {
+          await existing.orchestrator.reopen(model !== undefined ? { model } : {})
+        } catch (error) {
+          if (!this.isInactive(rootAgent)) throw error
+        }
+        if (this.isInactive(rootAgent)) {
+          this.disposeRoot(rootAgent.id, rootAgent)
+          return null
+        }
+        return existing
+      } else return existing
     }
-
     if (this.sessionExecutor !== null) {
       await this.sessionExecutor.prepareRoot(rootAgent)
       if (this.isInactive(rootAgent)) return null
@@ -326,22 +326,22 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
         return this.sessionExecutor.lookup(rootAgent)
       },
       isInactiveRoot: () => this.isInactive(rootAgent),
-      onChildRegistered: (childId) => {
-        this.children.add(childId)
-      },
-      onChildUnregistered: (childId) => {
-        this.children.delete(childId)
-      },
+      onChildRegistered: (childId) => this.children.add(childId),
+      onChildUnregistered: (childId) => this.children.delete(childId),
+      ...(this.migration !== null
+        ? {
+            formatPolicy: this.migration.getBoardFormatPolicy(),
+            onMigrationInvalidated: (dir) => this.migration?.notifyBoardInvalidated(dir),
+          }
+        : {}),
     })
     if (entry === null) return null
-
     this.swarms.set(entry.rootSessionId, entry)
     this.bySession.set(rootAgent.id, entry.rootSessionId)
     this.cold.deleteBySwarmId(entry.rootSessionId)
     const readers = this.waiters.get(entry.rootSessionId)
     this.waiters.delete(entry.rootSessionId)
     for (const listener of readers ?? []) listener(entry.orchestrator.board)
-
     return entry
   }
 
@@ -356,10 +356,6 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (disposedAgent !== undefined && entry.rootAgent !== disposedAgent) return
     this.swarms.delete(swarmId)
     this.bySession.delete(rootSessionId)
-    this.closeEntry(entry)
-  }
-
-  private closeEntry(entry: SwarmEntry): void {
     entry.adapter.dispose()
     entry.orchestrator.close()
   }
@@ -381,16 +377,17 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
         continue
       }
     }
-    for (const entry of this.swarms.values()) this.closeEntry(entry)
+    for (const entry of this.swarms.values()) {
+      entry.adapter.dispose()
+      entry.orchestrator.close()
+    }
     this.sessionExecutor = null
+    if (this.ownsMigration) this.migration?.dispose()
     const ownedIo = this.ownsIo ? this.ioRuntime : null
-    this.ioRuntime = null
-    this.ownsIo = false
-    this.waiters.clear()
+    this.migration = this.ioRuntime = null
+    this.ownsMigration = this.ownsIo = false
+    for (const map of [this.waiters, this.swarms, this.bySession, this.children]) map.clear()
     this.cold.clear()
-    this.swarms.clear()
-    this.bySession.clear()
-    this.children.clear()
     if (ownedIo !== null) return ownedIo.dispose()
   }
 }

@@ -18,8 +18,12 @@ export type SessionExecutorOutcome =
   | { readonly ok: true; readonly snapshot: SessionExecutorSnapshot }
   | { readonly ok: false; readonly status: 404 | 409 | 422 | 503 }
 
+export type SessionExecutorStoreState =
+  'unavailable_capability' | 'absent' | 'ready' | 'unsupported_version' | 'damaged'
+
 export interface SessionExecutorPort {
   readonly available: boolean
+  readonly storeState?: () => SessionExecutorStoreState
   readonly getForSession: (
     sessionId: string,
     signal?: AbortSignal,
@@ -65,4 +69,5 @@ export interface SessionExecutorRuntimePorts {
   readonly confirmSessionDurable: (agent: Agent, signal?: AbortSignal) => Promise<void>
   readonly validateConfig?: SessionExecutorValidator
   readonly isAvailable?: () => boolean
+  readonly getStoreState?: () => SessionExecutorStoreState
 }

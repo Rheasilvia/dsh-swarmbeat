@@ -13,7 +13,7 @@ import {
   type HostProviderModule,
 } from '@host/adapter'
 import { evaluateHostRuntimeCompatibility } from '@host/compat'
-import { HostIoService } from '@host/persistence'
+import { HostIoService, StorageMigrationService } from '@host/persistence'
 import { errorMessage } from '@host/platform'
 import {
   readSwarmPluginConfig,
@@ -141,6 +141,9 @@ export async function apply(ctx: Context, config: SwarmPluginConfigSource): Prom
   if (disposed) return
 
   await ctx.plugin(HostIoService)
+  if (disposed) return
+
+  await ctx.plugin(StorageMigrationService)
   if (disposed) return
 
   await ctx.plugin(AgySwarmService, config)

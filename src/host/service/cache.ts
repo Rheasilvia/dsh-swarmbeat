@@ -1,5 +1,5 @@
 import { Board } from '@host/board'
-import { readBoardFilesStamp } from '@host/persistence'
+import { detectBoardFormat, readBoardFilesStamp, type BoardFormatPolicy } from '@host/persistence'
 
 const MAX_COLD_BOARD_CACHE_ENTRIES = 4
 
@@ -22,7 +22,14 @@ export class ColdBoardCache {
     readonly dir: string
     readonly swarmId: string
     readonly fallbackWorkspaceRoot?: string
+    readonly formatPolicy?: BoardFormatPolicy
   }): Board {
+    try {
+      detectBoardFormat(input.dir, input.formatPolicy)
+    } catch (error) {
+      this.delete(input.dir)
+      throw error
+    }
     const fallbackKey = input.fallbackWorkspaceRoot ?? ''
     const stamp = readBoardFilesStamp(input.dir)
     const existing = this.entries.get(input.dir)
@@ -48,6 +55,7 @@ export class ColdBoardCache {
       ...(input.fallbackWorkspaceRoot !== undefined
         ? { fallbackWorkspaceRoot: input.fallbackWorkspaceRoot }
         : {}),
+      ...(input.formatPolicy !== undefined ? { formatPolicy: input.formatPolicy } : {}),
     })
     if (this.entries.size >= this.maxEntries) {
       const oldestKey = this.entries.keys().next().value
