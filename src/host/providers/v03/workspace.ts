@@ -2,7 +2,11 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
+import type {
+  DshMemberWorkspaceBindingInput,
+  DshProviderToolkit,
+  PinnedWorkspace,
+} from '@host/adapter'
 import {
   installWorkingDirectoryAccessGuard,
   pinAssignedWorkspaces,
@@ -19,7 +23,6 @@ interface WritableRootGrantContext {
 }
 
 function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
-  mkdirSync(directory, { recursive: true })
   const physicalDirectory = grantCtx.toolkit.canonicalizePath(directory)
   if (
     grantCtx.activeWorkingDirectory !== undefined &&
@@ -45,6 +48,7 @@ function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory:
 
 export async function bindDsh03MemberWorkspaces(
   toolkit: DshProviderToolkit,
+  assignments: WeakMap<Agent['session'], readonly PinnedWorkspace[]>,
   input: DshMemberWorkspaceBindingInput,
 ): Promise<readonly (() => void)[]> {
   const {
@@ -59,7 +63,14 @@ export async function bindDsh03MemberWorkspaces(
     overviewFile,
   } = input
 
-  if (workspace !== null && (forked || workspace.kind !== 'inherit')) {
+  const pinned = pinAssignedWorkspaces(toolkit, resolveIsolatedMemberWorkspaces(toolkit, input))
+  if (!pinned.ok) {
+    const message = `SwarmBeat isolation guard: ${pinned.reason} for @${memberName}`
+    throw forked ? toolkit.createForkBoundaryError(message) : new Error(message)
+  }
+
+  const mustConfirm = forked || pinned.pinned.length > 0
+  if (workspace !== null && (mustConfirm || workspace.kind !== 'inherit')) {
     const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
     try {
       const matches = () => {
@@ -68,16 +79,15 @@ export async function bindDsh03MemberWorkspaces(
         return typeof current === 'string' && toolkit.isSamePath(current, workspace.path)
       }
       if (workspace.kind !== 'inherit' || !matches()) {
-        if (workspace.owned && workspace.path.length > 0) {
-          mkdirSync(workspace.path, { recursive: true })
-        }
         if (typeof wd?.set === 'function') {
           await wd.set(agent, workspace.path)
-        } else if (forked) {
+        } else if (mustConfirm) {
           throw new Error('working directory setter unavailable')
         }
       }
-      if (forked && !matches()) throw new Error('working directory not confirmed')
+      if (mustConfirm && !matches()) {
+        throw new Error(`cannot confirm assigned working directory for @${memberName}`)
+      }
     } catch (cause) {
       if (!forked) throw cause
       throw toolkit.createForkBoundaryError(
@@ -111,19 +121,14 @@ export async function bindDsh03MemberWorkspaces(
       }
     }
     if (narrator && overviewFile !== undefined && overviewFile.length > 0) {
+      mkdirSync(dirname(overviewFile), { recursive: true })
       grantSessionWritableRoot(grantCtx, dirname(overviewFile))
     }
-    const isolatedWorkspaces = resolveIsolatedMemberWorkspaces(toolkit, {
-      workspace,
-      ...(workspaces !== undefined ? { workspaces } : {}),
-      verifier,
-      narrator,
-    })
-    if (isolatedWorkspaces.length > 0) {
-      const pinned = pinAssignedWorkspaces(isolatedWorkspaces)
-      if (!pinned.ok) {
-        throw new Error(`SwarmBeat isolation guard: ${pinned.reason} for @${memberName}`)
-      }
+    if (pinned.pinned.length > 0) {
+      assignments.set(agent.session, pinned.pinned)
+      writableDisposers.push(() => {
+        if (assignments.get(agent.session) === pinned.pinned) assignments.delete(agent.session)
+      })
       writableDisposers.push(
         installWorkingDirectoryAccessGuard(
           toolkit,

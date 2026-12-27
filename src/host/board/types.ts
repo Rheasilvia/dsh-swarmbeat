@@ -170,6 +170,7 @@ export interface AppendPostInput {
   readonly assign_ver?: number
   readonly directed_brief?: true
   readonly deferBroadcast?: boolean
+  readonly closesRound?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
 }
@@ -310,6 +311,7 @@ export interface LookupRequestInput {
   readonly thread_id?: string | null
   readonly assign_ver?: number
   readonly deferBroadcast?: boolean
+  readonly closesRound?: boolean
 }
 
 export interface RecordDeliveryInput {

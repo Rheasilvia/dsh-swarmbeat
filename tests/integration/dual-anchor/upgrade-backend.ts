@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { StorageMigrationService } from '@host/persistence'
 import {
   bootRealDshHost,
   createNonTmpFixtureRoot,
@@ -71,6 +73,58 @@ async function fetchJsonRoute(
   return { status: response.status, body }
 }
 
+async function verifyPackagedMigration(host: RealDshHost, fromVersion: 1 | 2) {
+  const service = host.ctx.get('agySwarmMigration') as StorageMigrationService
+  const component = 'upgrade_probe'
+  const init = (db: DatabaseSync) => {
+    db.exec(
+      'CREATE TABLE upgrade_probe(rev INTEGER NOT NULL) STRICT; INSERT INTO upgrade_probe VALUES(1)',
+    )
+  }
+  if (fromVersion === 1) {
+    service.registerSqliteComponent({ component, targetVersion: 1, init })
+    const seeded = await service.migration.ensureSqliteComponent(component, 'write')
+    assert.equal(seeded.status, 'initialized')
+  }
+  const targetVersion = fromVersion + 1
+  let steps = 0
+  service.registerSqliteComponent({
+    component,
+    init,
+    targetVersion,
+    verifyTables: [component],
+    steps: [
+      {
+        fromVersion,
+        toVersion: targetVersion,
+        migrate: async (db) => {
+          steps++
+          await Promise.resolve()
+          assert(db.isTransaction)
+          assert.equal(
+            db.prepare('UPDATE upgrade_probe SET rev=rev+1 WHERE rev=?').run(fromVersion).changes,
+            1,
+          )
+        },
+      },
+    ],
+    validate: (db) => {
+      assert.equal(db.prepare('SELECT rev FROM upgrade_probe').get()?.['rev'], targetVersion)
+      assert.equal(
+        db.prepare('SELECT version FROM swarmbeat_schema WHERE component=?').get(component)?.[
+          'version'
+        ],
+        targetVersion,
+      )
+    },
+  })
+  const upgraded = await service.migration.ensureSqliteComponent(component, 'check')
+  assert.equal(upgraded.status, 'migrated')
+  assert.equal(upgraded.version, targetVersion)
+  assert.equal((await service.migration.ensureSqliteComponent(component, 'check')).status, 'ready')
+  assert.equal(steps, 1)
+}
+
 async function runInPlaceBackendUpgrade(options: {
   readonly rc3: AnchorTarget
   readonly rc4: AnchorTarget
@@ -89,6 +143,7 @@ async function runInPlaceBackendUpgrade(options: {
     const openRootId = `upg-open-${persistenceKind}-${randomUUID().slice(0, 8)}`
     const finishedRootId = `upg-fin-${persistenceKind}-${randomUUID().slice(0, 8)}`
     let repairedSessionId = ''
+    let repairedWorkspace = ''
     let openBoardDir = ''
     let openHeadBeforeUpgrade = 0
     let finishedBoardDir = ''
@@ -109,6 +164,7 @@ async function runInPlaceBackendUpgrade(options: {
       persistenceKind,
     })
     try {
+      await verifyPackagedMigration(host03, 1)
       const openHandle = await createRoot(host03, repoDir, openRootId)
       const openRoot = openHandle.agent
       host03.llm.enqueue(openRoot.id, textTurn('Coordinator Turn 1 ready for fork.'))
@@ -247,6 +303,7 @@ async function runInPlaceBackendUpgrade(options: {
               action: 'add',
               name: 'repaired-u',
               fork: 'src-w',
+              workspace: 'share',
               brief: 'Upgrade repaired worker.',
             },
             'call-upg-repaired',
@@ -283,6 +340,9 @@ async function runInPlaceBackendUpgrade(options: {
 
         const repairedMember = await waitForSpawnedMember(openSwarm, 'repaired-u')
         repairedSessionId = repairedMember.conversation_id
+        assert(repairedMember.workspace?.kind === 'share' && repairedMember.workspace.owned)
+        repairedWorkspace = repairedMember.workspace.path
+        assert.notEqual(repairedWorkspace, repoDir)
         const repairedSeed03 = host03.seedObservations.get(repairedSessionId)
         assert(
           repairedSeed03?.parentSource !== undefined &&
@@ -398,6 +458,7 @@ async function runInPlaceBackendUpgrade(options: {
       persistenceKind,
     })
     try {
+      await verifyPackagedMigration(host04, 2)
       const histSnap = await fetchJsonRoute(
         host04,
         '/api/agy-swarm/snapshot',
@@ -498,6 +559,8 @@ async function runInPlaceBackendUpgrade(options: {
       await host04.runTurn(resumedFinRoot, 'Close reopened round on 0.4.')
       assert.equal(reopenedFinSwarm.board.snapshot().finished, true)
 
+      host04.workspaceRegistry.storeEnv('env-upgrade', [repoDir])
+      host04.workspaceRegistry.accountSession(openRootId, 'env-upgrade')
       const resumedOpenHandle = await host04.agents.resume({ resumeSessionId: openRootId })
       const resumedOpenRoot = resumedOpenHandle.agent
       await waitUntil(
@@ -541,14 +604,37 @@ async function runInPlaceBackendUpgrade(options: {
         )
         host04.llm.enqueue(resumedOpenRoot.id, textTurn('Woke repaired-u on 0.4.'))
         await host04.runTurn(resumedOpenRoot, 'Wake repaired-u on 0.4.')
-        await waitUntil(
-          () => host04.llm.callsFor(repairedSessionId).length >= 1,
-          'repaired-u resumed turn on 0.4',
-        )
+        await waitUntil(() => {
+          const failure = recoveredOpenSwarm.board
+            .posts()
+            .find(
+              (post) =>
+                post.seq > openHeadBeforeUpgrade && post.text.includes('[error] repaired-u'),
+            )
+          assert(!failure, failure?.text)
+          return host04.llm.callsFor(repairedSessionId).length >= 1
+        }, 'repaired-u resumed turn on 0.4')
         await waitUntil(
           () => isMemberIdle(recoveredOpenSwarm, 'repaired-u'),
           'repaired-u idle on 0.4',
         )
+        const resumed = host04.agents.get(repairedSessionId)
+        assert(resumed)
+        await resumed.whenIdle?.()
+        const policy = host04.sandboxPolicy.resolve({ session: resumed.session })
+        assert.equal(host04.workingDirectory.get(resumed.session), repairedWorkspace)
+        assert.equal(policy.workspaceRoot, repairedWorkspace)
+        assert.deepEqual(policy.additionalWritableRoots ?? [], [])
+        const events = resumed.session.snapshotEvents()
+        const environment = events.findLast(
+          (event: { readonly type: string }) => event.type === 'environment/change',
+        )
+        assert(
+          environment && 'id' in environment.data && environment.data.id === 'env-upgrade',
+          'Resumed worker did not follow the single-directory environment of its creator',
+        )
+        const end = events.findLast((event) => event.type === 'turn/end')
+        assert.equal(end?.data.reason.kind, 'completed')
       } finally {
         host04.agents.resume = origResume04
       }
@@ -598,6 +684,8 @@ async function runInPlaceBackendUpgrade(options: {
           persistenceKind,
           manualPauseAfterUpgrade: recoveredRuntime.members?.['paused-u']?.manual_pause?.state,
           repairedForkResumedViaAgentsResume: true,
+          isolatedShareResumedInSingleDirectoryEnvironment: true,
+          packagedSqliteMigrationProbe: [1, 2, 3],
           forkOn04Session: forkOn04.conversation_id,
           finishedClosingSeq,
           reopenedAtSeq: reopenedEntries[0]?.seq,

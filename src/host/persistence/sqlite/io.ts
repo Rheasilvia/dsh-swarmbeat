@@ -5,6 +5,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { KeyedAsyncLock, retrySqliteBusy, writeJsonAtomic } from '@host/platform'
 import { lookupOptionalService } from '@host/compat'
+import { SqliteWriteCoordinator } from './coordinator.ts'
 import {
   ensureSqliteComponentOnConnection,
   inspectSqliteComponentOnConnection,
@@ -56,6 +57,7 @@ export interface HostIo {
 
 export function createHostIo(ctx: Context): HostIo {
   const locks = new KeyedAsyncLock()
+  const writes = new SqliteWriteCoordinator()
   const initialized = new WeakSet<(db: DatabaseSync) => void>()
   let db: DatabaseSync | null = null
   let dbPath: string | null = null
@@ -153,7 +155,7 @@ export function createHostIo(ctx: Context): HostIo {
     schema: SqliteComponentSchema,
     mode: SqliteEnsureMode,
     faultHooks?: SqliteMigrationFaultHooks,
-  ): SqliteEnsureResult => {
+  ): SqliteEnsureResult | Promise<SqliteEnsureResult> => {
     assertOpen()
     if (mode !== 'write' && !hasSqliteFile()) {
       return { status: 'uninitialized', version: null }
@@ -177,17 +179,14 @@ export function createHostIo(ctx: Context): HostIo {
     readSqliteSync: (work, initSchema) => work(openSqlite(initSchema)),
     readSqlite: (work, options) =>
       retrySqliteBusy(() => work(openSqlite(options?.initSchema)), undefined, options?.signal),
-    runSqliteWrite: (work, options) =>
-      withLock(
-        `sqlite:${sqlitePath()}`,
-        () =>
-          retrySqliteBusy(
-            () => runSqliteTx(openSqlite(options?.initSchema), work),
-            undefined,
-            options?.signal,
-          ),
+    runSqliteWrite: (work, options) => {
+      assertOpen()
+      return writes.enqueue(
+        sqlitePath(),
+        () => runSqliteTx(openSqlite(options?.initSchema), work),
         options?.signal,
-      ),
+      )
+    },
     inspectSqliteComponentSync: (schema) => runInspectComponentSync(schema),
     ensureSqliteComponent: (schema, mode, options) => {
       assertOpen()
@@ -195,14 +194,9 @@ export function createHostIo(ctx: Context): HostIo {
         return Promise.resolve({ status: 'uninitialized', version: null })
       }
       const targetPath = mode === 'write' ? sqlitePath() : resolveSqlitePathWithoutCreate()!
-      return withLock(
-        `sqlite:${targetPath}`,
-        () =>
-          retrySqliteBusy(
-            () => runEnsureComponent(schema, mode, options?.faultHooks),
-            undefined,
-            options?.signal,
-          ),
+      return writes.enqueue(
+        targetPath,
+        () => runEnsureComponent(schema, mode, options?.faultHooks),
         options?.signal,
       )
     },
@@ -237,7 +231,7 @@ export function createHostIo(ctx: Context): HostIo {
     dispose: async () => {
       if (disposed) return
       disposed = true
-      await locks.drainAll()
+      await Promise.all([locks.drainAll(), writes.drain()])
       if (db?.isOpen) db.close()
       db = null
     },

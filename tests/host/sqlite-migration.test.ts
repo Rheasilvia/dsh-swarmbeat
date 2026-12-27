@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -239,6 +240,127 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
       )
     } finally {
       seed.close()
+      await io.dispose()
+    }
+  })
+
+  it('keeps unresolved SQLite recovery material when a stale backup pointer names it', async () => {
+    const { home, profileDir } = makeHome()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir: profileDir })
+    const io = createHostIo(ctx)
+    const dir = join(home, 'swarmbeat')
+    const migrationId = '1800000000000-12345678'
+    const backupPath = `runs/${migrationId}`
+    const folder = join(dir, SQLITE_MIGRATION_DIR, backupPath)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'failed.json'), '{}')
+    writeFileSync(
+      join(dir, SQLITE_MIGRATION_LATEST_BACKUP_REL),
+      JSON.stringify({
+        schemaVersion: 1,
+        migrationId,
+        backupPath,
+        component: 'notes',
+        fromVersion: 1,
+        toVersion: 2,
+        completedAt: new Date().toISOString(),
+        sha256: '0'.repeat(64),
+        size: 0,
+      }),
+    )
+    const schema: SqliteComponentSchema = {
+      component: 'notes',
+      targetVersion: 1,
+      verifyTables: ['notes'],
+      init: (db) => db.exec('CREATE TABLE notes(value TEXT) STRICT'),
+    }
+    try {
+      await io.ensureSqliteComponent(schema, 'write')
+      await io.ensureSqliteComponent(
+        {
+          ...schema,
+          targetVersion: 2,
+          steps: [
+            {
+              fromVersion: 1,
+              toVersion: 2,
+              migrate: (db) => db.exec('ALTER TABLE notes ADD COLUMN name TEXT'),
+            },
+          ],
+        },
+        'write',
+      )
+      expect(existsSync(join(folder, 'failed.json'))).toBe(true)
+    } finally {
+      await io.dispose()
+    }
+  })
+
+  it('includes same-schema commits made between the snapshot and the migration transaction', async () => {
+    const { home, profileDir } = makeHome()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir: profileDir })
+    const io = createHostIo(ctx)
+    const schema: SqliteComponentSchema = {
+      component: 'notes',
+      targetVersion: 1,
+      verifyTables: ['notes'],
+      init: (db) => db.exec('CREATE TABLE notes(value TEXT) STRICT'),
+    }
+    try {
+      await io.ensureSqliteComponent(schema, 'write')
+      const other = new DatabaseSync(io.sqliteFilePath()!)
+      let inserted = false
+      let conversions = 0
+      try {
+        await io.ensureSqliteComponent(
+          {
+            ...schema,
+            targetVersion: 2,
+            steps: [
+              {
+                fromVersion: 1,
+                toVersion: 2,
+                migrate: (db) => {
+                  conversions++
+                  db.exec("UPDATE notes SET value='converted'")
+                },
+              },
+            ],
+          },
+          'write',
+          {
+            faultHooks: {
+              onAfterBackup: () => {
+                if (inserted) return
+                other.exec("INSERT INTO notes VALUES('committed')")
+                inserted = true
+              },
+            },
+          },
+        )
+        expect(conversions).toBe(1)
+        expect(other.prepare('SELECT value FROM notes').get()).toEqual({ value: 'converted' })
+      } finally {
+        other.close()
+      }
+      const dir = join(home, 'swarmbeat')
+      const pointer = JSON.parse(
+        readFileSync(join(dir, SQLITE_MIGRATION_LATEST_BACKUP_REL), 'utf8'),
+      ) as { backupPath: string }
+      const snapshot = new DatabaseSync(
+        join(dir, SQLITE_MIGRATION_DIR, pointer.backupPath, 'swarmbeat.sqlite'),
+        { readOnly: true },
+      )
+      try {
+        expect(snapshot.prepare('SELECT value FROM notes').get()).toEqual({ value: 'committed' })
+      } finally {
+        snapshot.close()
+      }
+    } finally {
       await io.dispose()
     }
   })

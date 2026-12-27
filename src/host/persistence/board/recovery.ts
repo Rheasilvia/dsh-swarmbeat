@@ -4,6 +4,7 @@ import { removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError } from '../core/diagnostics.ts'
 import { nowIso } from '../core/files.ts'
 import {
+  fileMatchesEntry,
   fileMatchesHash,
   promoteVerifiedBoardBackup,
   readVerifiedFile,
@@ -97,7 +98,7 @@ export function restoreBoardFromJournalBackup(options: {
 }): void {
   const { dir, lease, journal, swarmId, policy, onInvalidated, reason } = options
   const backupBase = join(dir, BOARD_MIGRATION_DIR, journal.backupDir)
-  if (!verifyManifestFiles(backupBase, journal.affectedFiles, journal.backupManifest, 'backup')) {
+  if (!verifyManifestFiles(backupBase, journal.affectedFiles, journal.backupManifest)) {
     writeJsonAtomic(boardMigrationJournalPath(dir), {
       ...journal,
       state: 'failed',
@@ -136,19 +137,12 @@ export function restoreBoardFromJournalBackup(options: {
     }
   }
 
-  for (const fileName of journal.affectedFiles) {
-    const entry = journal.backupManifest[fileName]!
-    const targetPath = join(dir, fileName)
-    if (
-      (!entry.existed && existsSync(targetPath)) ||
-      (entry.existed && !fileMatchesHash(targetPath, entry.sha256!, entry.size!))
-    ) {
-      throw new BoardStorageError(
-        'migration_incomplete',
-        'migration',
-        'Restored file failed integrity check against pre-migration backup.',
-      )
-    }
+  if (!verifyManifestFiles(dir, journal.affectedFiles, journal.backupManifest)) {
+    throw new BoardStorageError(
+      'migration_incomplete',
+      'migration',
+      'Restored file failed integrity check against pre-migration backup.',
+    )
   }
 
   validateBoardTargetSet({
@@ -204,6 +198,22 @@ export function recoverInterruptedBoardMigration(options: {
     )
   }
   const journal = inspected.journal
+  if (
+    journal.swarmId !== swarmId ||
+    !journal.affectedFiles.every((name) => {
+      const path = join(dir, name)
+      return (
+        fileMatchesEntry(path, journal.backupManifest[name]) ||
+        fileMatchesEntry(path, journal.stagedManifest[name])
+      )
+    })
+  ) {
+    throw new BoardStorageError(
+      'migration_incomplete',
+      'migration',
+      'Board migration journal does not match the current board. Recovery material preserved.',
+    )
+  }
   const migRoot = join(dir, BOARD_MIGRATION_DIR)
   const canFinish =
     journal.state === 'replacing' &&
@@ -212,13 +222,11 @@ export function recoverInterruptedBoardMigration(options: {
       join(migRoot, journal.stagedDir),
       journal.affectedFiles,
       journal.stagedManifest,
-      'staged',
     ) &&
     verifyManifestFiles(
       join(migRoot, journal.backupDir),
       journal.affectedFiles,
       journal.backupManifest,
-      'backup',
     )
 
   if (canFinish) {

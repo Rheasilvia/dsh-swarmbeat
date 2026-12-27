@@ -14,7 +14,12 @@ import type { BoardRoster } from '../roster/store.ts'
 import * as queries from '../queries.ts'
 import { collectAddressedMembers } from '../search.ts'
 import type { BoardTaskStore } from '../tasks/store.ts'
-import type { AppendPostInput, AppendPostResult, BoardReadView } from '../types.ts'
+import type {
+  AppendPostInput,
+  AppendPostResult,
+  BoardReadView,
+  LookupRequestInput,
+} from '../types.ts'
 import { addressText, prepareBoardPost } from '../roster/validation.ts'
 
 export interface PostExecutionParts {
@@ -31,7 +36,11 @@ export interface PostExecutionParts {
 export interface PostExecutionDeps {
   readonly parts: PostExecutionParts
   readonly readView: () => BoardReadView
-  readonly onPost: (message: DecoratedBoardMessage, retry?: readonly string[]) => void
+  readonly onPost: (
+    message: DecoratedBoardMessage,
+    retry?: readonly string[],
+    closesRound?: boolean,
+  ) => void
 }
 
 export function findCurrentRoundStartSeq(
@@ -58,6 +67,7 @@ export function flushPendingPostBroadcast(
   deps: PostExecutionDeps,
   seq: number,
   decorated?: DecoratedBoardMessage,
+  closesRound = false,
 ): void {
   const { log, events, roster, receipts } = deps.parts
   const roundStartSeq = findCurrentRoundStartSeq(log.records, events)
@@ -67,26 +77,16 @@ export function flushPendingPostBroadcast(
   const msg = decorated ?? queries.decorateBoardMessage(deps.readView(), rec)
   if (!receipts.isPendingBroadcast(rec)) {
     const retry = receipts.pendingWakes(seq)
-    if (retry.length) deps.onPost(msg, retry)
+    if (retry.length) deps.onPost(msg, retry, closesRound)
     return
   }
   if (!receipts.hasTargetsFor(seq)) initTargets(deps.parts, roundStartSeq, rec, msg, [])
-  receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg))
+  receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg, undefined, closesRound))
 }
 
 export function lookupDuplicatePost(
   deps: PostExecutionDeps,
-  input: {
-    readonly agent: string
-    readonly request_id?: string | null
-    readonly text: string
-    readonly channel?: string | null
-    readonly suggest_prompt?: string | null
-    readonly kind?: AppendPostInput['kind']
-    readonly task_id?: string | null
-    readonly thread_id?: string | null
-    readonly deferBroadcast?: boolean
-  },
+  input: LookupRequestInput,
 ): AppendPostResult | null {
   const { log, reqs, events, receipts } = deps.parts
   log.syncCommittedFloor()
@@ -99,7 +99,7 @@ export function lookupDuplicatePost(
   }
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
   if (input.deferBroadcast !== true) {
-    flushPendingPostBroadcast(deps, existing.seq, decorated)
+    flushPendingPostBroadcast(deps, existing.seq, decorated, input.closesRound)
   }
   return {
     seq: existing.seq,
@@ -208,7 +208,9 @@ export async function executeAppendPost(
     input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     if (input.deferBroadcast !== true) {
-      receipts.dispatch(record, roundStartSeq, () => deps.onPost(decorated))
+      receipts.dispatch(record, roundStartSeq, () =>
+        deps.onPost(decorated, undefined, input.closesRound),
+      )
     }
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
   })

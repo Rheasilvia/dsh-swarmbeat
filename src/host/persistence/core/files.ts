@@ -13,6 +13,19 @@ import { dirname, join } from 'node:path'
 import { errorMessage, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError, type BoardDiagnosticFileCategory } from './diagnostics.ts'
 
+export function isMigrationId(value: string): boolean {
+  return /^\d+-[0-9a-f]{8}$/u.test(value)
+}
+
+export function isMigrationBackup(pointer: {
+  readonly migrationId: string
+  readonly backupPath: string
+}): boolean {
+  return (
+    isMigrationId(pointer.migrationId) && pointer.backupPath === `backups/${pointer.migrationId}`
+  )
+}
+
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
 }

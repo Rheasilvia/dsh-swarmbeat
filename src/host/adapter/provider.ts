@@ -17,7 +17,8 @@ import {
   type requireDshAgents,
   type requireDshSubagents,
 } from '@host/compat'
-import type { canonicalizePath, errorMessage, isPathWithin, isSamePath } from '@host/platform'
+import type { canonicalizePath, errorMessage, isSamePath } from '@host/platform'
+import type * as isolation from './isolation.ts'
 import type { drainDisposers } from './sessions.ts'
 import type { applyDshModelSelection, toDshSelection } from './spawn/catalog.ts'
 
@@ -115,9 +116,9 @@ export interface DshProviderToolkit {
   readonly readAgentWorkingDirectory: typeof readAgentWorkingDirectory
   readonly requireDshAgents: typeof requireDshAgents
   readonly requireDshSubagents: typeof requireDshSubagents
+  readonly isolation: typeof isolation
   readonly canonicalizePath: typeof canonicalizePath
   readonly errorMessage: typeof errorMessage
-  readonly isPathWithin: typeof isPathWithin
   readonly isSamePath: typeof isSamePath
   readonly isNarratorMember: typeof isNarratorMember
   readonly isVerifierMember: typeof isVerifierMember

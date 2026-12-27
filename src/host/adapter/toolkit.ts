@@ -5,8 +5,9 @@ import {
   requireDshAgents,
   requireDshSubagents,
 } from '@host/compat'
-import { canonicalizePath, errorMessage, isPathWithin, isSamePath } from '@host/platform'
+import { canonicalizePath, errorMessage, isSamePath } from '@host/platform'
 import { SwarmAddCodedError } from '@host/swarm'
+import * as isolation from './isolation.ts'
 import { assertValidMemberSeed } from './fork/seed.ts'
 import { DSH_RUNTIME_PROVIDER_SERVICE, type DshProviderToolkit } from './provider.ts'
 import { drainDisposers } from './sessions.ts'
@@ -19,9 +20,9 @@ export function createDshProviderToolkit(): DshProviderToolkit {
     readAgentWorkingDirectory,
     requireDshAgents,
     requireDshSubagents,
+    isolation,
     canonicalizePath,
     errorMessage,
-    isPathWithin,
     isSamePath,
     isNarratorMember,
     isVerifierMember,

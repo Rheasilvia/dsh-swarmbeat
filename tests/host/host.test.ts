@@ -44,6 +44,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -443,7 +444,10 @@ function createMockHarness(
     },
     ...(ctx.get('llm') === undefined ? { llm: mockLlm(hooks.onListProviders) } : {}),
     workingDirectory: {
-      get: (session: Session) => session.header.cwd ?? workspaceDir,
+      get: (session: Session) =>
+        workingDirCalls.findLast((call) => call.sessionId === session.id)?.path ??
+        session.header.cwd ??
+        workspaceDir,
       set: async (agent: Agent, path: string) => {
         workingDirCalls.push({ sessionId: agent.id, path })
         return path
@@ -2574,7 +2578,7 @@ describe('host package', () => {
     expect(resumedHandle!.followups.length).toBeGreaterThan(0)
   })
 
-  it('registers sandbox writable roots for owned workspaces and narrator view dir across spawn and cold resume', async () => {
+  it('binds the primary workspace and grants only the additional workspace and narrator view dir across cold resume', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-sandbox-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -2621,8 +2625,12 @@ describe('host package', () => {
     )
     const workerId = mock.activations[0]!.childId!
     const initialWorkerGrants = mock.writableRoots.filter((entry) => entry.sessionId === workerId)
-    expect(initialWorkerGrants).toHaveLength(1)
-    expect(initialWorkerGrants[0]?.directory).toContain('workspaces/worker-1')
+    const orchestrator = ctx.agySwarm.getSwarm('root-session-sandbox')!
+    const primary = orchestrator.board.member('worker-1')!.workspace!
+    expect(initialWorkerGrants).toHaveLength(0)
+    expect(mock.workingDirCalls).toContainEqual({ sessionId: workerId, path: primary.path })
+    const extra = await orchestrator.workspaces.create({ memberName: 'extra', kind: 'share' })
+    orchestrator.board.updateMemberMetadata('worker-1', { workspaces: [primary, extra] })
 
     await swarmTool.execute(
       {
@@ -2651,12 +2659,12 @@ describe('host package', () => {
     await rootSession.tools
       .get('post_message')!
       .execute({ text: '@worker-1 resume with writable root' }, rootExec)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-
-    const workerGrantsAfterResume = mock.writableRoots.filter(
-      (entry) => entry.sessionId === workerId,
-    )
-    expect(workerGrantsAfterResume.length).toBeGreaterThanOrEqual(2)
+    await vi.waitFor(() => {
+      expect(mock.agents.get(workerId)?.followups.length).toBeGreaterThan(0)
+    })
+    expect(mock.writableRoots.filter((entry) => entry.sessionId === workerId)).toEqual([
+      { sessionId: workerId, directory: realpathSync.native(extra.path), disposed: false },
+    ])
   })
 
   it('keeps denied builtin tools blocked after an earlier agent restriction is lifted', async () => {
@@ -6386,10 +6394,10 @@ describe('host package', () => {
 
     const batch1Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch1Id)
     const batch2Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch2FailedId)
-    expect(batch1Writable).toHaveLength(1)
-    expect(batch1Writable[0]?.disposed).toBe(false)
-    expect(batch2Writable).toHaveLength(1)
-    expect(batch2Writable[0]?.disposed).toBe(true)
+    expect(mock.workingDirCalls.filter((call) => call.sessionId === batch1Id)).toHaveLength(1)
+    expect(mock.workingDirCalls.filter((call) => call.sessionId === batch2FailedId)).toHaveLength(1)
+    expect(batch1Writable).toHaveLength(0)
+    expect(batch2Writable).toHaveLength(0)
 
     const projectionsAfter = rootSession.agent.session
       .snapshotEvents()
@@ -8885,12 +8893,8 @@ describe('host package', () => {
         ),
       ).toBe(true)
       expect(
-        shareMock.writableRoots.some(
-          (rootEntry) =>
-            rootEntry.sessionId === activation?.childId &&
-            rootEntry.directory === realpathSync.native(ws!.path),
-        ),
-      ).toBe(true)
+        shareMock.writableRoots.filter((rootEntry) => rootEntry.sessionId === activation?.childId),
+      ).toHaveLength(0)
       const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
       expect(runtimeText).toContain('workspace mode is `share`')
     }
@@ -9356,6 +9360,7 @@ describe('host package', () => {
     const ctx = new Context()
     contexts.push(ctx)
     const mock = createMockHarness(ctx, ws)
+    const wd = ctx.reflect.get('workingDirectory') as { get: (session: Agent['session']) => string }
 
     await ctx.plugin(hostPlugin, {
       enabled: true,
@@ -9435,7 +9440,8 @@ describe('host package', () => {
 
     const betaId = betaMember.dsh_session_id!
     const betaHandle = mock.agents.get(betaId)!
-    expect(betaHandle.agent.session.header.cwd).toBe(betaPrimaryPath)
+    expect(betaHandle.agent.session.header.cwd).toBe(ws)
+    expect(wd.get(betaHandle.agent.session)).toBe(betaPrimaryPath)
     expect(mock.workingDirCalls).toContainEqual({ sessionId: betaId, path: betaPrimaryPath })
     const betaGrants = mock.writableRoots
       .filter((entry) => entry.sessionId === betaId && !entry.disposed)
@@ -9464,6 +9470,26 @@ describe('host package', () => {
     const gammaMember = orchestrator.board.member('gamma')!
     expect(gammaMember.workspace).toEqual({ kind: 'inherit', path: ws, owned: false })
     expect(mock.agents.get(gammaMember.dsh_session_id!)!.agent.session.header.cwd).toBe(ws)
+
+    const delegate = betaHandle.tools.get('swarm')!
+    const addHelper = (name: string) =>
+      delegate.execute(
+        { action: 'add', name, workspace: 'share', brief: 'New isolated assignment.' },
+        { ...rootExec, agent: betaHandle.agent },
+      )
+    expect(await addHelper('helper')).toMatchObject({ ok: true })
+    const helper = orchestrator.board.member('helper')!
+    const helperSession = mock.agents.get(helper.dsh_session_id!)!.agent.session
+    expect(helperSession.header.parentSession).toBe(betaId)
+    expect(helperSession.header.isSeeded).not.toBe(true)
+    expect(helperSession.header.cwd).toBe(ws)
+    expect(wd.get(helperSession)).toBe(helper.workspace!.path)
+    expect(helper.workspace!.path).not.toBe(ws)
+
+    const originalGet = wd.get
+    wd.get = (session) => (session.header.parentSession === betaId ? ws : originalGet(session))
+    expect(await addHelper('misbound')).toMatchObject({ ok: false })
+    expect(orchestrator.board.member('misbound')).toBeNull()
   })
 
   it('omits channel prompts, tool schemas, and channel actions when plugin config channels is false', async () => {
@@ -10927,7 +10953,7 @@ describe('host package', () => {
     })
   })
 
-  it('skips registerWritableRoot when workingDirectory matches primary workspace via symlink while recreating deleted dirs on cold revive', async () => {
+  it('preserves a missing share on cold revive and skips duplicate grants once restored via a symlinked parent', async () => {
     const base = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-skip-primary-'))
     const realRoot = join(base, 'real-root')
     const linkRoot = join(base, 'link-root')
@@ -10968,7 +10994,7 @@ describe('host package', () => {
     await mock.commands.get('swarmit')!.handler({
       commandId: 'cmd-skip-primary' as never,
       agent: rootSession.agent,
-      rawInput: 'verify primary writable root skip and cold revive mkdir',
+      rawInput: 'verify primary writable root skip and cold revive',
       attachments: [],
       signal: new AbortController().signal,
     } as CommandInvocation)
@@ -11009,7 +11035,8 @@ describe('host package', () => {
     } as unknown as ToolRunContext)
 
     mock.agents.delete(workerId)
-    rmSync(workerWsPath, { recursive: true, force: true })
+    const savedCopy = join(base, 'offline-copy')
+    renameSync(workerWsPath, savedCopy)
     expect(existsSync(workerWsPath)).toBe(false)
 
     for (const statusListener of rootSession.statusListeners) {
@@ -11019,6 +11046,24 @@ describe('host package', () => {
       .get('post_message')!
       .execute({ text: '@worker-skip revive after dir removal' }, rootExec)
     await vi.waitFor(() => {
+      const detail = orchestrator.board.deliveryDetail(orchestrator.board.head)
+      const receipt = detail.recipients.find((entry) => entry.recipient === 'worker-skip')
+      expect(receipt?.status).toBe('failed')
+      expect(receipt?.reason).toMatch(/does not exist|unreadable/i)
+    })
+    expect(existsSync(workerWsPath)).toBe(false)
+    expect(mock.agents.has(workerId)).toBe(false)
+    expect(orchestrator.board.member('worker-skip')).toMatchObject({
+      dsh_session_id: workerId,
+      workspace: { kind: 'share', path: workerWsPath },
+    })
+    expect(mock.writableRoots.filter((entry) => entry.sessionId === workerId)).toEqual([])
+
+    renameSync(savedCopy, workerWsPath)
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-skip resume with original copy' }, rootExec)
+    await vi.waitFor(() => {
       expect(mock.agents.get(workerId)?.followups.length).toBeGreaterThan(0)
     })
 
@@ -11026,7 +11071,7 @@ describe('host package', () => {
     expect(mock.writableRoots.filter((entry) => entry.sessionId === workerId)).toEqual([])
   })
 
-  it('registers canonical physical paths and deduplicates symlinked roots when workingDirectory is absent or throws, across multi-workspace workers, narrators, cold revive, and rollback', async () => {
+  it('deduplicates additional physical roots, rolls back grants and rejects unverified isolated working directories', async () => {
     const base = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-dedup-roots-'))
     const realRoot = join(base, 'real-root')
     const linkRoot = join(base, 'link-root')
@@ -11044,10 +11089,6 @@ describe('host package', () => {
       get: (session: Session) => string
       set: (agent: Agent, path: string) => Promise<string>
     }
-    wd.get = () => {
-      throw new Error('simulated workingDirectory.get failure')
-    }
-
     await ctx.plugin(hostPlugin, {
       enabled: true,
       dataDir,
@@ -11075,6 +11116,8 @@ describe('host package', () => {
 
     const extraReal = join(realRoot, 'extra-ws')
     const extraLink = join(linkRoot, 'extra-ws')
+    const primary = join(linkRoot, 'primary')
+    mkdirSync(primary)
     const secondReal = join(realRoot, 'second-ws')
     const secondLink = join(linkRoot, 'second-ws')
     mkdirSync(extraReal, { recursive: true })
@@ -11086,8 +11129,9 @@ describe('host package', () => {
       selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'dedup symlinked workspaces',
       systemPrompt: 'dup worker prompt',
-      workspace: { kind: 'share', path: extraLink, owned: true },
+      workspace: { kind: 'share', path: primary, owned: true },
       workspaces: [
+        { kind: 'share', path: primary, owned: true },
         { kind: 'share', path: extraLink, owned: true },
         { kind: 'share', path: extraReal, owned: true },
         { kind: 'share', path: secondLink, owned: true },
@@ -11187,8 +11231,9 @@ describe('host package', () => {
         selection: { provider: 'mock', model: 'mock-fast' },
         brief: 'rollback on writable root error',
         systemPrompt: 'rollback worker prompt',
-        workspace: { kind: 'share', path: extraLink, owned: true },
+        workspace: { kind: 'share', path: primary, owned: true },
         workspaces: [
+          { kind: 'share', path: primary, owned: true },
           { kind: 'share', path: extraLink, owned: true },
           { kind: 'share', path: secondLink, owned: true },
         ],
@@ -11199,6 +11244,19 @@ describe('host package', () => {
     const rollbackGrants = mock.writableRoots.slice(writableCountBeforeRollback)
     expect(rollbackGrants).toHaveLength(1)
     expect(rollbackGrants[0]?.disposed).toBe(true)
+
+    wd.get = () => {
+      throw new Error('simulated workingDirectory.get failure')
+    }
+    const invalid = await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'unverified', brief: 'verify directory', workspace: 'share' },
+        rootExec,
+      )
+    expect(invalid).toMatchObject({ ok: false })
+    expect(orchestrator.board.member('unverified')).toBeNull()
+    expect(mock.writableRoots).toHaveLength(writableCountBeforeRollback + 1)
 
     const noWdCtx = new Context()
     contexts.push(noWdCtx)
@@ -11220,7 +11278,7 @@ describe('host package', () => {
     await noWdMock.commands.get('swarmit')!.handler({
       commandId: 'cmd-nowd-roots' as never,
       agent: noWdRoot.agent,
-      rawInput: 'verify absent workingDirectory registers canonical path',
+      rawInput: 'reject isolation without a workingDirectory service',
       attachments: [],
       signal: new AbortController().signal,
     } as CommandInvocation)
@@ -11229,7 +11287,7 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await noWdRoot.tools.get('swarm')!.execute(
+    const noWdResult = await noWdRoot.tools.get('swarm')!.execute(
       {
         action: 'add',
         name: 'worker-nowd',
@@ -11238,14 +11296,10 @@ describe('host package', () => {
       },
       noWdExec,
     )
-    const noWdWorkerId = noWdMock.activations[0]!.childId!
     const noWdOrch = noWdCtx.agySwarm.getSwarm('sess-nowd-roots')!
-    const noWdWsPath = noWdOrch.board.member('worker-nowd')!.workspace!.path
-    expect(
-      noWdMock.writableRoots
-        .filter((entry) => entry.sessionId === noWdWorkerId)
-        .map((entry) => entry.directory),
-    ).toEqual([realpathSync.native(noWdWsPath)])
+    expect(noWdResult).toMatchObject({ ok: false })
+    expect(noWdOrch.board.member('worker-nowd')).toBeNull()
+    expect(noWdMock.writableRoots).toHaveLength(0)
   })
 
   it('exposes optional role-scoped suggest_prompt parameter on swarm_wait and post_message exclusively for coordinator', async () => {

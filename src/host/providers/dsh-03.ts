@@ -1,8 +1,10 @@
 import { Service, type Context, type Plugin } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type {
   DshProviderToolkit,
   DshRuntimeProvider,
   DshRuntimeProviderService,
+  PinnedWorkspace,
 } from '@host/adapter'
 import { canActivateMemberViaSubagent, resolveSharedVerifierConfinement } from './shared/setup.ts'
 import { registerDsh03RequestFailureHook } from './v03/hooks.ts'
@@ -13,6 +15,7 @@ import { bindDsh03MemberWorkspaces } from './v03/workspace.ts'
 export function createDsh03RuntimeProviderWithToolkit(
   toolkit: DshProviderToolkit,
 ): DshRuntimeProvider {
+  const assignments = new WeakMap<Session, readonly PinnedWorkspace[]>()
   return {
     line: '0.3',
     canActivateViaSubagent: (ctx, spec, parentAgent) =>
@@ -21,8 +24,14 @@ export function createDsh03RuntimeProviderWithToolkit(
     resumeMemberSession: (input) => resumeDsh03MemberSession(toolkit, input),
     resolveVerifierConfinement: (ctx, session) =>
       resolveSharedVerifierConfinement(toolkit, ctx, session),
-    bindMemberWorkspaces: (input) => bindDsh03MemberWorkspaces(toolkit, input),
+    bindMemberWorkspaces: (input) => bindDsh03MemberWorkspaces(toolkit, assignments, input),
     registerRequestFailureHook: registerDsh03RequestFailureHook,
+    verifyPreStepBoundary: ({ ctx, agent }) => {
+      const assigned = assignments.get(agent.session)
+      return assigned === undefined
+        ? { ok: true }
+        : toolkit.isolation.verifyIsolatedBoundary(ctx, agent.session, assigned)
+    },
   }
 }
 

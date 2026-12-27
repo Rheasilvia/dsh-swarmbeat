@@ -2,12 +2,24 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
+import { isSqliteBusyError, removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { SqliteStorageError } from '../core/diagnostics.ts'
-import { nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
+import { isMigrationBackup, nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
 
 export const SQLITE_MIGRATION_DIR = '.migration'
 export const SQLITE_MIGRATION_LATEST_BACKUP_REL = '.migration/latest-backup.json'
+const SQLITE_BUSY_SNAPSHOT = 517
+
+export function staleSqliteSnapshot(component: string): SqliteStorageError {
+  return Object.assign(
+    new SqliteStorageError(
+      'backup_failed',
+      component,
+      'Another connection committed changes while the migration backup was being prepared.',
+    ),
+    { errcode: SQLITE_BUSY_SNAPSHOT },
+  )
+}
 
 interface LatestSqliteBackupPointer {
   readonly schemaVersion: 1
@@ -67,7 +79,7 @@ function readLatestSqliteBackupPointer(dbDir: string): LatestSqliteBackupPointer
     const parsed = LatestSqliteBackupPointerSchema.safeParse(
       JSON.parse(readFileSync(ptrPath, 'utf8')),
     )
-    return parsed.success ? parsed.data : null
+    return parsed.success && isMigrationBackup(parsed.data) ? parsed.data : null
   } catch {
     return null
   }
@@ -106,6 +118,9 @@ export function captureVerifiedSqliteSnapshot(options: {
         throw new Error('SQLite backup snapshot failed integrity_check')
       }
       if (inspectSqliteComponentVersion(verify, component) !== fromVersion) {
+        if (inspectSqliteComponentVersion(db, component) !== fromVersion) {
+          throw staleSqliteSnapshot(component)
+        }
         throw new Error('SQLite backup snapshot component version mismatch')
       }
     } finally {
@@ -128,6 +143,7 @@ export function captureVerifiedSqliteSnapshot(options: {
     return { snapshotPath, sha256, size }
   } catch (error) {
     recordFailedSqliteRun(runDir, migrationId, error)
+    if (isSqliteBusyError(error)) throw error
     throw new SqliteStorageError(
       'backup_failed',
       component,

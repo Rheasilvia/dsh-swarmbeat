@@ -112,6 +112,7 @@ function readReceiptEvents(filePath: string): ReceiptEvent[] {
 export class BoardReceiptStore {
   readonly filePath: string
   readonly #readOnly: boolean
+  readonly #onChange: (() => void) | undefined
   readonly #targets = new Map<number, MutableTargetState>()
   readonly #read = new Map<number, Set<string>>()
   readonly #omitted = new Map<number, Set<string>>()
@@ -123,16 +124,20 @@ export class BoardReceiptStore {
   readonly #recovered: Set<number>
   roundStart = 0
 
-  constructor(dir: string, options: { readonly readOnly?: boolean } = {}) {
+  constructor(
+    dir: string,
+    options: { readonly readOnly?: boolean; readonly onChange?: () => void } = {},
+  ) {
     this.filePath = join(dir, 'receipts.jsonl')
     this.#readOnly = options.readOnly === true
+    this.#onChange = options.onChange
     for (const event of readReceiptEvents(this.filePath)) {
       this.#applyEvent(event)
     }
     this.#recovered = new Set(this.#broadcast.notified)
   }
 
-  #applyEvent(event: ReceiptEvent): void {
+  #applyEvent(event: ReceiptEvent, onChange?: () => void): void {
     if (event.type === 'read') {
       const key = event.recipient.toLowerCase()
       this.#targets.get(event.seq)?.late.delete(event.recipient)
@@ -140,6 +145,7 @@ export class BoardReceiptStore {
       const recipients = this.#read.get(event.seq) ?? new Set<string>()
       recipients.add(event.recipient)
       this.#read.set(event.seq, recipients)
+      onChange?.()
       return
     }
     if (event.type === 'omitted') {
@@ -148,6 +154,7 @@ export class BoardReceiptStore {
       const set = this.#omitted.get(event.seq) ?? new Set<string>()
       set.add(key)
       this.#omitted.set(event.seq, set)
+      onChange?.()
       return
     }
     if (event.type === 'pending' || event.type === 'dispatched' || event.type === 'notified') {
@@ -194,12 +201,13 @@ export class BoardReceiptStore {
     }
     if (prev?.status === 'admitted' && event.path === 'in_turn') return
     target.outcomes.set(key, event)
+    if (this.#broadcast.dispatched.has(event.seq)) onChange?.()
   }
 
   #append(event: ReceiptEvent) {
     if (this.#readOnly) return
     appendJsonLine(this.filePath, event)
-    this.#applyEvent(event)
+    this.#applyEvent(event, this.#onChange)
   }
 
   recordTargets({

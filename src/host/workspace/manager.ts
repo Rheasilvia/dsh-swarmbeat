@@ -8,6 +8,7 @@ import {
   classifyBranchGitFailure,
   formatBranchFallbackNote,
   formatGitStepError,
+  hasWorktreeLink,
   isGitFailure,
   readStdBuffer,
   readStdText,
@@ -124,6 +125,13 @@ export class WorkspaceManager {
     const sourcePath = sourceWorkspace.path
     if (sourcePath.length === 0 || !(await pathExists(sourcePath))) {
       throw new Error(`source workspace does not exist: ${sourcePath}`)
+    }
+    if (
+      sourceWorkspace.kind === 'branch' &&
+      sourceWorkspace.worktree === true &&
+      !hasWorktreeLink(sourcePath)
+    ) {
+      throw new Error(`source Git worktree is missing or disconnected: ${sourcePath}`)
     }
 
     const dest = await this.prepDest(options.memberName)
@@ -276,7 +284,8 @@ export class WorkspaceManager {
       }
       return null
     }
-    const headSource = (await pathExists(join(sourcePath, '.git'))) ? sourcePath : this.root
+    const headSource =
+      requireWorktree || (await pathExists(join(sourcePath, '.git'))) ? sourcePath : this.root
     const headResult = await this.git.runText(['rev-parse', '--verify', 'HEAD'], headSource)
     if (isGitFailure(headResult)) {
       if (requireWorktree) {
@@ -299,7 +308,7 @@ export class WorkspaceManager {
     }
 
     try {
-      await this.syncDiff(sourcePath, dest)
+      await this.syncDiff(sourcePath, dest, requireWorktree)
       for (const entry of await readdir(dest)) {
         if (entry === '.git') continue
         await this.rmTree(join(dest, entry))
@@ -318,8 +327,13 @@ export class WorkspaceManager {
     }
   }
 
-  private async syncDiff(sourcePath: string, dest: string): Promise<void> {
+  private async syncDiff(
+    sourcePath: string,
+    dest: string,
+    requireWorktree: boolean,
+  ): Promise<void> {
     if (!(await pathExists(join(sourcePath, '.git')))) {
+      if (requireWorktree) throw new Error(`source Git worktree disconnected: ${sourcePath}`)
       return
     }
     const diffResult = await this.git.runBinary(

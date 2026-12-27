@@ -90,6 +90,7 @@ const ASSIGN_REVIEWER_SCHEMA = z.object({
   ...revField,
 })
 const MOVE_TASK_SCHEMA = z.object({ task_id: idStr, thread_id: idStr, ...revField })
+const MOVE_HINT = 'Coordinator move requires a target thread_id. Use update separately for state.'
 const REOPEN_TASK_SCHEMA = z.object({ task_id: idStr, ...revField })
 const UPDATE_TASK_SCHEMA = z.object({
   task_id: idStr,
@@ -336,6 +337,7 @@ export async function executeTaskAction(
     }
     case 'move': {
       needCoord()
+      if (!payload['thread_id'] || 'state' in payload) throw new Error(MOVE_HINT)
       const p = MOVE_TASK_SCHEMA.parse(payload)
       return updateSerialized(p.task_id, p, 'task_moved')
     }
@@ -373,6 +375,8 @@ export async function executeTaskAction(
             throw new Error('only coordinator can reopen a done task')
           }
         }
+        if ('thread_id' in payload && payload['thread_id'] !== current.thread_id)
+          throw new Error(MOVE_HINT)
         if (parsed.ref_seq !== undefined && !board.hasPostSeq(parsed.ref_seq))
           throw new Error('unknown task reference')
         return commit({ task: board.tasks.updateTask(liveActor.name, parsed) })

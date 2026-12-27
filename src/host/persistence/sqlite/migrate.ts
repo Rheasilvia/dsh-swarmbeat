@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { removeTree } from '@host/platform'
+import { isSqliteBusyError, removeTree } from '@host/platform'
 import { isSqliteStorageError, SqliteStorageError } from '../core/diagnostics.ts'
 import { resolveVersionStepChain } from '../core/files.ts'
 import {
@@ -13,16 +13,20 @@ import {
   recordFailedSqliteRun,
   SQLITE_MIGRATION_DIR,
   SQLITE_MIGRATION_LATEST_BACKUP_REL,
+  staleSqliteSnapshot,
 } from './backup.ts'
-import { runSqliteTx } from './tx.ts'
+import { SqliteWriteCoordinator } from './coordinator.ts'
+import {
+  loadSqliteStepRunner,
+  type SqliteStepRunner,
+  type SqliteMigrationFaultHooks,
+  type SqliteSchemaStep,
+} from './runner.ts'
+import { runMigrationTx, runSqliteTx } from './tx.ts'
 
 export { inspectSqliteComponentVersion, SQLITE_MIGRATION_DIR, SQLITE_MIGRATION_LATEST_BACKUP_REL }
 
-export interface SqliteSchemaStep {
-  readonly fromVersion: number
-  readonly toVersion: number
-  readonly migrate: (db: DatabaseSync) => void
-}
+export type { SqliteMigrationFaultHooks, SqliteSchemaStep }
 
 export interface SqliteComponentSchema {
   readonly component: string
@@ -31,14 +35,6 @@ export interface SqliteComponentSchema {
   readonly verifyTables?: readonly string[]
   readonly validate?: (db: DatabaseSync) => void
   readonly steps?: readonly SqliteSchemaStep[]
-}
-
-export interface SqliteMigrationFaultHooks {
-  readonly onBeforeBackup?: (component: string) => void
-  readonly onAfterBackup?: (component: string, backupPath: string) => void
-  readonly onBeforeStep?: (component: string, fromVersion: number, toVersion: number) => void
-  readonly onAfterStep?: (component: string, fromVersion: number, toVersion: number) => void
-  readonly onBeforeBackupRotation?: (component: string) => void
 }
 
 export type SqliteEnsureMode = 'read' | 'write' | 'check'
@@ -64,7 +60,13 @@ function resolveSqliteStepChain(
   targetVersion: number,
   steps: readonly SqliteSchemaStep[] = [],
 ): readonly SqliteSchemaStep[] | null {
-  return resolveVersionStepChain(fromVersion, (v) => v === targetVersion, steps)
+  return resolveVersionStepChain(
+    fromVersion,
+    (v) => v === targetVersion,
+    steps,
+    (step) =>
+      step.fromVersion > 0 && step.toVersion > step.fromVersion && step.toVersion <= targetVersion,
+  )
 }
 
 function verifyExpectedTables(db: DatabaseSync, schema: SqliteComponentSchema): void {
@@ -116,13 +118,13 @@ export function inspectSqliteComponentOnConnection(
   return { status: 'needs_migration', version: current }
 }
 
-export function ensureSqliteComponentOnConnection(options: {
+export async function ensureSqliteComponentOnConnection(options: {
   readonly db: DatabaseSync
   readonly dbPath: string
   readonly schema: SqliteComponentSchema
   readonly mode: SqliteEnsureMode
   readonly faultHooks?: SqliteMigrationFaultHooks
-}): SqliteEnsureResult {
+}): Promise<SqliteEnsureResult> {
   const { db, dbPath, schema, mode, faultHooks } = options
   const inspected = inspectSqliteComponentOnConnection(db, schema)
 
@@ -156,11 +158,34 @@ export function ensureSqliteComponentOnConnection(options: {
     return ensureSqliteComponentOnConnection(options)
   }
 
-  const current = inspected.version
+  const runSteps = await loadSqliteStepRunner(schema.component, faultHooks)
+  return SqliteWriteCoordinator.withMigrationLock(dbPath, async (connection) => {
+    const latest = inspectSqliteComponentOnConnection(connection, schema)
+    if (latest.status === 'ready') return latest
+    if (latest.status === 'uninitialized') {
+      throw new SqliteStorageError(
+        'corrupt_schema',
+        schema.component,
+        'SQLite component disappeared before migration.',
+      )
+    }
+    return migrateSqliteComponent(connection, dbPath, schema, latest.version, runSteps, faultHooks)
+  })
+}
 
+async function migrateSqliteComponent(
+  db: DatabaseSync,
+  dbPath: string,
+  schema: SqliteComponentSchema,
+  current: number,
+  runSteps: SqliteStepRunner,
+  faultHooks?: SqliteMigrationFaultHooks,
+): Promise<SqliteEnsureResult> {
   const dbDir = dirname(dbPath)
   const migrationId = `${String(Date.now())}-${randomUUID().slice(0, 8)}`
   const runDir = join(dbDir, SQLITE_MIGRATION_DIR, 'runs', migrationId)
+  const dataVersion = db.prepare('PRAGMA data_version')
+  const beforeSnapshot = dataVersion.get()?.['data_version']
   const snapshot = captureVerifiedSqliteSnapshot({
     db,
     runDir,
@@ -176,7 +201,7 @@ export function ensureSqliteComponentOnConnection(options: {
 
   let migratedFrom: number | null = null
   try {
-    migratedFrom = runSqliteTx(db, (txDb) => {
+    migratedFrom = await runMigrationTx(db, async (txDb) => {
       const rechecked = inspectSqliteComponentVersion(txDb, schema.component)
       if (rechecked === schema.targetVersion) return null
       if (rechecked === null) {
@@ -195,15 +220,12 @@ export function ensureSqliteComponentOnConnection(options: {
           rechecked,
         )
       }
-      for (const step of chain) {
-        faultHooks?.onBeforeStep?.(schema.component, step.fromVersion, step.toVersion)
-        step.migrate(txDb)
-        txDb
-          .prepare(
-            'INSERT INTO swarmbeat_schema(component, version) VALUES(?, ?) ON CONFLICT(component) DO UPDATE SET version=excluded.version',
-          )
-          .run(schema.component, step.toVersion)
-        faultHooks?.onAfterStep?.(schema.component, step.fromVersion, step.toVersion)
+      if (rechecked !== current || dataVersion.get()?.['data_version'] !== beforeSnapshot) {
+        throw staleSqliteSnapshot(schema.component)
+      }
+      await runSteps(txDb, chain)
+      if (inspectSqliteComponentVersion(txDb, schema.component) !== schema.targetVersion) {
+        throw new Error('SQLite migration did not reach its target version')
       }
       verifyExpectedTables(txDb, schema)
       schema.validate?.(txDb)
@@ -211,7 +233,7 @@ export function ensureSqliteComponentOnConnection(options: {
     })
   } catch (error) {
     recordFailedSqliteRun(runDir, migrationId, error)
-    if (isSqliteStorageError(error)) throw error
+    if (isSqliteStorageError(error) || isSqliteBusyError(error)) throw error
     throw new SqliteStorageError(
       'migration_failed',
       schema.component,

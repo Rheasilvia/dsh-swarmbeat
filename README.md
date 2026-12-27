@@ -15,13 +15,18 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 
 ## What's new
 
-**v0.3.2** ([Release history](docs/releases.md#v032))
+<details open>
+<summary><strong>v0.3.2 · Per-root Executor settings, on-demand skills, and accessibility</strong></summary>
 
 - **Per-root Executor settings**: configure Executor model and effort per root session in `/swarmit settings` (SQLite WAL via `HostIoService`), keeping the Coordinator on DSH's native selector.
 - **Leaner prompts, split tools & scoped skills**: split `swarm_thread` / `swarm_task` with per-tool JSON schemas and on-demand DSH skills (`swarm-ops`, `swarm-worker-ops`, `swarm-narrator-schema`).
 - **Reliability & a11y**: fixed narrator omitted-wake acknowledgment and observer tool confinement, clarified worker task errors, and upgraded the board UI to WCAG 2.2 AA.
 
-<details open>
+[Release notes for v0.3.2](docs/releases.md#v032)
+
+</details>
+
+<details>
 <summary><strong>v0.3.0: Host-tracked tasks, explicit roles, delivery receipts, and redesigned Plan C board UI (5 views)</strong></summary>
 
 - **Overview & governance** ([ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)): Host-tracked tasks (`GET /api/agy-swarm/tasks`) with multi-segment progress bar, auto-collapsed 100%-done Thread accordions, **Posts (N)** jump-to-Board handoff, collapsed **Narrator commentary** disclosure, and a compact header **Stall alert** capsule for 3-mode monitoring (`off` / `passive` / single-target `active`).
@@ -116,6 +121,8 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. One 
 Local macOS (`darwin-arm64`) verification exercised one frozen packed candidate archive on both pinned anchors (`0.3.0-rc.5` @ `42235f1263a2` and `0.4.0-rc.1` @ `a27af8b2726e`): Web, source-built Electron Desktop, compatibility gating, pack-smoke, and real dual-anchor Loader, Fork, OS execution-boundary, and in-place `0.3 → 0.4` upgrade checks with a local scripted model. Linux (`linux-x64`) and Windows (`win32-x64`) cross-platform matrix runs execute on GitHub Actions via [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) before release publication. Desktop tests cover development builds only.
 
 **Upgrading DSH `0.3` → `0.4` in place**: exit DSH `0.3` completely, keep the installed SwarmBeat archive and existing data directories, and start DSH `0.4` without reinstalling SwarmBeat. No board format conversion is required for a DSH-only upgrade; open boards recover, manual pauses carry over, and finished boards keep their closing sequence until an explicit `/swarmit` reopen. Running `0.3` and `0.4` concurrently requires separate `DSH_HOME` and separate resolved board directories (distinct profile names alone can share data). Reading newer stored formats with older software (format downgrade) is not supported.
+
+Keep each worker’s original `share` copy or `branch` worktree when upgrading. Both hosts preserve the member record and block execution if the copy is missing, the Git worktree link is broken, or the effective write permissions extend beyond the assigned workspaces. Restore the original files and Git linkage before retrying. If an older session also grants write access to the original project, inspect its permissions before continuing.
 
 `headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.5` and `0.4.0-rc.1` locally on `darwin-arm64` (12 non-GUI runs; Linux x64 CI matrix runs via `candidate.yml`). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 

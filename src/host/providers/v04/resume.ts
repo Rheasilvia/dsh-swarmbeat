@@ -35,7 +35,7 @@ export async function resumeDsh04MemberSession(
 
   let pinnedIsolated: readonly PinnedWorkspace[] = []
   if (isIsolated) {
-    const pinned = pinAssignedWorkspaces(isolatedDescriptors)
+    const pinned = pinAssignedWorkspaces(toolkit, isolatedDescriptors)
     if (!pinned.ok) throw fail(pinned.reason)
     pinnedIsolated = pinned.pinned
   }

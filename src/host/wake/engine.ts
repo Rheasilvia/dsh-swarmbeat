@@ -58,7 +58,9 @@ export class WakeEngine {
     this.#onWake = options.onWake
     this.#getCurrentTurn = options.getCurrentTurn
     this.#tracksHandoffAdmission = options.tracksHandoffAdmission === true
-    this.#unsub = this.board.onWake((msg, retry) => this.#evaluatePost(msg, retry))
+    this.#unsub = this.board.onWake((msg, retry, closesRound) =>
+      this.#evaluatePost(msg, retry, closesRound),
+    )
     this.#settleDeps = {
       board: this.board,
       unreadFor: (member, afterSeq, opts) => this.#unreadFor(member, afterSeq, opts),
@@ -193,7 +195,7 @@ export class WakeEngine {
     return parkMember(this.#settleDeps, name, options)
   }
 
-  #evaluatePost(msg: DecoratedBoardMessage, retry?: readonly string[]): void {
+  #evaluatePost(msg: DecoratedBoardMessage, retry?: readonly string[], closesRound = false): void {
     if (this.#closed) return
     for (const member of this.board.allMembers()) {
       const late = this.board.hasDeferredRead(msg.seq, member.name)
@@ -205,7 +207,7 @@ export class WakeEngine {
         continue
       const decision = evaluateMemberPostWake(
         late ? { ...member, wait_since: msg.seq - 1 } : member,
-        this.board.finished,
+        this.board.finished || (closesRound && msg.agent !== member.name),
         { seq: msg.seq, agent: msg.agent, text: msg.text },
         { concernsMember: (mentionsOnly) => this.board.concerns(member, msg, { mentionsOnly }) },
       )

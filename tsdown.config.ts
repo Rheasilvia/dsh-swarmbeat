@@ -50,6 +50,7 @@ export const HOST_EXTERNALS = [
   '@deepseek-ai/dsh-tools',
   '@deepseek-ai/dsh-working-directory',
   '@deepseek-ai/schemastery',
+  'umzug',
   'zod',
 ] as const
 

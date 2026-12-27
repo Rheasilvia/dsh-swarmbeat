@@ -690,6 +690,77 @@ describe('Board format detection and storage migration', () => {
     )
   })
 
+  it.each([
+    'board identity',
+    'migration identity',
+    'file list',
+    'later runtime',
+    'later roster',
+  ] as const)('preserves the entire interrupted migration on a mismatched %s', (change) => {
+    const dir = makeTempDir()
+    const swarmId = 'interrupted'
+    seedRichV1Board(dir, makeTempDir(), swarmId).close()
+    const policy = buildPolicy({ converters: [makeV1ToV2Converter()] })
+    const lease = BoardWriterLease.acquire(dir)
+    try {
+      const run = { dir, swarmId, lease, policy }
+      expect(() =>
+        migrateBoardUnderLease({
+          ...run,
+          faultHooks: {
+            onAfterWriteJournal: () => {
+              throw new Error('halt after journal')
+            },
+          },
+        }),
+      ).toThrow('halt after journal')
+      const edit = (file: string, fields: Record<string, unknown>) => {
+        const path = join(dir, file)
+        const original = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+        writeFileSync(path, JSON.stringify({ ...original, ...fields }))
+      }
+      if (change === 'board identity') edit(BOARD_MIGRATION_JOURNAL_REL, { swarmId: 'other' })
+      if (change === 'file list')
+        edit(BOARD_MIGRATION_JOURNAL_REL, { affectedFiles: ['runtime.json'] })
+      if (change === 'migration identity') {
+        edit(BOARD_MIGRATION_JOURNAL_REL, { migrationId: '1800000000000-12345678' })
+      }
+      if (change === 'later runtime') edit('runtime.json', { format_version: 99 })
+      if (change === 'later roster') edit('members.json', { title: 'Recovered separately' })
+      const before = snapshotDirBytes(dir)
+      expect(() => migrateBoardUnderLease(run)).toThrow(/migration|journal/i)
+      expect(snapshotDirBytes(dir)).toEqual(before)
+    } finally {
+      lease.release()
+    }
+  })
+
+  it('leaves unresolved board recovery material alone when a stale backup pointer names it', () => {
+    const dir = makeTempDir()
+    const workspaceRoot = makeTempDir()
+    const swarmId = 'preserve-runs'
+    seedRichV1Board(dir, workspaceRoot, swarmId).close()
+    const migrationId = '1800000000000-12345678'
+    const backupPath = `runs/${migrationId}`
+    const folder = join(dir, BOARD_MIGRATION_DIR, backupPath)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'failed.json'), '{}')
+    writeFileSync(
+      join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL),
+      JSON.stringify({
+        schemaVersion: 1,
+        migrationId,
+        backupPath,
+        fromVersion: 1,
+        toVersion: 2,
+        completedAt: new Date().toISOString(),
+      }),
+    )
+    const formatPolicy = buildPolicy({ converters: [makeV1ToV2Converter()] })
+    new Board({ dir, swarmId, workspaceRoot, formatPolicy }).close()
+    expect(existsSync(join(folder, 'failed.json'))).toBe(true)
+  })
+
   it('rotates last verified backup only after next migration succeeds and preserves all failed recovery material', async () => {
     const dir = makeTempDir('swarmbeat-backup-rotate-')
     const ws = makeTempDir('swarmbeat-backup-rotate-ws-')

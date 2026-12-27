@@ -44,7 +44,7 @@ async function createSeededDsh03Session(
   toolkit: DshProviderToolkit,
   input: DshCreateMemberSessionInput,
 ): Promise<DshCreatedMemberSession> {
-  const { ctx, parentAgent, childId, spec, seed } = input
+  const { ctx, rootAgent, parentAgent, childId, spec, seed } = input
   const agentRegistry = toolkit.requireDshAgents(ctx)
   const capturedBoundary = captureDelegatedBoundary(
     toolkit,
@@ -54,6 +54,8 @@ async function createSeededDsh03Session(
     isVerifierSpec(toolkit, spec),
   )
   const selection = toolkit.toDshSelection(spec.selection)
+  const headerCwd =
+    parentAgent.session.header.cwd ?? rootAgent.session.header.cwd ?? spec.workspace.path
   const handle = await createConfiguredSeededChild(toolkit, {
     boundary: capturedBoundary,
     seed,
@@ -66,7 +68,7 @@ async function createSeededDsh03Session(
           subagentDepth: capturedBoundary.delegationDepth,
         },
         meta: {
-          cwd: spec.workspace.path,
+          cwd: headerCwd,
           parentSession: parentAgent.id,
           isSeeded: seed !== null,
           origin: 'subagent',

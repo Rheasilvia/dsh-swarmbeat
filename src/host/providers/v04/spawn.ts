@@ -54,7 +54,7 @@ function captureIsolatedPreStart(
       'isolated worker cannot run under danger-full-access sandbox mode',
     )
   }
-  const pinned = pinAssignedWorkspaces(isolatedDescriptors)
+  const pinned = pinAssignedWorkspaces(toolkit, isolatedDescriptors)
   if (!pinned.ok) {
     throw createBoundaryError(toolkit, forked, pinned.reason)
   }
@@ -164,7 +164,14 @@ async function createSeededOrEmptyDsh04Session(
     seed,
     selection,
     afterSetup: async (childCtx, child) => {
-      lockSessionLocalExecHost(toolkit, childCtx, ctx, child.session, fail)
+      lockSessionLocalExecHost(
+        toolkit,
+        childCtx,
+        ctx,
+        child.session,
+        fail,
+        forked ? 'delegating-parent' : 'session',
+      )
       const wd = toolkit.lookupOptionalService(childCtx, 'workingDirectory', ctx)
       if (wd !== undefined && typeof wd.set === 'function') {
         await wd.set(child, spec.workspace.path, signal, null)

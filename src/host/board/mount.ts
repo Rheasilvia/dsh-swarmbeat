@@ -116,7 +116,7 @@ export function mountBoardParts(params: {
     const recoverOnMount = !readOnly && options.recoverOnMount !== false
     const log = new BoardLog(boardFile, { readOnly, writerLease, assertWritable })
     const requestIds = new RequestIdIndex(log.records)
-    const receipts = new BoardReceiptStore(dir, { readOnly })
+    const receipts = new BoardReceiptStore(dir, { readOnly, onChange: emitChange })
     const roster = new BoardRoster({
       swarmId,
       workspaceRoot,

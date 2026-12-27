@@ -72,6 +72,10 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     const threadProps = propsOf(coordTools.swarm_thread!)
     expect(threadProps['action']?.enum).toEqual(['set_goal', 'create', 'update', 'list'])
     const coordTaskProps = propsOf(coordTools.swarm_task!)
+    expect(coordTaskProps['action']).toHaveProperty(
+      'description',
+      expect.stringMatching(/update.*state.*move.*thread_id/i),
+    )
     expect(coordTaskProps['action']?.enum).toEqual([
       'list',
       'get',
@@ -618,7 +622,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     }
   })
 
-  it('auto-binds sole thread when swarm_task create omits thread_id and returns actionable errors for 0 or 2+ threads', async () => {
+  it('auto-binds a sole thread on create and keeps task moves separate from state updates', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-task-thread-fallback-'))
     tempDirs.push(dir)
     const ws = join(dir, 'ws')
@@ -673,6 +677,31 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
           title: 'Ambiguous task',
         }),
       ).rejects.toThrow(/th-only.*th-second/)
+
+      const before = orch.board.tasksSnapshot()
+      const taskId = before.tasks[0]!.id
+      const move = { action: 'move', task_id: taskId, thread_id: 'th-second' }
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', { ...move, action: 'update', state: 'done' }),
+      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', { ...move, state: 'done' }),
+      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', { action: 'move', task_id: taskId }),
+      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+      expect(orch.board.tasksSnapshot()).toEqual(before)
+      await expect(orch.executeTool('coordinator', 'swarm_task', move)).resolves.toMatchObject({
+        ok: true,
+        task: { thread_id: 'th-second', state: 'todo' },
+      })
+      await expect(
+        orch.executeTool('coordinator', 'swarm_task', {
+          action: 'update',
+          task_id: taskId,
+          state: 'done',
+        }),
+      ).resolves.toMatchObject({ ok: true, task: { thread_id: 'th-second', state: 'done' } })
     } finally {
       orch.close()
     }

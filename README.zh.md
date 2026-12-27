@@ -15,13 +15,18 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 ## 版本新特性
 
-**v0.3.2**（[版本记录](docs/releases.zh.md#v032)）
+<details open>
+<summary><strong>v0.3.2 · 按根会话配置执行者、按需加载技能与无障碍改进</strong></summary>
 
 - **按根会话配置执行者**：在 `/swarmit settings` 独立设置执行者模型与推理强度（经 `HostIoService` 持久化至 SQLite WAL），协调者保持 DSH 原生选择。
 - **提示词瘦身、独立工具与按需 Skill**：拆分 `swarm_thread` / `swarm_task` 并改用逐工具 JSON Schema，引入按角色作用域注册的按需 Skill（`swarm-ops`、`swarm-worker-ops`、`swarm-narrator-schema`）。
 - **可靠性与无障碍加固**：修复 `narrator` 截断回执清零与观察者工具隔离，明确工作者任务权限报错，客户端看板升级至 WCAG 2.2 AA。
 
-<details open>
+[查看 v0.3.2 版本记录](docs/releases.zh.md#v032)
+
+</details>
+
+<details>
 <summary><strong>v0.3.0：宿主权威任务、显式角色治理、投递回执与全新看板交互（5 张）</strong></summary>
 
 - **概览与治理**（[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：宿主权威任务（`GET /api/agy-swarm/tasks`）配备分段进度条、默认折叠的已完成议题手风琴、「看讨论 (N)」直达消息板聚焦、默认折叠的「叙述者解读」，以及用于三模式停滞监控（`off` / `passive` / 单一目标 `active`）的紧凑页眉「停滞提示」胶囊。
@@ -116,6 +121,8 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 本地 macOS（`darwin-arm64`）使用同一份冻结候选包和本机脚本化模型，在两个固定锚点（`0.3.0-rc.5` @ `42235f1263a2` 与 `0.4.0-rc.1` @ `a27af8b2726e`）上通过了 Web、源码构建 Electron Desktop、兼容性门禁、打包冒烟，以及真实双锚点加载器、Fork、OS 执行边界与 `0.3 → 0.4` 原地升级测试。Linux（`linux-x64`）与 Windows（`win32-x64`）跨平台矩阵会在发布前于 GitHub Actions 通过 [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) 执行。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 **从 DSH `0.3` 原地升级至 `0.4`**：先完全退出 DSH `0.3`，保留已安装的 SwarmBeat 插件包和原有数据目录，无需重装即可直接启动 DSH `0.4`。仅升级 DSH 无需转换消息板格式：未完成的消息板会自动恢复、人工暂停状态得以保留，已完成的消息板保持原结束序号直到显式使用 `/swarmit` 重开。如需同时运行 `0.3` 与 `0.4`，必须为两个代际分配独立的 `DSH_HOME` 与独立的解析后消息板目录（仅区分配置档案名仍可能共享数据）。不支持用旧版本软件读取新版存储格式（格式降级）。
+
+升级时请保留每名工作者原有的 `share` 副本或 `branch` 工作树。副本丢失、Git 工作树关联失效或实际可写范围超出分配的工作区时，两代宿主都会保留成员记录并阻止该成员执行。请先恢复原文件和 Git 关联，再重试。旧会话如果同时获得了原项目的写权限，请先检查其授权范围。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 与 `0.4.0-rc.1` 通过本地 `darwin-arm64` 安装、核心加载和卸载检查（共 12 组非 GUI 检查；Linux x64 CI 矩阵由 `candidate.yml` 执行）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 

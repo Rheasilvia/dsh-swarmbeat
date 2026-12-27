@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { NativeMembersFile, RuntimeStateFile } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
-import { isPlainObject, resolveVersionStepChain } from '../core/files.ts'
+import { isMigrationId, isPlainObject, resolveVersionStepChain } from '../core/files.ts'
 
 export const BOARD_MANAGED_FILES = [
   'members.json',
@@ -155,7 +155,7 @@ const BoardStagedFileEntrySchema = z.discriminatedUnion('action', [
 
 const BoardMigrationJournalSchema = z.object({
   schemaVersion: z.literal(1),
-  migrationId: z.string().min(1),
+  migrationId: z.string().refine(isMigrationId),
   swarmId: z.string().min(1),
   fromVersion: NON_NEGATIVE_INT_SCHEMA,
   toVersion: z.number().int().min(1),
@@ -170,7 +170,7 @@ const BoardMigrationJournalSchema = z.object({
   startedAt: z.string().min(1),
   backupDir: z.string().min(1),
   stagedDir: z.string().min(1),
-  affectedFiles: z.array(z.enum(BOARD_MANAGED_FILES)),
+  affectedFiles: z.array(z.enum(BOARD_MANAGED_FILES)).min(1),
   backupManifest: z.record(z.string(), BoardBackupFileEntrySchema),
   stagedManifest: z.record(z.string(), BoardStagedFileEntrySchema),
   sourceStageArtifactIds: z.array(z.string()).optional(),
@@ -189,6 +189,19 @@ export function inspectInterruptedBoardMigration(dir: string): {
     )
     if (!parsed.success) return { present: true, journal: null }
     const data = parsed.data
+    const files = new Set(data.affectedFiles)
+    const run = `runs/${data.migrationId}`
+    if (
+      data.backupDir !== `${run}/backup` ||
+      data.stagedDir !== `${run}/staged` ||
+      files.size !== data.affectedFiles.length ||
+      [data.backupManifest, data.stagedManifest].some(
+        (manifest) =>
+          Object.keys(manifest).length !== files.size ||
+          data.affectedFiles.some((name) => !Object.hasOwn(manifest, name)),
+      )
+    )
+      return { present: true, journal: null }
     const journal: BoardMigrationJournal = {
       schemaVersion: data.schemaVersion,
       migrationId: data.migrationId,

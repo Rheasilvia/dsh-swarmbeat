@@ -1,22 +1,10 @@
-import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { DshProviderToolkit } from '@host/adapter'
+import type { DshProviderToolkit, PinnedWorkspace } from '@host/adapter'
 import type { WorkspaceDescriptor } from '@shared'
 
-export interface PinnedWorkspace {
-  readonly declaredPath: string
-  readonly physicalPath: string
-}
-
-export type DirectoryInspection =
-  | { readonly ok: true; readonly physicalPath: string }
-  | {
-      readonly ok: false
-      readonly code: 'missing_worktree' | 'symlink_escape'
-      readonly reason: string
-    }
+export type { PinnedWorkspace }
 
 export interface WorkingDirectoryAccessRequest {
   readonly agent: Agent
@@ -29,44 +17,6 @@ export interface IsolatedBoundaryView {
   readonly memberName: string
   readonly isolated: boolean
   readonly assignedWorkspaces: readonly PinnedWorkspace[]
-}
-
-export function inspectPhysicalDirectory(
-  targetPath: string,
-  label = 'directory',
-): DirectoryInspection {
-  if (typeof targetPath !== 'string' || targetPath.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'missing_worktree',
-      reason: `${label} path is empty`,
-    }
-  }
-  const resolved = resolve(targetPath)
-  try {
-    const stat = lstatSync(resolved)
-    if (stat.isSymbolicLink()) {
-      return {
-        ok: false,
-        code: 'symlink_escape',
-        reason: `${label} ${JSON.stringify(targetPath)} is a symbolic link`,
-      }
-    }
-    if (!stat.isDirectory()) {
-      return {
-        ok: false,
-        code: 'missing_worktree',
-        reason: `${label} ${JSON.stringify(targetPath)} is not a directory`,
-      }
-    }
-    return { ok: true, physicalPath: realpathSync.native(resolved) }
-  } catch {
-    return {
-      ok: false,
-      code: 'missing_worktree',
-      reason: `${label} ${JSON.stringify(targetPath)} does not exist or is unreadable`,
-    }
-  }
 }
 
 export function resolveIsolatedMemberWorkspaces(
@@ -86,7 +36,10 @@ export function resolveIsolatedMemberWorkspaces(
   return all.filter((ws) => ws.kind !== 'inherit' || ws.owned)
 }
 
-export function pinAssignedWorkspaces(workspaces: readonly WorkspaceDescriptor[]):
+export function pinAssignedWorkspaces(
+  toolkit: DshProviderToolkit,
+  workspaces: readonly WorkspaceDescriptor[],
+):
   | { readonly ok: true; readonly pinned: readonly PinnedWorkspace[] }
   | {
       readonly ok: false
@@ -95,23 +48,12 @@ export function pinAssignedWorkspaces(workspaces: readonly WorkspaceDescriptor[]
     } {
   const pinned: PinnedWorkspace[] = []
   for (const ws of workspaces) {
-    const checked = inspectPhysicalDirectory(ws.path, 'assigned isolated workspace')
+    const gitWorktree = ws.kind === 'branch' && ws.worktree === true
+    const checked = toolkit.isolation.inspectAssignedWorkspace(ws.path, gitWorktree)
     if (!checked.ok) return checked
-    pinned.push({ declaredPath: resolve(ws.path), physicalPath: checked.physicalPath })
+    pinned.push({ declaredPath: resolve(ws.path), physicalPath: checked.physicalPath, gitWorktree })
   }
   return { ok: true, pinned }
-}
-
-export function isSameOrWithinAny(
-  toolkit: DshProviderToolkit,
-  assigned: readonly PinnedWorkspace[],
-  candidatePhysical: string,
-): boolean {
-  return assigned.some(
-    (ws) =>
-      toolkit.isSamePath(ws.physicalPath, candidatePhysical) ||
-      toolkit.isPathWithin(ws.physicalPath, candidatePhysical),
-  )
 }
 
 type WorkingDirectoryAccessSubscriber = (
@@ -147,17 +89,20 @@ export function installWorkingDirectoryAccessGuard(
     const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
     const current = wd?.get?.(agent.session) ?? ''
     if (request.path === null) {
-      const currentCheck = inspectPhysicalDirectory(current, 'assigned isolated workspace')
+      const currentCheck = toolkit.isolation.inspectPhysicalDirectory(
+        current,
+        'assigned isolated workspace',
+      )
       if (
         !currentCheck.ok ||
-        !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, currentCheck.physicalPath)
+        !toolkit.isolation.isSameOrWithinAny(boundary.assignedWorkspaces, currentCheck.physicalPath)
       ) {
         throw new Error(
           `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(current)} is unavailable for @${boundary.memberName}; refusing fallback to ${JSON.stringify(agent.session.header.cwd ?? 'default directory')}`,
         )
       }
       for (const ws of boundary.assignedWorkspaces) {
-        const wsCheck = inspectPhysicalDirectory(ws.declaredPath, 'assigned isolated workspace')
+        const wsCheck = toolkit.isolation.inspectAssignedWorkspace(ws.declaredPath, ws.gitWorktree)
         if (!wsCheck.ok || !toolkit.isSamePath(wsCheck.physicalPath, ws.physicalPath)) {
           throw new Error(
             `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(ws.declaredPath)} is unavailable or changed for @${boundary.memberName}`,
@@ -172,10 +117,13 @@ export function installWorkingDirectoryAccessGuard(
         : isAbsolute(request.path)
           ? request.path
           : resolve(current.length > 0 ? current : '.', request.path)
-    const targetCheck = inspectPhysicalDirectory(candidate, 'requested working directory')
+    const targetCheck = toolkit.isolation.inspectPhysicalDirectory(
+      candidate,
+      'requested working directory',
+    )
     if (
       !targetCheck.ok ||
-      !isSameOrWithinAny(toolkit, boundary.assignedWorkspaces, targetCheck.physicalPath)
+      !toolkit.isolation.isSameOrWithinAny(boundary.assignedWorkspaces, targetCheck.physicalPath)
     ) {
       throw new Error(
         `SwarmBeat isolation guard: refusing working directory move to ${JSON.stringify(request.path)} outside assigned workspaces for @${boundary.memberName}`,

@@ -1,33 +1,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { DshProviderToolkit } from '@host/adapter'
+import type { DshProviderToolkit, IsolationFailureCode } from '@host/adapter'
 import {
-  inspectPhysicalDirectory,
   installWorkingDirectoryAccessGuard as installSharedWorkingDirectoryAccessGuard,
-  isSameOrWithinAny,
   pinAssignedWorkspaces,
   resolveIsolatedMemberWorkspaces,
   type PinnedWorkspace,
 } from '../shared/boundary.ts'
 import { verifyLocalExecHostBoundary, type ExecHostBoundaryFailureCode } from './exec-host.ts'
 
-export {
-  inspectPhysicalDirectory,
-  pinAssignedWorkspaces,
-  resolveIsolatedMemberWorkspaces,
-  type PinnedWorkspace,
-}
+export { pinAssignedWorkspaces, resolveIsolatedMemberWorkspaces, type PinnedWorkspace }
 
-export type BoundaryFailureCode =
-  | ExecHostBoundaryFailureCode
-  | 'missing_worktree'
-  | 'symlink_escape'
-  | 'unrestricted_mode'
-  | 'workspace_root_mismatch'
-  | 'extra_root_unreadable'
-  | 'unauthorized_extra_root'
-  | 'unprovable_boundary'
+export type BoundaryFailureCode = ExecHostBoundaryFailureCode | IsolationFailureCode
 
 export type BoundaryCheckResult =
   | { readonly ok: true }
@@ -46,105 +31,12 @@ export function verifyIsolatedBoundary(
   session: Session,
   assignedWorkspaces: readonly PinnedWorkspace[],
 ): BoundaryCheckResult {
-  if (assignedWorkspaces.length === 0) {
-    return {
-      ok: false,
-      code: 'unprovable_boundary',
-      reason: 'isolated worker has no assigned workspaces to verify',
-    }
-  }
-  for (const ws of assignedWorkspaces) {
-    const checked = inspectPhysicalDirectory(ws.declaredPath, 'assigned isolated workspace')
-    if (!checked.ok) return checked
-    if (!toolkit.isSamePath(checked.physicalPath, ws.physicalPath)) {
-      return {
-        ok: false,
-        code: 'symlink_escape',
-        reason: `assigned workspace ${JSON.stringify(ws.declaredPath)} now resolves to ${JSON.stringify(checked.physicalPath)} instead of pinned ${JSON.stringify(ws.physicalPath)}`,
-      }
-    }
-  }
-
   const hostCheck = verifyLocalExecHostBoundary(toolkit, ctx, session, {
     requireLockedLocalOnly: true,
   })
   if (!hostCheck.ok) return hostCheck
 
-  const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
-  if (wd === undefined || typeof wd.get !== 'function') {
-    return {
-      ok: false,
-      code: 'unprovable_boundary',
-      reason: 'workingDirectory service is unavailable to verify isolated worker cwd',
-    }
-  }
-  const cwd = wd.get(session)
-  const cwdCheck = inspectPhysicalDirectory(cwd, 'working directory')
-  if (!cwdCheck.ok) return cwdCheck
-  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, cwdCheck.physicalPath)) {
-    return {
-      ok: false,
-      code: 'workspace_root_mismatch',
-      reason: `working directory ${JSON.stringify(cwdCheck.physicalPath)} is outside assigned isolated workspaces`,
-    }
-  }
-
-  const sandboxPolicy = toolkit.lookupOptionalService(ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.resolve !== 'function') {
-    return {
-      ok: false,
-      code: 'unprovable_boundary',
-      reason: 'sandboxPolicy.resolve is unavailable to verify isolated worker writable roots',
-    }
-  }
-  const resolved = sandboxPolicy.resolve({ session })
-  if (
-    resolved === undefined ||
-    typeof resolved.workspaceRoot !== 'string' ||
-    resolved.workspaceRoot.length === 0
-  ) {
-    return {
-      ok: false,
-      code: 'unprovable_boundary',
-      reason: 'sandboxPolicy.resolve returned no workspaceRoot for isolated worker',
-    }
-  }
-  if (resolved.mode === 'danger-full-access') {
-    return {
-      ok: false,
-      code: 'unrestricted_mode',
-      reason: 'isolated worker cannot run under danger-full-access sandbox mode',
-    }
-  }
-  const rootCheck = inspectPhysicalDirectory(resolved.workspaceRoot, 'sandbox workspaceRoot')
-  if (!rootCheck.ok) return rootCheck
-  if (!isSameOrWithinAny(toolkit, assignedWorkspaces, rootCheck.physicalPath)) {
-    return {
-      ok: false,
-      code: 'workspace_root_mismatch',
-      reason: `sandbox workspaceRoot ${JSON.stringify(rootCheck.physicalPath)} is outside assigned isolated workspaces`,
-    }
-  }
-
-  for (const extra of resolved.additionalWritableRoots ?? []) {
-    const extraCheck = inspectPhysicalDirectory(extra, 'additionalWritableRoot')
-    if (!extraCheck.ok) {
-      return {
-        ok: false,
-        code: extraCheck.code === 'symlink_escape' ? 'symlink_escape' : 'extra_root_unreadable',
-        reason: extraCheck.reason,
-      }
-    }
-    if (!isSameOrWithinAny(toolkit, assignedWorkspaces, extraCheck.physicalPath)) {
-      return {
-        ok: false,
-        code: 'unauthorized_extra_root',
-        reason: `additionalWritableRoot ${JSON.stringify(extraCheck.physicalPath)} is outside assigned isolated workspaces`,
-      }
-    }
-  }
-
-  return { ok: true }
+  return toolkit.isolation.verifyIsolatedBoundary(ctx, session, assignedWorkspaces)
 }
 
 export function installWorkingDirectoryAccessGuard(

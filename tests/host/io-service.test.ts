@@ -64,6 +64,24 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
     await lock.drainAll()
   })
 
+  it('keeps the active owner when the last queued SQLite operation aborts', async () => {
+    const lock = new KeyedAsyncLock()
+    const gate = Promise.withResolvers<void>()
+    const order: string[] = []
+    const active = lock.withLock('sqlite', async () => {
+      await gate.promise
+      order.push('commit')
+    })
+    const ctrl = new AbortController()
+    const queued = lock.withLock('sqlite', () => order.push('cancelled'), ctrl.signal)
+    ctrl.abort(new Error('cancelled'))
+    await expect(queued).rejects.toThrow('cancelled')
+    const next = lock.withLock('sqlite', () => order.push('write'))
+    gate.resolve()
+    await Promise.all([active, next, lock.drainAll()])
+    expect(order).toEqual(['commit', 'write'])
+  })
+
   it('retries SQLITE_BUSY/LOCKED errors including extended WAL codes and propagates non-busy errors immediately', async () => {
     let attempts = 0
     const res = await retrySqliteBusy(() => {

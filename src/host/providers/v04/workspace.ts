@@ -131,24 +131,20 @@ export async function bindDsh04MemberWorkspaces(
 
   let pinnedIsolated: readonly PinnedWorkspace[] = []
   if (isIsolated) {
-    const pinned = pinAssignedWorkspaces(isolatedDescriptors)
+    const pinned = pinAssignedWorkspaces(toolkit, isolatedDescriptors)
     if (!pinned.ok) throw fail(pinned.reason)
     pinnedIsolated = pinned.pinned
   }
 
   lockSessionLocalExecHost(toolkit, agent.ctx, ctx, agent.session, fail)
 
-  const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
+  const wd = toolkit.lookupOptionalService(agent.ctx, 'workingDirectory', ctx)
   if (workspace !== null) {
     const currentCwd = typeof wd?.get === 'function' ? wd.get(agent.session) : undefined
-    const currentHost = typeof wd?.host === 'function' ? wd.host(agent.session) : undefined
     const matchesCwd =
       typeof currentCwd === 'string' && toolkit.isSamePath(currentCwd, workspace.path)
-    const needsSet =
-      currentHost !== undefined ||
-      !matchesCwd ||
-      (forked && (workspace.kind !== 'inherit' || currentHost !== undefined))
-    if (needsSet && (forked || isIsolated || currentHost !== undefined)) {
+    const needsSet = !matchesCwd || (forked && workspace.kind !== 'inherit')
+    if (needsSet && (forked || isIsolated)) {
       if (typeof wd?.set !== 'function') {
         throw fail(
           `cannot configure local working directory for ${JSON.stringify(memberName)}: workingDirectory.set is unavailable`,

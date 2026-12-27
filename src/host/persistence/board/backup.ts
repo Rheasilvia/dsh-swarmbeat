@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { removeTree, writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError } from '../core/diagnostics.ts'
-import { nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
+import { isMigrationBackup, nowIso, recordFailedMigrationRun, sha256Hex } from '../core/files.ts'
 import {
   BOARD_MIGRATION_DIR,
   BOARD_MIGRATION_LATEST_BACKUP_REL,
@@ -78,44 +78,32 @@ export function readLatestBoardBackupPointer(dir: string): LatestBoardBackupPoin
     const parsed = LatestBoardBackupPointerSchema.safeParse(
       JSON.parse(readFileSync(ptrPath, 'utf8')),
     )
-    return parsed.success ? parsed.data : null
+    return parsed.success && isMigrationBackup(parsed.data) ? parsed.data : null
   } catch {
     return null
   }
+}
+
+export function fileMatchesEntry(
+  path: string,
+  entry: BoardBackupFileEntry | BoardStagedFileEntry | undefined,
+): boolean {
+  if (entry === undefined) return false
+  const present = 'existed' in entry ? entry.existed : entry.action === 'write'
+  if (!present) return !existsSync(path)
+  return (
+    entry.sha256 !== undefined &&
+    entry.size !== undefined &&
+    fileMatchesHash(path, entry.sha256, entry.size)
+  )
 }
 
 export function verifyManifestFiles(
   baseDir: string,
   affectedFiles: readonly BoardManagedFileName[],
   manifest: Readonly<Record<string, BoardBackupFileEntry | BoardStagedFileEntry>>,
-  mode: 'backup' | 'staged',
 ): boolean {
-  for (const fileName of affectedFiles) {
-    const entry = manifest[fileName]
-    if (entry === undefined) return false
-    if (mode === 'backup') {
-      const b = entry as BoardBackupFileEntry
-      if (!b.existed) continue
-      if (
-        b.sha256 === undefined ||
-        b.size === undefined ||
-        !fileMatchesHash(join(baseDir, fileName), b.sha256, b.size)
-      ) {
-        return false
-      }
-    } else {
-      const s = entry as BoardStagedFileEntry
-      if (s.action === 'delete') continue
-      if (
-        s.sha256 === undefined ||
-        s.size === undefined ||
-        !fileMatchesHash(join(baseDir, fileName), s.sha256, s.size)
-      ) {
-        return false
-      }
-    }
-  }
-  return true
+  return affectedFiles.every((name) => fileMatchesEntry(join(baseDir, name), manifest[name]))
 }
 
 export function promoteVerifiedBoardBackup(dir: string, journal: BoardMigrationJournal): void {

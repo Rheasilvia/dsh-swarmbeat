@@ -584,7 +584,7 @@ export async function history(page: Page, model: Provider, record: Evidence) {
 }
 
 export async function uninstalled(page: Page, model: Provider, record: Evidence) {
-  const { button, send, text } = view(page)
+  const { button, input, text } = view(page)
   await button('Plugins').click()
   const pluginNav = page.getByRole('navigation', { name: 'Plugin navigation' })
   await button('View Voice input')
@@ -595,7 +595,10 @@ export async function uninstalled(page: Page, model: Provider, record: Evidence)
   assert.equal(await pluginNav.getByRole('button', { name: 'SwarmBeat', exact: true }).count(), 0)
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
-  await send('Ready for a new task?')
+  await page.getByRole('button', { name: 'Send message', exact: true, disabled: true }).waitFor()
+  await input.click()
+  await page.keyboard.insertText('Ready for a new task?')
+  await button('Send message').click()
   const normal = await model.next('coordinator')
   assert(normal.text.includes('Ready for a new task?'))
   assert(normal.tools.includes('subagent') && !normal.tools.includes('swarm'))

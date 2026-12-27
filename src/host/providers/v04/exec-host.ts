@@ -87,7 +87,12 @@ export function lockSessionLocalExecHost(
   fallbackCtx: Context,
   session: Session,
   fail: (message: string, cause?: unknown) => Error,
+  authority: 'session' | 'delegating-parent' = 'session',
 ): void {
+  if (authority === 'session') {
+    const check = verifyLocalExecHostBoundary(toolkit, primaryCtx, session, { fallbackCtx })
+    if (!check.ok) throw fail(check.reason)
+  }
   const execHostPolicy = toolkit.lookupOptionalService(primaryCtx, 'execHostPolicy', fallbackCtx)
   if (execHostPolicy === undefined) return
   if (typeof execHostPolicy.setAllowedHosts === 'function') {
@@ -121,9 +126,9 @@ export function verifyLocalExecHostBoundary(
   toolkit: DshProviderToolkit,
   ctx: Context,
   session: Session,
-  options?: { readonly requireLockedLocalOnly?: boolean },
+  options?: { readonly requireLockedLocalOnly?: boolean; readonly fallbackCtx?: Context },
 ): ExecHostBoundaryCheckResult {
-  const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
+  const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory', options?.fallbackCtx)
   if (typeof wd?.host === 'function') {
     const wdHost = wd.host(session)
     if (wdHost !== undefined) {
@@ -134,7 +139,7 @@ export function verifyLocalExecHostBoundary(
       }
     }
   }
-  const execHostPolicy = toolkit.lookupOptionalService(ctx, 'execHostPolicy')
+  const execHostPolicy = toolkit.lookupOptionalService(ctx, 'execHostPolicy', options?.fallbackCtx)
   if (execHostPolicy === undefined) return { ok: true }
   if (typeof execHostPolicy.currentHost === 'function') {
     const current = execHostPolicy.currentHost(session)

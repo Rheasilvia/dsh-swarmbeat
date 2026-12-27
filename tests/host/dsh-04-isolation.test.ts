@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -1161,7 +1169,159 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
     }
   })
 
-  it('guards DSH 0.3 isolated workers against deleted-worktree working-directory ensure fallback', async () => {
+  function prepareOfflineWorker(line: '0.3' | '0.4', kind: 'branch' | 'share', worktree = false) {
+    const base = createRepoScratchDir('dsh-offline-worker-')
+    dirs.push(base)
+    const repoDir = join(base, 'repo')
+    const primary = join(base, 'primary')
+    const secondary = join(base, 'secondary')
+    for (const dir of [repoDir, primary, secondary]) mkdirSync(dir)
+
+    const harness = createIsolation04Harness({ repoDir })
+    const provider = line === '0.3' ? createDsh03RuntimeProvider() : createDsh04RuntimeProvider()
+    const sessionId = 'offline-worker' as SessionId
+    const member = makeWorkerRecord('alpha', sessionId, [
+      { kind, path: primary, owned: true, worktree },
+      { kind, path: secondary, owned: true },
+    ])
+    harness.seedPersistedSession(
+      sessionId,
+      {
+        cwd: line === '0.3' ? primary : repoDir,
+        parentSession: harness.rootAgent.id,
+        origin: 'subagent',
+        delegationDepth: 1,
+      },
+      primary,
+      makeClosedTurnEvents(),
+    )
+    const followup = vi.fn()
+    harness.createdListeners.push(({ agent }) => {
+      vi.spyOn(agent, 'followup').mockImplementation(followup)
+    })
+    const runtime: DshAdapterRuntime = {
+      resolveMember: (name) => (name === member.name ? member : null),
+      resolveMemberBySessionId: (id) => (id === sessionId ? member : null),
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    const resume = (trigger: 'external' | 'wake') =>
+      trigger === 'external'
+        ? harness.ctx.agents.resume({ resumeSessionId: sessionId })
+        : adapter.deliverTurn(member, {
+            kind: 'wake',
+            reason: 'board_post',
+            text: 'resume work',
+            messages: [],
+            triggerSeq: 1,
+            seqs: [1],
+          })
+    const expectNoDelivery = () => {
+      expect(followup).not.toHaveBeenCalled()
+      expect(harness.agents.has(sessionId)).toBe(false)
+      expect(harness.registeredWritableRoots.filter((r) => !r.disposed)).toEqual([])
+      expect(harness.wdAccessListeners).toHaveLength(0)
+    }
+    return { harness, sessionId, repoDir, primary, secondary, resume, expectNoDelivery, adapter }
+  }
+
+  it.each([
+    ['0.3', 'wake', 'primary'],
+    ['0.3', 'wake', 'secondary'],
+    ['0.3', 'external', 'primary'],
+    ['0.4', 'wake', 'primary'],
+    ['0.4', 'wake', 'secondary'],
+    ['0.4', 'external', 'primary'],
+  ] as const)(
+    'DSH %s refuses %s resume with a deleted %s worktree',
+    async (line, trigger, missing) => {
+      const worker = prepareOfflineWorker(line, 'branch')
+      const deleted = worker[missing]
+      rmSync(deleted, { recursive: true })
+      try {
+        await expect(worker.resume(trigger)).rejects.toThrow(/does not exist|unreadable/i)
+        if (trigger === 'wake') expect(worker.harness.resumeCalls).toEqual([])
+        expect(existsSync(deleted)).toBe(false)
+        worker.expectNoDelivery()
+      } finally {
+        worker.adapter.dispose()
+      }
+    },
+  )
+
+  it.each([
+    ['0.3', 'wake'],
+    ['0.3', 'external'],
+    ['0.4', 'wake'],
+    ['0.4', 'external'],
+  ] as const)(
+    'DSH %s refuses %s of an unlinked Git worktree even if the directory remains',
+    async (line, trigger) => {
+      const worker = prepareOfflineWorker(line, 'branch', true)
+      const link = join(worker.primary, '.git')
+      const admin = join(worker.repoDir, '.git', 'worktrees', 'primary')
+      const refuses = async () => {
+        await expect(worker.resume(trigger)).rejects.toThrow(/git worktree/i)
+        worker.expectNoDelivery()
+        expect(existsSync(worker.primary)).toBe(true)
+      }
+      try {
+        await refuses()
+        writeFileSync(link, `gitdir: ${relative(worker.primary, admin)}\n`)
+        await refuses()
+        mkdirSync(admin, { recursive: true })
+        writeFileSync(join(admin, 'HEAD'), 'a'.repeat(40) + '\n')
+        writeFileSync(join(admin, 'commondir'), '../..\n')
+        const backLink = join(admin, 'gitdir')
+        writeFileSync(backLink, join(worker.secondary, '.git') + '\n')
+        await refuses()
+        writeFileSync(backLink, relative(admin, link) + '\n')
+        await worker.resume(trigger)
+        expect(worker.harness.agents.has(worker.sessionId)).toBe(true)
+      } finally {
+        worker.adapter.dispose()
+      }
+    },
+  )
+
+  it.each([
+    ['wake', 'remote-only'],
+    ['wake', 'remote-active'],
+    ['external', 'remote-only'],
+    ['external', 'remote-active'],
+  ] as const)(
+    'DSH 0.4 refuses %s resume without changing a %s execution policy',
+    async (trigger, policy) => {
+      const worker = prepareOfflineWorker('0.4', 'share')
+      const { harness, sessionId } = worker
+      const remote = { id: 'remote-1', cwd: '/remote/app' }
+      const allowed: DshAllowedExecHost[] = [{ kind: 'exec-host', ...remote }]
+      const current = policy === 'remote-active' ? remote : undefined
+      if (current !== undefined) allowed.push({ kind: 'local' })
+      harness.wdHostBySession.set(sessionId, current)
+      harness.allowedHostsBySession.set(sessionId, allowed)
+      try {
+        await expect(worker.resume(trigger)).rejects.toThrow(
+          /remote execution host|disallows local/i,
+        )
+        expect(harness.allowedHostsBySession.get(sessionId)).toEqual(allowed)
+        expect(harness.wdHostBySession.get(sessionId)).toEqual(current)
+        worker.expectNoDelivery()
+      } finally {
+        worker.adapter.dispose()
+      }
+    },
+  )
+
+  it('rechecks isolated DSH 0.3 workers before each step and refuses working-directory fallback', async () => {
     const base = createRepoScratchDir('dsh03-iso-guard-')
     dirs.push(base)
     const repoDir = join(base, 'repo')
@@ -1210,8 +1370,25 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
       await expect(harness.setWorkingDirectory(worker, siblingDir)).rejects.toThrow(
         /outside assigned workspaces/i,
       )
+      expect((await harness.runPreStep(worker, 1)).kind).toBe('enter')
+      const revoke = (
+        harness.ctx.get('sandboxPolicy') as {
+          readonly registerWritableRoot: (s: Session, d: string) => () => void
+        }
+      ).registerWritableRoot(worker.session, repoDir)
+      const widened = await harness.runPreStep(worker, 2)
+      expect(widened.kind).toBe('reject')
+      expect((widened as { readonly reason?: string }).reason).toMatch(/additionalWritableRoot/i)
+      revoke()
+      expect((await harness.runPreStep(worker, 3)).kind).toBe('enter')
+      harness.setSandboxMode(worker.id, 'danger-full-access')
+      const unrestricted = await harness.runPreStep(worker, 4)
+      expect(unrestricted.kind).toBe('reject')
+      expect((unrestricted as { readonly reason?: string }).reason).toMatch(/danger-full-access/i)
+      harness.setSandboxMode(worker.id, 'workspace-write')
 
       rmSync(worktreeDir, { recursive: true, force: true })
+      expect((await harness.runPreStep(worker, 5)).kind).toBe('reject')
       await expect(harness.ensureWorkingDirectory(worker)).rejects.toThrow(
         /assigned workspace .* unavailable|refusing fallback/i,
       )

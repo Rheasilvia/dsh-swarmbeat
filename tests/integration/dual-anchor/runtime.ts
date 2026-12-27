@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type {
   AnchorLine,
@@ -276,6 +276,23 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     process.platform === 'win32' ? 'junction' : 'dir',
   )
   execFileSync('tar', ['-xzf', archivePath, '-C', pluginStage])
+  const require = createRequire(import.meta.url)
+  const manifest = require(join(pluginStage, 'package', 'package.json')) as {
+    dependencies?: Record<string, string>
+  }
+  if (manifest.dependencies?.['umzug']) {
+    const local = require.resolve('umzug/package.json')
+    if ((require(local) as { version: string }).version !== manifest.dependencies['umzug']) {
+      throw new Error('Install the Umzug version pinned by the plugin archive')
+    }
+    const dependencies = join(pluginStage, 'node_modules')
+    mkdirSync(dependencies)
+    symlinkSync(
+      dirname(local),
+      join(dependencies, 'umzug'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+  }
 
   const loadPkg = (pkgName: string) => importFromModules(modulesDir, pkgName)
   const [

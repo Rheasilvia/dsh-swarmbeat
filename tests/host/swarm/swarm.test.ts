@@ -698,6 +698,27 @@ describe('swarm package', () => {
       brief: 'killed early',
     })
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'helper' })
+    const parkCore = async () => {
+      orchestrator.onTurnStart('core')
+      orchestrator.board.markRead('core', orchestrator.board.head)
+      await orchestrator.executeTool('core', 'swarm_wait', {
+        since: orchestrator.board.head,
+        mentions_only: false,
+      })
+      orchestrator.onTurnEnd('core')
+      expect(orchestrator.board.member('core')?.wake_mode).toBe('anything')
+    }
+    await parkCore()
+    orchestrator.onTurnStart('coordinator')
+    trackDeliveriesAfterDone = true
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] @core confirm the delivery',
+    })
+    await vi.waitFor(() => expect(deliveredAfterDone).toContain('core'))
+    expect(orchestrator.board.finished).toBe(false)
+    trackDeliveriesAfterDone = false
+    deliveredAfterDone.length = 0
+    await parkCore()
     orchestrator.onTurnStart('narrator')
     await orchestrator.executeTool('narrator', 'swarm_wait', {
       since: orchestrator.board.head,
@@ -727,6 +748,7 @@ describe('swarm package', () => {
     expect(orchestrator.board.finished).toBe(true)
     expect(finishedHookCount).toBe(1)
     expect(deliveredAfterDone).not.toContain('coordinator')
+    expect(deliveredAfterDone).not.toContain('core')
     expect(deliveredAfterDone).toContain('narrator')
 
     const coordDone = orchestrator.board.member('coordinator')!

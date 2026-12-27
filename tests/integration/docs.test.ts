@@ -771,7 +771,7 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
   }
 })
 
-it('shows the latest visual showcase in both guides and lists the current patch first in both archives', () => {
+it('expands only the current release in both guides and preserves the visual archives', () => {
   const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
   const visualShowcaseVersion = '0.3.0'
   const releasePrefix = `docs/images/releases/v${visualShowcaseVersion}/`
@@ -791,12 +791,15 @@ it('shows the latest visual showcase in both guides and lists the current patch 
     expect(installIdx, `${file} ordering vs install`).toBeGreaterThan(compatibilityIdx)
 
     const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
-    const expandedMatch = releaseSection.match(/<details open>[\s\S]*?<\/details>/)
-    expect(expandedMatch, `${file} missing expanded showcase`).toBeTruthy()
+    const releases = [...releaseSection.matchAll(/<details\b([^>]*)>\s*<summary>(.*?)<\/summary>/g)]
+    const expanded = releases.filter(([, attributes]) => /\bopen\b/.test(attributes ?? ''))
+    expect(expanded, file).toHaveLength(1)
+    expect(expanded[0], file).toBe(releases[0])
+    expect(expanded[0]?.[2], file).toContain(`v${pkg.version}`)
     expect(
-      expandedMatch?.[0],
-      `${file} expanded section missing v${visualShowcaseVersion}`,
-    ).toContain(`v${visualShowcaseVersion}`)
+      releases.slice(1).some(([, , title]) => title?.includes(`v${visualShowcaseVersion}`)),
+      file,
+    ).toBe(true)
     expect(releaseSection, `${file} missing v0.1.x milestones summary`).toContain('v0.1.x')
     expect(releaseSection, `${file} missing archive link`).toContain(`](${archivePath})`)
 

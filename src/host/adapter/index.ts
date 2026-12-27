@@ -19,6 +19,7 @@ export {
   type DshRuntimeProviderService,
   type HostProviderModule,
 } from './provider.ts'
+export type { IsolationFailureCode, PinnedWorkspace } from './isolation.ts'
 export { createDshProviderToolkit } from './toolkit.ts'
 export { DshSessionRegistry } from './sessions.ts'
 export { listDshSettingsModels, validateDshExecutorChoice } from './spawn/catalog.ts'
