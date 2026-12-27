@@ -139,27 +139,20 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6.1.0
         with:
-          path: ../rc3
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}
-      - uses: actions/cache@v6.1.0
-        with:
-          path: ../rc4
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc4 }}
+          path: ${{ runner.temp }}/dsh-npm/_cacache
+          key: dsh-npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}-${{ steps.versions.outputs.rc4 }}
       - name: Run non-GUI host compatibility, dual-SDK typecheck, and pack smoke checks
         env:
+          npm_config_cache: ${{ runner.temp }}/dsh-npm
           RC3_VERSION: ${{ steps.versions.outputs.rc3 }}
           RC4_VERSION: ${{ steps.versions.outputs.rc4 }}
           REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
         run: |
           set -euo pipefail
-          prep_args=("build" "pnpm run build")
-          if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
-          fi
-          if [[ ! -x ../rc4/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-rc4" "npm install --ignore-scripts --prefix ../rc4 \"@deepseek-ai/dsh@\${RC4_VERSION}\"")
-          fi
-          bash .github/scripts/run-parallel.sh "${prep_args[@]}"
+          bash .github/scripts/run-parallel.sh \
+            "build" "pnpm run build" \
+            "install-rc3" 'npm install --prefer-offline --ignore-scripts --prefix ../rc3 "@deepseek-ai/dsh@${RC3_VERSION}"' \
+            "install-rc4" 'npm install --prefer-offline --ignore-scripts --prefix ../rc4 "@deepseek-ai/dsh@${RC4_VERSION}"'
 
           mkdir -p ../candidate ../reports
           pnpm pack --ignore-scripts --pack-destination ../candidate

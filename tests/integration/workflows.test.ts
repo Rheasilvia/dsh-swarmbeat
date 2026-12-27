@@ -217,15 +217,29 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
-  it('selects the macOS Desktop toolchain before looking up its native build cache', async () => {
-    const desktop = block(await loadWorkflow('.github/workflows/candidate.yml'), 2, 'desktop')
+  it('runs each macOS Desktop anchor on its verified runner and Xcode pair', async () => {
+    const source = await loadWorkflow('.github/workflows/candidate.yml')
+    const freeze = block(source, 2, 'pack')
+    const script = freeze.match(/hosts="\$\(node -e '([\s\S]+?)'\)"/)?.[1]
+    if (!script) throw new Error('Missing candidate host matrix generator')
+    const hosts: unknown = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    )
+    expect(hosts).toEqual([
+      expect.objectContaining({ key: 'rc3', macRunner: 'macos-15', xcode: '26.3' }),
+      expect.objectContaining({ key: 'rc4', macRunner: 'xcode-27', xcode: '27.3' }),
+    ])
+    const desktop = block(source, 2, 'desktop')
+    expect(desktop).toContain(
+      "runs-on: ${{ matrix.os == 'macos' && matrix.host.macRunner || matrix.os }}",
+    )
     const selection = desktop.indexOf('- id: xcode')
     const cache = desktop.indexOf('- id: cache-artifacts')
     expect(selection).toBeGreaterThan(-1)
     expect(cache).toBeGreaterThan(selection)
     const toolchain = desktop.slice(selection, cache)
     expect(toolchain).toContain("if: runner.os == 'macOS'")
-    expect(toolchain).toContain("XCODE_VERSION: '27.3'")
+    expect(toolchain).toContain('XCODE_VERSION: ${{ matrix.host.xcode }}')
     expect(toolchain).toContain(
       'DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"',
     )
@@ -234,6 +248,23 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop.slice(cache)).toMatch(
       /key: dsh-host-artifacts-.*steps\.xcode\.outputs\.cache_suffix/,
     )
+  })
+
+  it('caches dependency downloads without invalid parent-directory patterns', async () => {
+    const candidate = await loadWorkflow('.github/workflows/candidate.yml')
+    const check = await loadWorkflow('.github/workflows/check.yml')
+    for (const job of [
+      block(check, 2, 'host-smoke'),
+      block(candidate, 2, 'web'),
+      block(candidate, 2, 'desktop'),
+      block(candidate, 2, 'compatibility'),
+    ]) {
+      expect(job).not.toMatch(/path: \.\.\//)
+      expect(job).toContain('path: ${{ runner.temp }}/dsh-npm/_cacache')
+      expect(job).toContain('npm_config_cache: ${{ runner.temp }}/dsh-npm')
+    }
+    const desktop = block(candidate, 2, 'desktop')
+    expect(desktop).toContain('electron_config_cache: ${{ runner.temp }}/electron-cache')
   })
 
   it('enforces read-only dual-anchor 12-run GUI and 12-profile verification across candidate.yml', async () => {
@@ -323,7 +354,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const desktop = block(source, 2, 'desktop')
     expect(desktop).toContain('    needs: pack')
     expect(desktop).toContain('      fail-fast: false')
-    expect(desktop).toContain('        os: [ubuntu-24.04, xcode-27, windows-2025]')
+    expect(desktop).toContain('        os: [ubuntu-24.04, macos, windows-2025]')
     expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
