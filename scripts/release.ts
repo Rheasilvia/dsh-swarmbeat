@@ -327,22 +327,25 @@ function verifyEvidence(
               frames: z.array(z.string()),
             })
             .parse(raw)
+          const requiredRoutes = [
+            'events',
+            'graph',
+            'history',
+            'messages',
+            'snapshot',
+            'stage',
+            'stage/content',
+            'tasks',
+            'turns',
+            'view',
+          ].map(
+            (route) =>
+              'GET /api/agy-swarm/' + route + (route === 'stage/content' ? ' 206' : ' 200'),
+          )
+          const allowedProbeRoutes = new Set(['GET /api/agy-swarm/snapshot 404'])
           assert.deepEqual(
-            routes.sort(),
-            [
-              'events',
-              'graph',
-              'history',
-              'messages',
-              'snapshot',
-              'stage',
-              'stage/content',
-              'tasks',
-              'view',
-            ].map(
-              (route) =>
-                'GET /api/agy-swarm/' + route + (route === 'stage/content' ? ' 206' : ' 200'),
-            ),
+            [...routes].filter((route) => !allowedProbeRoutes.has(route)).sort(),
+            requiredRoutes,
           )
           const events = ['message #5', 'snapshot #9', 'message #10', 'message #12']
           assert.deepEqual(

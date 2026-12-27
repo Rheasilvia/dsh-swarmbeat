@@ -160,7 +160,9 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
           'GET /api/agy-swarm/stage/content 206',
           'GET /api/agy-swarm/messages 200',
           'GET /api/agy-swarm/snapshot 200',
+          'GET /api/agy-swarm/snapshot 404',
           'GET /api/agy-swarm/tasks 200',
+          'GET /api/agy-swarm/turns 200',
           'GET /api/agy-swarm/view 200',
         ],
         frames: ['message #5', 'snapshot #9', 'message #10', 'message #12'],
@@ -452,6 +454,7 @@ it('requires ordered steps, matching runtimes, pinned host revisions, service tr
   for (const missing of [
     '"GET /api/agy-swarm/stage/content 206",',
     '"GET /api/agy-swarm/tasks 200",',
+    '"GET /api/agy-swarm/turns 200",',
     '"GET /api/agy-swarm/history 200",',
   ]) {
     writeFileSync(desktopPath, original.replace(missing, ''))

@@ -84,6 +84,18 @@ export function view(page: Page) {
   return { button, input, text, tab, send, discover, activate, enabled, bar, board }
 }
 
+export async function selectSwarmBeatPlugin(page: Page) {
+  const toggleSwitch = page.getByRole('switch', { name: 'Enable SwarmBeat' })
+  const navItem = page
+    .getByRole('navigation', { name: 'Plugin navigation' })
+    .getByRole('button', { name: 'SwarmBeat', exact: true })
+  await toggleSwitch.or(navItem).first().waitFor()
+  if (!(await toggleSwitch.isVisible()) && (await navItem.isVisible())) {
+    await navItem.click()
+  }
+  await toggleSwitch.waitFor()
+}
+
 export async function startReview(
   page: Page,
   workspace: string,
@@ -94,11 +106,14 @@ export async function startReview(
   commandsTurn1Tools = undefined
   const { button, enabled, send, activate, text, bar } = view(page)
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await enabled.waitFor()
   await record('enabled')
   await button('New session').filter({ hasText: 'New Session' }).click()
   await button('Add workspace').click()
-  const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' })
+  const picker = page.getByRole('dialog', {
+    name: /^(Select Workspace Directory|Select folder)$/,
+  })
   const folder = basename(workspace)
   const row = picker.getByRole('listitem').getByRole('button', { name: folder, exact: true })
   await row.click()
@@ -397,12 +412,14 @@ export async function toggle(page: Page, record: Evidence) {
     disabled: false,
   })
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await enabled.click()
   await disabled.waitFor()
   await record('disabled')
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
   await button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await disabled.click()
   await page
     .getByRole('switch', { name: 'Enable SwarmBeat', checked: true, disabled: false })
@@ -534,8 +551,13 @@ export async function history(page: Page, model: Provider, record: Evidence) {
 export async function uninstalled(page: Page, model: Provider, record: Evidence) {
   const { button, send, text } = view(page)
   await button('Plugins').click()
-  await button('View Voice input').waitFor()
+  const pluginNav = page.getByRole('navigation', { name: 'Plugin navigation' })
+  await button('View Voice input')
+    .or(pluginNav.getByRole('button', { name: 'Voice input', exact: true }))
+    .first()
+    .waitFor()
   assert.equal(await page.getByRole('switch', { name: 'Enable SwarmBeat' }).count(), 0)
+  assert.equal(await pluginNav.getByRole('button', { name: 'SwarmBeat', exact: true }).count(), 0)
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
   await send('Ready for a new task?')

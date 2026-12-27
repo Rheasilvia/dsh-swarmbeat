@@ -9,7 +9,15 @@ import { z } from 'zod'
 import { verifyFeedback } from '../web/feedback.ts'
 import { listen } from '../web/provider.ts'
 import { verifyRolesAndVerdicts } from '../web/role-verdict.ts'
-import { history, review, startReview, toggle, uninstalled, view } from '../web/scenario.ts'
+import {
+  history,
+  review,
+  selectSwarmBeatPlugin,
+  startReview,
+  toggle,
+  uninstalled,
+  view,
+} from '../web/scenario.ts'
 import { Desktop } from './app.ts'
 import { runtime } from './runtime.ts'
 
@@ -136,6 +144,7 @@ async function run() {
   await installed.getByText('Version ' + manifest.version).waitFor()
   await record('installed')
   await button('Enable now').click()
+  await selectSwarmBeatPlugin(page)
   await enabled.waitFor()
   const declaration = z
     .object({
@@ -218,6 +227,7 @@ async function run() {
   verifyInstallation()
   page = await app.start(host)
   await view(page).button('Plugins').click()
+  await selectSwarmBeatPlugin(page)
   await view(page).enabled.waitFor()
   await view(page).button('New session').filter({ hasText: 'New Session' }).click()
   await view(page).discover()
