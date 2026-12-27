@@ -1914,7 +1914,13 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       phase: 'waiting',
       wake_mode: 'mentions',
     })
-    expect(rootHandle.agent.session.snapshotEvents().length).toBeGreaterThan(statesBefore)
+    expect(
+      orchestrator.board.projectionSummary().members.find((m) => m.name === 'qa'),
+    ).toMatchObject({
+      state: 'waiting',
+      status: 'waiting',
+    })
+    expect(rootHandle.agent.session.snapshotEvents().length).toBe(statesBefore)
   })
 
   it('ignores pre-swarm turn events when /swarmit activates on a running fresh root session', async () => {
@@ -2164,13 +2170,8 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     const events = rootHandle.agent.session.snapshotEvents() as ReadonlyArray<{
       readonly type: string
-      readonly data?: { readonly prompt_suggestion?: unknown }
     }>
-    const latestState = events.filter((e) => e.type === 'plugin:agy-swarm/state').at(-1)
-    expect(latestState?.data?.prompt_suggestion).toMatchObject({
-      text: 'Ask @alpha to share benchmark numbers',
-      seq: orchestrator.board.head,
-    })
+    expect(events.filter((e) => e.type === 'plugin:agy-swarm/state')).toEqual([])
   })
 
   it('stamps wait_since, clears stale suggestions across turns, clears deferredSuggestPrompt on later explicit prompt, and guards settleTurn post-await', async () => {

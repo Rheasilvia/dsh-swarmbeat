@@ -21,7 +21,15 @@ function readGenerationId(snapshot: unknown): number | undefined {
   return typeof id === 'number' && Number.isFinite(id) ? id : undefined
 }
 
-export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStore): void {
+export interface ConnectionBridgeOptions {
+  readonly onReconnect?: () => void
+}
+
+export function installConnectionBridge(
+  ctx: ClientContext,
+  store: BoardSyncStore,
+  options: ConnectionBridgeOptions = {},
+): void {
   const globalTarget = globalThis
   const doc = globalTarget.document
   let isDshDisconnected = false
@@ -58,12 +66,14 @@ export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStor
       } else if (generationId > seenGenerationId) {
         seenGenerationId = generationId
         wokenGenerationId = fromReset ? undefined : generationId
+        options.onReconnect?.()
         probe(true, false)
         return
       }
     }
     if (fromReset) {
       wokenGenerationId = undefined
+      options.onReconnect?.()
       probe(false, true)
     }
   }
@@ -82,7 +92,8 @@ export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStor
   }
   const handleOnline = (): void => {
     isNetworkOffline = false
-    if (!applyPause()) probe(false, false)
+    if (applyPause()) options.onReconnect?.()
+    else probe(false, false)
   }
   const handleVisibilityChange = (): void => {
     if (doc?.visibilityState === 'visible') probe(false, false)
@@ -106,7 +117,7 @@ export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStor
       const syncState = (): void => {
         if (isDisposed) return
         isDshDisconnected = stateHandle.getSnapshot() === 'disconnected'
-        applyPause()
+        if (applyPause()) options.onReconnect?.()
       }
       syncState()
       const rawUnsubscribe = stateHandle.subscribe(syncState)

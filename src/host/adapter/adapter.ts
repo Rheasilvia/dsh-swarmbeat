@@ -18,7 +18,6 @@ import type {
   SwitchModelOptions,
 } from '@host/swarm'
 import { requireDshAgents, requireDshLlm } from '../compat.ts'
-import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
 import {
@@ -53,6 +52,7 @@ export interface DshAgentAdapterOptions {
   readonly channels?: boolean
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
+  readonly onStateChanged?: (snapshot: SwarmProjectionSnapshot) => void
   readonly provider?: DshRuntimeProvider
   readonly runtime?: DshAdapterRuntime
 }
@@ -296,7 +296,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   onStateChanged(snapshot: SwarmProjectionSnapshot): void {
-    if (!this.#disposed) publishSwarmProjection(this.#root.session, snapshot)
+    if (!this.#disposed) this.#opts.onStateChanged?.(snapshot)
   }
 
   onSwarmFinished(): void {

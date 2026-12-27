@@ -27,8 +27,9 @@ import {
   type SwarmPluginConfigSource,
 } from '../config.ts'
 import { registerSwarmProjection } from '../projection.ts'
-import type { SessionExecutorPort, SwarmLookupProvider } from './ports.ts'
+import type { SessionExecutorPort, SwarmLookupProvider, TurnIndexPort } from './ports.ts'
 import { createSessionExecutorService, type SessionExecutorService } from './executor.ts'
+import { createTurnIndexService, type TurnIndexService } from './turns.ts'
 import { shouldAutoRehydrateBoard, warnServiceRehydrate } from './rehydrate.ts'
 import {
   assertUnmountedMemberResumeAllowed,
@@ -61,6 +62,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private migration: StorageMigration | null = null
   private ownsMigration = false
   private sessionExecutor: SessionExecutorService | null = null
+  private turnIndex: TurnIndexService | null = null
   private disposed = false
 
   constructor(ctx: Context, config: SwarmPluginConfigSource) {
@@ -93,8 +95,16 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       (agent) => this.isRoot(agent),
     )
     this.sessionExecutor = executor
+    const turnIndex = createTurnIndexService(
+      this.ctx,
+      resolvedIo.io,
+      resolvedMig.migration,
+      this.cfg,
+    )
+    this.turnIndex = turnIndex
     this.teardowns.push(
       () => executor.dispose(),
+      () => turnIndex.dispose(),
       resolvedMig.migration.onBoardInvalidated((dir) => this.cold.delete(dir)),
       registerSwarmProjection(this.ctx),
       this.ctx.on('agent/created', async ({ agent, source }) => {
@@ -173,11 +183,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   orchestratorForSession(sessionId: string): SwarmOrchestrator | null {
     return this.getEntryBySession(sessionId)?.orchestrator ?? null
   }
-
   getSessionExecutor(): SessionExecutorPort | null {
     return this.sessionExecutor
   }
-
+  getTurnIndex(): TurnIndexPort | null {
+    return this.turnIndex
+  }
   assertRootSessionForSettings(agent: Agent): void {
     if (!this.isRoot(agent)) {
       throw new Error(
@@ -328,6 +339,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       isInactiveRoot: () => this.isInactive(rootAgent),
       onChildRegistered: (childId) => this.children.add(childId),
       onChildUnregistered: (childId) => this.children.delete(childId),
+      onStateChanged: (snapshot) => this.turnIndex?.recordConfirmedState(rootAgent, snapshot),
       ...(this.migration !== null
         ? {
             formatPolicy: this.migration.getBoardFormatPolicy(),
@@ -359,14 +371,8 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     entry.adapter.dispose()
     entry.orchestrator.close()
   }
-
-  private isInactive(agent: Agent): boolean {
-    return this.disposed || this.gone.has(agent)
-  }
-
-  private isRoot(agent: Agent): boolean {
-    return isRootAgentSession(this.children, agent)
-  }
+  private isInactive = (agent: Agent): boolean => this.disposed || this.gone.has(agent)
+  private isRoot = (agent: Agent): boolean => isRootAgentSession(this.children, agent)
 
   private cleanupAll(): Promise<void> | void {
     this.disposed = true
@@ -382,12 +388,13 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       entry.orchestrator.close()
     }
     this.sessionExecutor = null
+    this.turnIndex = null
     if (this.ownsMigration) this.migration?.dispose()
     const ownedIo = this.ownsIo ? this.ioRuntime : null
     this.migration = this.ioRuntime = null
     this.ownsMigration = this.ownsIo = false
     for (const map of [this.waiters, this.swarms, this.bySession, this.children]) map.clear()
     this.cold.clear()
-    if (ownedIo !== null) return ownedIo.dispose()
+    return ownedIo?.dispose()
   }
 }

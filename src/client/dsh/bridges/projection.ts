@@ -1,5 +1,9 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '@shared'
+import {
+  SwarmActivationProjectionSchema,
+  SwarmProjectionSnapshotSchema,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import {
   parseTokenUsageBuckets,
   type SessionTokenUsageEntry,
@@ -161,6 +165,33 @@ export function readSwarmProjection(
   const values = entry['values']
   if (!isRecord(values)) return null
   return parseCachedSwarmProjection(values['agySwarm'])
+}
+
+export function readSwarmActivationSeq(listSnapshot: unknown, sessionId: string): number | null {
+  if (!isRecord(listSnapshot)) return null
+  const projEntry = readOwnRecordEntry(listSnapshot['projectionsBySession'], sessionId)
+  const projValues = projEntry && isRecord(projEntry['values']) ? projEntry['values'] : undefined
+  if (projValues !== undefined && Object.hasOwn(projValues, 'agySwarmActivation')) {
+    const parsed = SwarmActivationProjectionSchema.safeParse(projValues['agySwarmActivation'])
+    if (parsed.success) return parsed.data
+  }
+  const summaryEntry = readOwnRecordEntry(listSnapshot['byId'], sessionId)
+  const summaryValues =
+    summaryEntry && isRecord(summaryEntry['projectionValues'])
+      ? summaryEntry['projectionValues']
+      : undefined
+  if (summaryValues !== undefined && Object.hasOwn(summaryValues, 'agySwarmActivation')) {
+    const parsed = SwarmActivationProjectionSchema.safeParse(summaryValues['agySwarmActivation'])
+    if (parsed.success) return parsed.data
+  }
+  return null
+}
+
+export function isNonRootSessionSummary(listSnapshot: unknown, sessionId: string): boolean {
+  if (!isRecord(listSnapshot)) return false
+  const summary = readOwnRecordEntry(listSnapshot['byId'], sessionId)
+  if (summary === undefined) return false
+  return summary['origin'] !== undefined || summary['parentId'] !== undefined
 }
 
 export function useSessionSwarmProjection(

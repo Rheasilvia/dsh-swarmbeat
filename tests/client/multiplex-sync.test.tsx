@@ -514,7 +514,7 @@ describe('multiplexed board stream & leader coordination', () => {
     store.dispose()
   })
 
-  it('loads settled swarms with zero SSE connections and auto-upgrades to live stream on projection Reopen', async () => {
+  it('loads settled swarms with zero SSE connections and auto-upgrades to live stream on command-event Reopen', async () => {
     const fixture = SWARM_SCENARIO_FIXTURES.default
     const swarmId = 'sess-settled-1'
     const settledSnap = {
@@ -531,7 +531,9 @@ describe('multiplexed board stream & leader coordination', () => {
       counts: { ...fixture.snapshot.counts, working: 1 },
     }
     let currentList: SessionListSnapshot = {
-      projectionsBySession: { [swarmId]: { values: { agySwarm: settledSnap } } },
+      projectionsBySession: {
+        [swarmId]: { values: { agySwarm: settledSnap, agySwarmActivation: 2 } },
+      },
     }
     const openedEvents: Array<{ readonly url: string; readonly lastEventId: string | null }> = []
     let sseController: StreamControl | null = null
@@ -614,7 +616,9 @@ describe('multiplexed board stream & leader coordination', () => {
 
       currentHttpSnap = reopenedSnap
       currentList = {
-        projectionsBySession: { [swarmId]: { values: { agySwarm: reopenedSnap } } },
+        projectionsBySession: {
+          [swarmId]: { values: { agySwarm: settledSnap, agySwarmActivation: 9 } },
+        },
       }
       act(() => {
         notifySessionList()

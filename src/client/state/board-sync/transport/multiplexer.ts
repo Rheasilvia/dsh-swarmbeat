@@ -3,11 +3,15 @@ import {
   type LeaderChannel,
 } from '@client/state/board-sync/transport/leader/channel'
 import { isValidMultiplexedEventId } from '@client/state/board-sync/transport/sse/parser'
-import type {
-  BoardStreamErrorInfo,
-  BoardStreamObserver,
-  BoardTransport,
+import {
+  isSettledSwarmSnapshot,
+  readSnapshotSettled,
+  type BoardStreamErrorInfo,
+  type BoardStreamObserver,
+  type BoardTransport,
 } from '@client/state/board-sync/types'
+
+export { isSettledSwarmSnapshot, readSnapshotSettled }
 
 export const MULTIPLEX_DEBOUNCE_MS = 80
 export const PROBE_SILENCE_MS = 20_000
@@ -27,22 +31,6 @@ export interface MultiplexCoordinator {
   setPaused(paused: boolean): void
   probeNow(force?: boolean): void
   dispose(): void
-}
-
-export const isSettledSwarmSnapshot = (snapshot: {
-  readonly finished: boolean
-  readonly counts: { readonly working: number }
-}): boolean => snapshot.finished && snapshot.counts.working === 0
-
-export function readSnapshotSettled(payload: unknown): boolean | null {
-  if (typeof payload !== 'object' || payload === null) return null
-  const record = payload as Record<string, unknown>
-  const counts = record['counts']
-  if (typeof record['finished'] !== 'boolean' || typeof counts !== 'object' || counts === null) {
-    return null
-  }
-  const working = (counts as Record<string, unknown>)['working']
-  return typeof working === 'number' ? record['finished'] && working === 0 : null
 }
 
 function parseEventSeq(id: string | undefined, swarmId: string): number {

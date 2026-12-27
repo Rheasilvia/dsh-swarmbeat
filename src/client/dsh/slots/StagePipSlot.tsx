@@ -17,7 +17,7 @@ import { SwarmStagePipWindow } from '@client/features/stage/pip/SwarmStagePipWin
 import { clearStagePlayingArtifact } from '@client/features/stage/selection'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
-import type { BoardSyncStore } from '@client/state/board-sync'
+import { isSettledSwarmSnapshot, type BoardSyncStore } from '@client/state/board-sync'
 import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
 import {
   buildStageArtifactCitation,
@@ -26,7 +26,7 @@ import {
   type ComposerBridge,
   type StageArtifactCitation,
 } from '@client/dsh/bridges/composer'
-import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
+import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
 import { withSlotErrorBoundary } from './registry.ts'
 import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
@@ -104,6 +104,7 @@ interface BoundStagePipProps {
   readonly inputActions?: InputActions | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly syncStore: BoardSyncStore
+  readonly liveStore: SwarmLiveStore
   readonly uiPrefsStore: UiPreferencesStore
   readonly composerBridge: ComposerBridge
   readonly onOpenBoardStage: (swarmId: string, artifactId?: string) => void
@@ -116,18 +117,20 @@ function BoundStagePip({
   inputActions,
   t,
   syncStore,
+  liveStore,
   uiPrefsStore,
   composerBridge,
   onOpenBoardStage,
 }: BoundStagePipProps) {
   const anchorRef = useRef<HTMLSpanElement>(null)
-  const snapshot = useSessionSwarmProjection(useSessions, sessionId)
+  const [portalTarget, setPortalTarget] = useState<PortalTarget>('pending')
+  const activePortal = portalTarget !== 'pending' && portalTarget !== 'embedded'
+  const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions, activePortal)
   const swarmId = snapshot?.swarmId ?? null
   const prefs = useUiPreferences(uiPrefsStore)
   const runtime = useStageSwarmRuntime(uiPrefsStore, swarmId)
   const documentRenderers = useMemo(() => createDshStageDocumentRenderers(t), [t])
 
-  const [portalTarget, setPortalTarget] = useState<PortalTarget>('pending')
   const prevSwarmIdRef = useRef<string | null>(swarmId)
 
   useEffect(() => {
@@ -142,13 +145,12 @@ function BoundStagePip({
     setPortalTarget(resolvePipPortalTarget(anchorRef.current))
   }, [sessionId, swarmId])
 
-  const activePortal = portalTarget !== 'pending' && portalTarget !== 'embedded'
   const stageHost = snapshot !== null ? resolveStageHost(prefs, snapshot.swarmId) : prefs.stage.host
   const syncState = useBoardSync(
     syncStore,
     activePortal &&
       snapshot !== null &&
-      (!snapshot.finished || (runtime.open && stageHost === 'pip'))
+      (!isSettledSwarmSnapshot(snapshot) || (runtime.open && stageHost === 'pip'))
       ? snapshot.swarmId
       : null,
   )
@@ -228,6 +230,7 @@ function BoundStagePip({
 
 export function createStagePipSlot(
   syncStore: BoardSyncStore,
+  liveStore: SwarmLiveStore,
   uiPrefsStore: UiPreferencesStore,
   composerBridge: ComposerBridge,
   fallbackT: Translate<SwarmLocaleKey>,
@@ -245,6 +248,7 @@ export function createStagePipSlot(
         inputActions: props.inputActions,
         t: typeof props.t === 'function' ? props.t : fallbackT,
         syncStore,
+        liveStore,
         uiPrefsStore,
         composerBridge,
         onOpenBoardStage,

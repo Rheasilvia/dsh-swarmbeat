@@ -3,6 +3,7 @@ import {
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
+  type SwarmProjectionSnapshot,
 } from '@shared'
 import { reduceSyncSession } from './machine.ts'
 import {
@@ -19,6 +20,7 @@ export class SwarmSyncSession {
 
   private readonly transport: BoardTransport
   private readonly pageLimit: number
+  private readonly onSnapshot: ((snapshot: SwarmProjectionSnapshot) => void) | undefined
   private readonly listeners = new Set<() => void>()
   private state: SyncSessionState
   private abortController: AbortController | null = null
@@ -27,10 +29,16 @@ export class SwarmSyncSession {
   private retryGen: number | null = null
   private paused = false
 
-  constructor(swarmId: string, transport: BoardTransport, pageLimit: number) {
+  constructor(
+    swarmId: string,
+    transport: BoardTransport,
+    pageLimit: number,
+    onSnapshot?: (snapshot: SwarmProjectionSnapshot) => void,
+  ) {
     this.swarmId = swarmId
     this.transport = transport
     this.pageLimit = pageLimit
+    this.onSnapshot = onSnapshot
     this.state = createInitialSyncSessionState(swarmId)
   }
 
@@ -54,8 +62,15 @@ export class SwarmSyncSession {
   }
 
   dispatch(event: SyncSessionEvent): void {
+    const prevSnapshot =
+      this.state.publicState.status === 'ready' ? this.state.publicState.data.snapshot : null
     const { state, effects } = reduceSyncSession(this.state, event, this.pageLimit)
     this.state = state
+    const nextSnapshot =
+      state.publicState.status === 'ready' ? state.publicState.data.snapshot : null
+    if (nextSnapshot !== null && nextSnapshot !== prevSnapshot) {
+      this.onSnapshot?.(nextSnapshot)
+    }
     for (const effect of effects) {
       this.runEffect(effect)
     }

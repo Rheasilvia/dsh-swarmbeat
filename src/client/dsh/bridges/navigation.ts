@@ -35,6 +35,7 @@ export function createSwarmNavigation(
   ctx: ClientContext,
   syncStore: BoardSyncStore,
   uiPrefsStore?: UiPreferencesStore,
+  onBoardOpen?: (swarmId: string) => void,
 ): SwarmNavigation {
   let list: SessionList | undefined
   ctx.inject(['sessions'], (scope) => {
@@ -59,11 +60,13 @@ export function createSwarmNavigation(
     readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
 
   const openBoard = (swarmId: string): void => {
+    onBoardOpen?.(swarmId)
     syncStore.requestTab(swarmId, 'overview')
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
   }
 
   const openBoardStage = (swarmId: string, artifactId?: string): void => {
+    onBoardOpen?.(swarmId)
     if (uiPrefsStore !== undefined) {
       activateStageHost(uiPrefsStore, swarmId, 'board-tab', undefined, 'stage')
     }

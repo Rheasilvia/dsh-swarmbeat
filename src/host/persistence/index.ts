@@ -72,6 +72,15 @@ export {
   type SessionExecutorRepository,
 } from './sqlite/executor.ts'
 export {
+  createSqliteTurnIndexRepository,
+  createTurnIndexRepository,
+  formatTurnIndexFieldKey,
+  TURN_INDEX_SQLITE_SCHEMA,
+  type TurnIndexItemQuery,
+  type TurnIndexKey,
+  type TurnIndexRepository,
+} from './turns.ts'
+export {
   ensureSqliteComponentOnConnection,
   inspectSqliteComponentVersion,
   SQLITE_MIGRATION_DIR,

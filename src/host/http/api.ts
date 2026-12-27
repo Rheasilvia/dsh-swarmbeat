@@ -6,6 +6,7 @@ import { errorMessage } from '@host/platform'
 import type { BoardPostKind, BoardSearchDirection } from '@shared'
 import type { SwarmLookupProvider } from '../service/index.ts'
 import { createExecutorRoute } from './executor.ts'
+import { createTurnIndexRoute } from './turns.ts'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse/stream.ts'
 import { lookupBoard } from './sse/protocol.ts'
 import { jsonResponse } from './response.ts'
@@ -205,6 +206,7 @@ export function registerSwarmHttpRoutes(
         }
       }),
       createExecutorRoute(() => provider.getSessionExecutor?.() ?? null),
+      createTurnIndexRoute(() => provider.getTurnIndex?.() ?? null),
       createDirectReadOnlyRoute('/api/agy-swarm/events', (request, url) =>
         sseHub.handleRequest(request, url),
       ),
