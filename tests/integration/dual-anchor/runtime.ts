@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { extractPluginArchive } from '../archive.ts'
 import type {
   AnchorLine,
   CapturedLlmCall,
@@ -275,7 +275,7 @@ export async function bootRealDshHost(options: BootRealHostOptions): Promise<Rea
     join(stageRoot, 'node_modules'),
     process.platform === 'win32' ? 'junction' : 'dir',
   )
-  execFileSync('tar', ['-xzf', archivePath, '-C', pluginStage])
+  extractPluginArchive(archivePath, pluginStage)
   const require = createRequire(import.meta.url)
   const manifest = require(join(pluginStage, 'package', 'package.json')) as {
     dependencies?: Record<string, string>

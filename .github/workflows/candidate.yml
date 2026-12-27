@@ -261,12 +261,23 @@ jobs:
           key: dsh-host-store-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-pnpm11.28.5
           restore-keys: |
             dsh-host-store-${{ runner.os }}-${{ runner.arch }}-
+      - id: xcode
+        name: Select Xcode for the native Desktop host
+        if: runner.os == 'macOS'
+        env:
+          XCODE_VERSION: '26.3'
+        run: |
+          export DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+          xcrun swift --version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "cache_suffix=-xcode-$XCODE_VERSION" >> "$GITHUB_OUTPUT"
       - id: cache-artifacts
         if: inputs.bypass_host_cache != true
         uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
-          key: dsh-host-artifacts-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-node24.24.0-pnpm11.28.5-v1
+          key: dsh-host-artifacts-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-node24.24.0-pnpm11.28.5-v1${{ steps.xcode.outputs.cache_suffix }}
       - name: Install isolated pnpm 11
         run: |
           if [[ ! -d ../pnpm11/node_modules/pnpm ]]; then

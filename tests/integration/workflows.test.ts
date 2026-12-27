@@ -217,6 +217,25 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
+  it('selects the macOS Desktop toolchain before looking up its native build cache', async () => {
+    const desktop = block(await loadWorkflow('.github/workflows/candidate.yml'), 2, 'desktop')
+    const selection = desktop.indexOf('- id: xcode')
+    const cache = desktop.indexOf('- id: cache-artifacts')
+    expect(selection).toBeGreaterThan(-1)
+    expect(cache).toBeGreaterThan(selection)
+    const toolchain = desktop.slice(selection, cache)
+    expect(toolchain).toContain("if: runner.os == 'macOS'")
+    expect(toolchain).toContain("XCODE_VERSION: '26.3'")
+    expect(toolchain).toContain(
+      'DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"',
+    )
+    expect(toolchain).toContain('echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"')
+    expect(toolchain).toContain('echo "cache_suffix=-xcode-$XCODE_VERSION" >> "$GITHUB_OUTPUT"')
+    expect(desktop.slice(cache)).toMatch(
+      /key: dsh-host-artifacts-.*steps\.xcode\.outputs\.cache_suffix/,
+    )
+  })
+
   it('enforces read-only dual-anchor 12-run GUI and 12-profile verification across candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 

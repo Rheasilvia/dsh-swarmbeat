@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -7,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { z } from 'zod'
+import { extractPluginArchive, readPluginManifest } from '../archive.ts'
 import { bootRealDshHost } from './runtime.ts'
 import type { AnchorTarget, CheckRecord, LowerBoundTarget, RealCordisContext } from './types.ts'
 
@@ -202,11 +202,7 @@ export async function runLoaderAndAdmissionSuite(options: {
       version: z.string(),
       engines: z.object({ dsh: z.string() }),
     })
-    .parse(
-      JSON.parse(
-        execFileSync('tar', ['-xOzf', archive, 'package/package.json'], { encoding: 'utf8' }),
-      ),
-    )
+    .parse(readPluginManifest(archive))
 
   const lbStage = mkdtempSync(join(tmpdir(), 'swarmbeat-lb-031-'))
   try {
@@ -233,7 +229,7 @@ export async function runLoaderAndAdmissionSuite(options: {
       join(lbStage, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     )
-    execFileSync('tar', ['-xzf', archive, '-C', pluginStage])
+    extractPluginArchive(archive, pluginStage)
     const lbReq = createRequire(lbBootPath)
     const { Context: LbContext } = (await import(
       pathToFileURL(lbReq.resolve('@deepseek-ai/cordis')).href
@@ -293,7 +289,7 @@ export async function runLoaderAndAdmissionSuite(options: {
         join(stage, 'node_modules'),
         process.platform === 'win32' ? 'junction' : 'dir',
       )
-      execFileSync('tar', ['-xzf', archive, '-C', pluginStage])
+      extractPluginArchive(archive, pluginStage)
       const req = createRequire(bootPath)
       const { Context: AnchorContext } = (await import(
         pathToFileURL(req.resolve('@deepseek-ai/cordis')).href

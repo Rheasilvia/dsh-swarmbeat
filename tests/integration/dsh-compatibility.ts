@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -8,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { z } from 'zod'
+import { extractPluginArchive, readPluginManifest } from './archive.ts'
 
 interface LoadedClientRegistration {
   readonly id: string
@@ -277,13 +277,7 @@ const manifest = z
     engines: z.object({ dsh: z.string() }),
     peerDependencies: z.record(z.string().regex(/^@deepseek-ai\/[a-z0-9-]+$/), z.string()),
   })
-  .parse(
-    JSON.parse(
-      execFileSync('tar', ['-xOzf', archive, 'package/package.json'], {
-        encoding: 'utf8',
-      }),
-    ),
-  )
+  .parse(readPluginManifest(archive))
 const forbiddenDependencies = Object.keys(manifest.dependencies ?? {}).filter((name) =>
   name.startsWith('@deepseek-ai/dsh'),
 )
@@ -375,7 +369,7 @@ for (let hostIndex = 0; hostIndex < hosts.length; hostIndex += 1) {
       join(stageRoot, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     )
-    execFileSync('tar', ['-xzf', archive, '-C', pluginStage])
+    extractPluginArchive(archive, pluginStage)
 
     const cordisEntry = bootRequire.resolve('@deepseek-ai/cordis')
     const { Context: CordisContext } = z
