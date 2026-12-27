@@ -16,6 +16,7 @@ Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../REA
 - **Preserve each worker’s copy or Git worktree.** Forks retain their history and permission boundaries. If a worktree is missing or disconnected, restore the original files and Git link. If DSH grants an older worker extra write access to the original project, review the permissions before resuming.
 - **Safer storage upgrades.** Read-only board visits leave files unchanged. A writable mount backs up and converts older formats when needed. SQLite writes queue by database path. Umzug runs migration steps and records versions in one transaction, with a separate lock protecting backup rotation. Both existing SQLite components remain at v1.
 - **More accurate board feedback.** Expanded receipts refresh after a retry. Closing a round no longer wakes idle workers unnecessarily. Task changes that mix moving a task with updating its state are rejected without partial writes.
+- **Stage catches the first write.** A file created while Stage is scanning the workspace now appears in the preview. Unchanged files that were already there stay hidden.
 
 ## v0.3.2
 

@@ -27,6 +27,7 @@ const IGNORED_STAGE_WATCH_SEGMENTS = new Set(
 )
 
 export interface FileFingerprint {
+  readonly baselineOnly?: true
   readonly size: number
   readonly mtimeMs: number
   readonly ctimeMs: number
@@ -314,7 +315,9 @@ export async function walkWorkspaceBaselineAsync(
     depth,
     budget,
     (normalizedRel, fileStat) => {
-      if (!target.stats.has(normalizedRel)) target.stats.set(normalizedRel, toFingerprint(fileStat))
+      if (!target.stats.has(normalizedRel)) {
+        target.stats.set(normalizedRel, { ...toFingerprint(fileStat), baselineOnly: true })
+      }
     },
   )
 }
