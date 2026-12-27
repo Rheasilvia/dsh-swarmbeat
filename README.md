@@ -11,7 +11,7 @@ Turn on sound to hear the web synth five agents built together.
 
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-> **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` is deprecated.
+> **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` is retired from execution—use `/swarmit`.
 
 ## What's new
 
@@ -99,18 +99,25 @@ Older release notes and full screenshots live in [Release history](docs/releases
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.5`.
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. One SwarmBeat archive runs on both DSH `0.3` and `0.4` by selecting the matching runtime adapter automatically.
 
-| DSH          | Web    | Desktop app tested | Where to see workers                  |
-| ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.3.0-rc.5` | Passed | 0.3.0-rc.5         | Session panel → individual activities |
+- **Declared Compatibility Range**: `^0.3.0-rc.1 || ^0.4.0-rc.1`.
+- **Runtime Compatibility**: activates the `0.3` adapter on DSH `0.3` within `^0.3.0-rc.1`, and the `0.4` adapter on `0.4.0-rc.N` (positive integer `N`) and stable `0.4.x`. Releases such as `0.4.1-rc.1` and `0.4.0-rc.1.preview` stay inactive at runtime even when installed, as do missing, malformed, or conflicting versions.
+- **Verified Host Matrix** (exercised anchor builds only):
+
+| DSH          | Host revision  | Web (`darwin-arm64`) | Desktop (`darwin-arm64`) | Where to see workers                  |
+| ------------ | -------------- | -------------------- | ------------------------ | ------------------------------------- |
+| `0.3.0-rc.5` | `42235f1263a2` | Passed               | Passed (source-built)    | Session panel → individual activities |
+| `0.4.0-rc.1` | `a27af8b2726e` | Passed               | Passed (source-built)    | Session panel → individual activities |
 
 <details>
-<summary>Test coverage and non-GUI profiles (6)</summary>
+<summary>Verification scope, in-place 0.3 → 0.4 upgrade, and non-GUI profiles (12)</summary>
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+Local macOS (`darwin-arm64`) verification exercised one frozen candidate archive (`978fbf6`) on both pinned anchors (`0.3.0-rc.5` @ `42235f1263a2` and `0.4.0-rc.1` @ `a27af8b2726e`): Web, source-built Electron Desktop, compatibility gating, pack-smoke, and 33 real dual-anchor Loader, Fork, execution-boundary, and in-place `0.3 → 0.4` upgrade checks with a local scripted model. Linux (`linux-x64`) and Windows (`win32-x64`) cross-platform matrix runs execute on GitHub Actions via [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) before release publication. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.5` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+**Upgrading DSH `0.3` → `0.4` in place**: exit DSH `0.3` completely, keep the installed SwarmBeat archive and existing data directories, and start DSH `0.4` without reinstalling SwarmBeat. No board format conversion is required for a DSH-only upgrade; open boards recover, manual pauses carry over, and finished boards keep their closing sequence until an explicit `/swarmit` reopen. Running `0.3` and `0.4` concurrently requires separate `DSH_HOME` and separate resolved board directories (distinct profile names alone can share data). Reading newer stored formats with older software (format downgrade) is not supported.
+
+`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.5` and `0.4.0-rc.1` locally on `darwin-arm64` (12 non-GUI runs; Linux x64 CI matrix runs via `candidate.yml`). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 </details>
 
@@ -139,7 +146,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 
 ### CLI (Web and Desktop)
 
-For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.5`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.5` or `@deepseek-ai/dsh@0.4.0-rc.1`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -272,7 +279,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 ## Troubleshooting and removal
 
-- Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
+- Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. The `/beat` alias is retired from registration, execution, menus, and reopening (switch scripts to `/swarmit`; unclaimed `/beat` text is sent as ordinary chat). Verified historical `/beat` command rows show a nonexclusive **Command Pill** beside the original message, and the historical `/agy-swarm` display path remains preserved; historical pills open the board read-only and never reopen it.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
 - Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.2` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 

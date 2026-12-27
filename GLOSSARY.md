@@ -81,7 +81,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Seam** — A boundary where an implementation can be replaced without changing its callers.
 - **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
 - **Slot** — A DSH extension point where a client plugin registers or injects a view.
-- **Swarm activation command** — The root-session request to start a swarm or **Reopen** it with `/swarmit`, optionally followed by a goal. See [ADR-0035](docs/adr/0035-swarm-activation-and-session-history.md) for the planned retirement of the `/beat` alias.
+- **Swarm activation command** — The root-session request to start a swarm or **Reopen** it with `/swarmit`, optionally followed by a goal. See [ADR-0035](docs/adr/0035-swarm-activation-and-session-history.md) for the retirement of the `/beat` alias.
 - **Settings Popover** — The transient panel anchored above the composer in a root session where the user views, edits, resets, and saves SwarmBeat's **Profile** configuration, opened by `/swarmit settings` even when activation is disabled.
 - **Live-applied setting** — A SwarmBeat **Profile** configuration option whose saved change takes effect on the next matching operation without restarting the plugin or disrupting active swarms (`enabled`, `maxLiveWorkers`, and `defaultWorkspaceMode`).
 - **Activation-scoped setting** — A SwarmBeat **Profile** configuration option captured when a swarm is first activated in memory and kept unchanged for already-running or in-memory **Reopen**ed swarms (`dataDir`, `channels`, and **Prompt Variant**).

@@ -200,18 +200,13 @@ it('lists the supported DSH releases and the same local setup in both languages'
   for (const host of candidateHosts) {
     expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
   }
-  const pendingVerificationHosts = new Set(['0.4.0-rc.1'])
-  const verifiedHosts = candidateHosts.filter((host) => !pendingVerificationHosts.has(host))
-  expect(verifiedHosts).toEqual(['0.3.0-rc.5'])
-  const rangeBranches = pkg.engines.dsh.split('||').map((branch) => branch.trim())
-  const publishedRange = pendingVerificationHosts.size === 0 ? pkg.engines.dsh : '^0.3.0-rc.1'
-  expect(rangeBranches).toContain('^0.3.0-rc.1')
+  const verifiedHosts = candidateHosts
+  expect(verifiedHosts).toEqual(['0.3.0-rc.5', '0.4.0-rc.1'])
+  const publishedRange = pkg.engines.dsh
+  expect(publishedRange).toBe('^0.3.0-rc.1 || ^0.4.0-rc.1')
   const commands = readmes.map((file) => {
     const guide = read(file)
     expect(guide).not.toContain('0.2.2-rc.5')
-    for (const pending of pendingVerificationHosts) {
-      expect(guide, `${file} should not claim unverified host ${pending}`).not.toContain(pending)
-    }
     const rows = [...guide.matchAll(/^\|\s*`([0-9][^`]+)`\s*\|/gm)].map((row) => row[1])
     expect(rows).toEqual(verifiedHosts)
     expect(guide).toContain(publishedRange)
@@ -227,6 +222,226 @@ it('lists the supported DSH releases and the same local setup in both languages'
   expect(commands[0]).toBe(commands[1])
 })
 
+it('documents dual-host runtime policy, Verified Host Matrix, in-place 0.3->0.4 upgrades, and /beat retirement in bilingual guides and details', () => {
+  for (const [file, required] of [
+    [
+      'README.md',
+      [
+        '^0.3.0-rc.1 || ^0.4.0-rc.1',
+        'Declared Compatibility Range',
+        'Runtime Compatibility',
+        'Verified Host Matrix',
+        '0.3.0-rc.5',
+        '42235f1263a2',
+        '0.4.0-rc.1',
+        'a27af8b2726e',
+        '0.4.0-rc.N',
+        '0.4.x',
+        '0.4.1-rc.1',
+        '0.4.0-rc.1.preview',
+        'darwin-arm64',
+        'candidate.yml',
+        '0.3',
+        '0.4',
+        'without reinstalling',
+        'separate',
+        'downgrade',
+        'retired',
+        '/agy-swarm',
+      ],
+    ],
+    [
+      'README.zh.md',
+      [
+        '^0.3.0-rc.1 || ^0.4.0-rc.1',
+        '声明兼容范围',
+        '运行时兼容性',
+        '已验证宿主矩阵',
+        '0.3.0-rc.5',
+        '42235f1263a2',
+        '0.4.0-rc.1',
+        'a27af8b2726e',
+        '0.4.0-rc.N',
+        '0.4.x',
+        '0.4.1-rc.1',
+        '0.4.0-rc.1.preview',
+        'darwin-arm64',
+        'candidate.yml',
+        '0.3',
+        '0.4',
+        '无需重装',
+        '独立',
+        '降级',
+        '退役',
+        '/agy-swarm',
+      ],
+    ],
+    [
+      'docs/DETAIL.md',
+      [
+        '^0.3.0-rc.1 || ^0.4.0-rc.1',
+        '0.3.0-rc.5',
+        '0.4.0-rc.1',
+        '0.4.0-rc.N',
+        '0.4.1-rc.1',
+        '0.4.0-rc.1.preview',
+        'without reinstalling',
+        'downgrade',
+        'retired',
+        '/agy-swarm',
+      ],
+    ],
+    [
+      'docs/DETAIL.zh.md',
+      [
+        '^0.3.0-rc.1 || ^0.4.0-rc.1',
+        '0.3.0-rc.5',
+        '0.4.0-rc.1',
+        '0.4.0-rc.N',
+        '0.4.1-rc.1',
+        '0.4.0-rc.1.preview',
+        '无需重装',
+        '降级',
+        '退役',
+        '/agy-swarm',
+      ],
+    ],
+  ] as const) {
+    const content = read(file)
+    for (const token of required) {
+      expect(content, `${file} missing ${token}`).toContain(token)
+    }
+    const activeCopy = file.startsWith('README')
+      ? content.replace(
+          /<details>\s*<summary><strong>(?:Earlier versions|历史版本)[\s\S]*?<\/details>/,
+          '',
+        )
+      : content
+    for (const stale of [
+      '`/beat` is deprecated',
+      '`/beat` 已废弃',
+      'deprecated `/beat`',
+      '已废弃的 `/beat`',
+    ]) {
+      expect(activeCopy, `${file} retains stale /beat claim: ${stale}`).not.toContain(stale)
+    }
+  }
+})
+
+it('documents the 12-row dual-anchor profile matrix and truthful verification scope in docs/profile-matrix.md', () => {
+  const matrix = read('docs/profile-matrix.md')
+  for (const token of [
+    '^0.3.0-rc.1 || ^0.4.0-rc.1',
+    '0.3.0-rc.5',
+    '42235f1263a2',
+    '0.4.0-rc.1',
+    'a27af8b2726e',
+    'profiles-rc3.jsonl',
+    'profiles-rc4.jsonl',
+    '12',
+    'darwin-arm64',
+    'candidate.yml',
+  ]) {
+    expect(matrix, `docs/profile-matrix.md missing ${token}`).toContain(token)
+  }
+  const tableRows = [
+    ...matrix.matchAll(
+      /^\|\s*`(headless|acp|sdk|sdk-minimal|sdk-preset|custom)`\s*\|\s*Passed\s*\|\s*Passed\s*\|/gm,
+    ),
+  ]
+  expect(tableRows).toHaveLength(6)
+})
+
+it('aligns contributor skills, AGENTS, GLOSSARY, CONTRIBUTING, and install-sources with dual-anchor verification and /beat retirement', () => {
+  const compatSkill = read('.agents/skills/dsh-compatibility/SKILL.md')
+  for (const token of [
+    '^0.3.0-rc.1 || ^0.4.0-rc.1',
+    '0.3.0-rc.5',
+    '0.4.0-rc.1',
+    '0.2.2-rc.5,0.5.0',
+    '0.4.1-rc.1',
+    '0.4.0-rc.1.preview',
+    'scripts/typecheck-dual-sdk.ts --dsh04-sdk',
+    '0033-dsh-host-admission-and-adapters.md',
+  ]) {
+    expect(compatSkill, `dsh-compatibility skill missing ${token}`).toContain(token)
+  }
+  expect(compatSkill).not.toContain('0.2.2-rc.5,0.4.0-rc.1')
+
+  const integrationSkill = read('.agents/skills/dsh-integration-test/SKILL.md')
+  for (const token of [
+    '^0.3.0-rc.1 || ^0.4.0-rc.1',
+    '0.3.0-rc.5',
+    '0.4.0-rc.1',
+    '12 GUI reports',
+    '12 Linux non-GUI profile rows',
+    '24 install-source checks',
+    '0.2.2-rc.5,0.5.0',
+    'tests/integration/dual-anchor/run.ts',
+  ]) {
+    expect(integrationSkill, `dsh-integration-test skill missing ${token}`).toContain(token)
+  }
+  expect(integrationSkill).not.toContain('0.2.2-rc.5,0.4.0-rc.1')
+  expect(integrationSkill).not.toContain('verified as a deprecated alias')
+
+  const releaseSkill = read('.agents/skills/release/SKILL.md')
+  for (const token of [
+    '^0.3.0-rc.1 || ^0.4.0-rc.1',
+    '0.3.0-rc.5',
+    '0.4.0-rc.1',
+    '0.2.2-rc.5,0.5.0',
+    '0.4.1-rc.1',
+    '0.4.0-rc.1.preview',
+    '12 GUI reports',
+    '12 non-GUI profile rows',
+    '24 source',
+    'scripts/typecheck-dual-sdk.ts --dsh04-sdk',
+  ]) {
+    expect(releaseSkill, `release skill missing ${token}`).toContain(token)
+  }
+  expect(releaseSkill).not.toContain('0.2.2-rc.5,0.4.0-rc.1')
+  expect(releaseSkill).not.toContain('1-anchor')
+  expect(releaseSkill).not.toContain('all 6 GUI reports')
+
+  const projectDocsSkill = read('.agents/skills/project-docs/SKILL.md')
+  for (const token of [
+    'Declared Compatibility Range',
+    'Runtime Compatibility',
+    'Verified Host Matrix',
+    '0.3',
+    '0.4',
+    '/beat',
+  ]) {
+    expect(projectDocsSkill, `project-docs skill missing ${token}`).toContain(token)
+  }
+
+  const agents = read('AGENTS.md')
+  expect(agents).toContain('0035-swarm-activation-and-session-history.md')
+  expect(agents).toContain('0033-dsh-host-admission-and-adapters.md')
+  expect(agents).not.toContain('for `/swarmit` and the deprecated `/beat` alias')
+
+  const glossary = read('GLOSSARY.md')
+  expect(glossary).not.toContain('planned retirement of the `/beat` alias')
+  expect(glossary).toContain('retirement of the `/beat` alias')
+
+  const contributing = read('CONTRIBUTING.md')
+  expect(contributing).toContain('0035-swarm-activation-and-session-history.md')
+  expect(contributing).toContain('12 GUI runs')
+  expect(contributing).toContain('0.5.0')
+  expect(contributing).not.toContain('`0.2.2-rc.5` and `0.4.0-rc.1` negative checks')
+
+  const protocolSkill = read('.agents/skills/swarm-protocol/SKILL.md')
+  expect(protocolSkill).not.toContain('remains a deprecated compatibility alias')
+  expect(protocolSkill).toContain('0035-swarm-activation-and-session-history.md')
+
+  const uiSkill = read('.agents/skills/swarm-ui/SKILL.md')
+  expect(uiSkill).not.toContain('and deprecated `/beat`')
+
+  const installSources = read('docs/agents/install-sources.md')
+  expect(installSources).toContain('0.3.0-rc.5')
+  expect(installSources).toContain('0.4.0-rc.1')
+})
+
 it('keeps relative links valid in contributor and release guides', () => {
   const contributorDocs = [
     'AGENTS.md',
@@ -238,6 +453,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/releases.md',
     'docs/releases.zh.md',
     'docs/profile-matrix.md',
+    'docs/specs/dsh-0-3-0-4-compatibility.md',
     'docs/specs/protocol-calibration-285mb.md',
     'docs/specs/reel-stage-ux.md',
     'docs/specs/resilient-board-stream.md',
@@ -256,6 +472,9 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md',
     'docs/adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md',
     'docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md',
+    'docs/adr/0033-dsh-host-admission-and-adapters.md',
+    'docs/adr/0034-swarmbeat-storage-migration.md',
+    'docs/adr/0035-swarm-activation-and-session-history.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -289,6 +508,55 @@ it('marks ADR-0022 and protocol-calibration-285mb implemented and records the wo
   expect(explicitForksSpec).toMatch(/share.*branch|branch.*share/)
   expect(explicitForksSpec).toMatch(/atomic rollback/i)
   expect(explicitForksSpec).toContain('workspace: "inherit"')
+})
+
+it('marks dsh-0-3-0-4-compatibility spec and ADRs 0033-0035 implemented with verified candidate evidence', () => {
+  const candidateRev = '978fbf6'
+  const candidateSha = 'bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4'
+
+  const compatSpec = read('docs/specs/dsh-0-3-0-4-compatibility.md')
+  expect(compatSpec).toContain('Implemented')
+  expect(compatSpec).not.toContain('implementation pending')
+  expect(compatSpec).not.toContain('Support remains pending until')
+  for (const token of [
+    candidateRev,
+    candidateSha,
+    '42235f1263a2',
+    'a27af8b2726e',
+    'bb6cdc38265d',
+    'darwin-arm64',
+    '33/33',
+    'candidate.yml',
+  ]) {
+    expect(compatSpec, `compat spec missing ${token}`).toContain(token)
+  }
+
+  for (const [adrPath, forbidden] of [
+    [
+      'docs/adr/0033-dsh-host-admission-and-adapters.md',
+      ['Accepted for implementation', 'Support for DSH 0.4 is pending'],
+    ],
+    [
+      'docs/adr/0034-swarmbeat-storage-migration.md',
+      ['Accepted for implementation', 'is planned.'],
+    ],
+    [
+      'docs/adr/0035-swarm-activation-and-session-history.md',
+      [
+        'Accepted for implementation',
+        'must ship on both supported Host lines before enabling 0.4',
+        'SwarmBeat currently calls',
+      ],
+    ],
+  ] as const) {
+    const content = read(adrPath)
+    expect(content, `${adrPath} should be marked Implemented`).toContain('Implemented')
+    expect(content, `${adrPath} should reference candidate rev`).toContain(candidateRev)
+    expect(content, `${adrPath} should reference candidate sha256`).toContain(candidateSha)
+    for (const stale of forbidden) {
+      expect(content, `${adrPath} retains pending wording: ${stale}`).not.toContain(stale)
+    }
+  }
 })
 
 it('documents variant, channels, and calibrated protocol behavior in both guides and detail pages', () => {

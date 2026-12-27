@@ -1,6 +1,6 @@
 # 0033. Load one DSH adapter from a single SwarmBeat bundle
 
-Accepted for implementation on 2026-12-27. Support for DSH 0.4 is pending the [compatibility specification's release checks](../specs/dsh-0-3-0-4-compatibility.md#release-gates).
+**Status: Implemented** (accepted 2026-12-27; verified locally on `darwin-arm64` with candidate `978fbf6`, archive SHA-256 `bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4`; see [Verified candidate evidence](../specs/dsh-0-3-0-4-compatibility.md#verified-candidate-evidence)). Linux and Windows cross-platform matrix runs execute via [`.github/workflows/candidate.yml`](../../.github/workflows/candidate.yml) prior to release publication.
 
 A DSH upgrade can keep the installed SwarmBeat archive. The 0.4 Agent API rejects the seeded creation call that 0.3 accepts, and its request middleware reports successful attempts as well as failures. Keep the single [Bundle](0001-dsh-single-bundle-deep-modules.md) and let the Host entry select one private Cordis plugin for the running release before it registers any swarm service.
 

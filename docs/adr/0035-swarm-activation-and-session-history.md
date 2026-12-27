@@ -1,8 +1,8 @@
 # 0035. Separate swarm activation, live Board state and session history
 
-Accepted for implementation on 2026-12-27. The [client transition](../specs/dsh-0-3-0-4-compatibility.md#activation-and-history) must ship on both supported Host lines before enabling 0.4.
+**Status: Implemented** (accepted 2026-12-27; verified across both DSH `0.3.0-rc.5` and `0.4.0-rc.1` locally on `darwin-arm64` with candidate `978fbf6`, archive SHA-256 `bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4`; see [Verified candidate evidence](../specs/dsh-0-3-0-4-compatibility.md#verified-candidate-evidence)).
 
-SwarmBeat currently calls [`appendPluginRecord`](../../src/host/projection.ts#L58) to update the session panel and record past turns. DSH [reserves this writer for its own experimental packages](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/core/session-store/README.md#L137-L144). Both the live display and the historical record must survive the writer's removal.
+SwarmBeat previously called `appendPluginRecord` in [src/host/projection.ts](../../src/host/projection.ts) to update the session panel and record past turns. DSH [reserves this writer for its own experimental packages](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/core/session-store/README.md#L137-L144). Both the live display and the historical record now operate without calling `appendPluginRecord`.
 
 ## Decision
 

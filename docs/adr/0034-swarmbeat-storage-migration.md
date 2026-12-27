@@ -1,6 +1,6 @@
 # 0034. Migrate SwarmBeat data by stored format and write ownership
 
-Accepted for implementation on 2026-12-27. The [migration procedure](../specs/dsh-0-3-0-4-compatibility.md#storage-and-recovery) is planned.
+**Status: Implemented** (accepted 2026-12-27; verified locally on `darwin-arm64` with candidate `978fbf6`, archive SHA-256 `bdc61825b1362af1ebf76cc8fa72ef051a800b7dadb4566c7d4f0cc757a1e8f4`, including JSONL, SQLite, legacy `v0.3.2`, Web, and source-built Desktop in-place `0.3 → 0.4` upgrades without reinstalling; see [Verified candidate evidence](../specs/dsh-0-3-0-4-compatibility.md#verified-candidate-evidence)).
 
 Changing the DSH release, installing a Bundle, and changing the representation of a Board can happen independently. A Host-only upgrade can skip package installation. An installation can also finish while [the old plugin is still running](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/boot/plugin-manager/src/index.ts#L1175-L1188). A package rollback does not restore a user's Boards.
 

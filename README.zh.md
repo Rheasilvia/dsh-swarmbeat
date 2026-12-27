@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
+> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 执行别名已退役，请改用 `/swarmit`。
 
 ## 版本新特性
 
@@ -99,18 +99,25 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 ## 选择 DSH 版本
 
-桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `^0.3.0-rc.1`，推荐从 `0.3.0-rc.5` 开始。
+桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。单个 SwarmBeat 安装包可同时运行于 DSH `0.3` 与 `0.4`，启动时自动选择对应的运行时适配器。
 
-| DSH          | Web  | 已测 Desktop 应用版本 | 查看工作者的位置          |
-| ------------ | ---- | --------------------- | ------------------------- |
-| `0.3.0-rc.5` | 通过 | 0.3.0-rc.5            | 会话面板 → 各成员的活动项 |
+- **声明兼容范围**：`^0.3.0-rc.1 || ^0.4.0-rc.1`。
+- **运行时兼容性**：DSH `0.3` 沿用 `^0.3.0-rc.1` 策略并加载 `0.3` 适配器；DSH `0.4` 仅对 `0.4.0-rc.N`（`N` 为正整数）与正式 `0.4.x` 激活 `0.4` 适配器。`0.4.1-rc.1`、`0.4.0-rc.1.preview` 等版本即使被安装器放行，在运行时仍保持未激活；版本缺失、格式异常或冲突时同样保持未激活。
+- **已验证宿主矩阵**（仅列出实测锚点构建）：
+
+| DSH          | 宿主提交       | Web（`darwin-arm64`） | Desktop（`darwin-arm64`） | 查看工作者的位置          |
+| ------------ | -------------- | --------------------- | ------------------------- | ------------------------- |
+| `0.3.0-rc.5` | `42235f1263a2` | 通过                  | 通过（源码构建）          | 会话面板 → 各成员的活动项 |
+| `0.4.0-rc.1` | `a27af8b2726e` | 通过                  | 通过（源码构建）          | 会话面板 → 各成员的活动项 |
 
 <details>
-<summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
+<summary>验证范围、0.3 → 0.4 原地升级与非 GUI 配置档案（12 组）</summary>
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+本地 macOS（`darwin-arm64`）使用同一份冻结候选包（`978fbf6`）和本机脚本化模型，在两个固定锚点（`0.3.0-rc.5` @ `42235f1263a2` 与 `0.4.0-rc.1` @ `a27af8b2726e`）上通过了 Web、源码构建 Electron Desktop、兼容性门禁、打包冒烟，以及 33 项真实双锚点加载器、Fork、执行边界与 `0.3 → 0.4` 原地升级测试。Linux（`linux-x64`）与 Windows（`win32-x64`）跨平台矩阵会在发布前于 GitHub Actions 通过 [`.github/workflows/candidate.yml`](.github/workflows/candidate.yml) 执行。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+**从 DSH `0.3` 原地升级至 `0.4`**：先完全退出 DSH `0.3`，保留已安装的 SwarmBeat 插件包和原有数据目录，无需重装即可直接启动 DSH `0.4`。仅升级 DSH 无需转换消息板格式：未完成的消息板会自动恢复、人工暂停状态得以保留，已完成的消息板保持原结束序号直到显式使用 `/swarmit` 重开。如需同时运行 `0.3` 与 `0.4`，必须为两个代际分配独立的 `DSH_HOME` 与独立的解析后消息板目录（仅区分配置档案名仍可能共享数据）。不支持用旧版本软件读取新版存储格式（格式降级）。
+
+`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 与 `0.4.0-rc.1` 通过本地 `darwin-arm64` 安装、核心加载和卸载检查（共 12 组非 GUI 检查；Linux x64 CI 矩阵由 `candidate.yml` 执行）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
 </details>
 
@@ -139,7 +146,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 
 ### CLI 安装（Web 与 Desktop）
 
-通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.5`）和 pnpm，重启时保持 `DSH_HOME` 一致。
+通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.5` 或 `@deepseek-ai/dsh@0.4.0-rc.1`）和 pnpm，重启时保持 `DSH_HOME` 一致。
 
 ```sh
 dsh --version
@@ -272,7 +279,7 @@ printf '%s\n' "$ARCHIVE"
 
 ## 排障与卸载
 
-- 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
+- 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。`/beat` 别名已从注册、执行、斜杠菜单与重开路径退役（请将脚本切换为 `/swarmit`；未注册的 `/beat` 文本会作为普通聊天发送）。已验证归属原根会话与消息板的历史 `/beat` 命令旁会显示非独占的**命令胶囊**，历史 `/agy-swarm` 展示路径保持保留；点击历史胶囊仅只读打开消息板，不会触发重开。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
 - 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.2`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
