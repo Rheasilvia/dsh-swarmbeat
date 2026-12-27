@@ -7,7 +7,7 @@ import type { Browser, Page } from 'playwright-core'
 import { z } from 'zod'
 import { SwarmModelsApiResponseSchema } from '@shared'
 import type { Provider } from './provider.ts'
-import { view } from './scenario.ts'
+import { handlePreviewNotice, view } from './scenario.ts'
 
 const PROVIDER_ID = 'deepseek-official'
 const MODEL_A = 'deepseek-flash'
@@ -308,9 +308,7 @@ export async function verifySettingsRuntime(
     viewport: { width: 1570, height: 920 },
   })
   root2Page.setDefaultTimeout(12500)
-  await root2Page.addLocatorHandler(view(root2Page).button('Continue'), async (notice) => {
-    await notice.click()
-  })
+  await handlePreviewNotice(root2Page)
   try {
     await root2Page.goto(launchUrl)
     await view(root2Page).button('Plugins').waitFor()

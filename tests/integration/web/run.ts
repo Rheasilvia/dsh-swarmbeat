@@ -18,7 +18,15 @@ import { reportError } from '../reports.ts'
 import { verifyFeedback } from './feedback.ts'
 import { listen } from './provider.ts'
 import { verifyRolesAndVerdicts } from './role-verdict.ts'
-import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
+import {
+  handlePreviewNotice,
+  history,
+  toggle,
+  uninstalled,
+  review,
+  startReview,
+  view,
+} from './scenario.ts'
 import { verifyBlankSettings, verifySettingsRuntime } from './settings.ts'
 
 const [cliArg, tarArg, outArg, revision, hostRevision] = process.argv.slice(2)
@@ -144,9 +152,7 @@ async function run() {
   const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 1570, height: 920 } })
   page = tab
   tab.setDefaultTimeout(12500)
-  await tab.addLocatorHandler(view(tab).button('Continue'), async (notice) => {
-    await notice.click()
-  })
+  await handlePreviewNotice(tab)
 
   const errors: string[] = []
   report['pageErrors'] = errors

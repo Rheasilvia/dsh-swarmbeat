@@ -55,6 +55,14 @@ function getArtifactButtons(container: HTMLElement): HTMLElement[] {
     .filter((button) => button.hasAttribute('data-artifact-id'))
 }
 
+function getSettingsControls() {
+  const settingsRegion = screen.getByRole('region', { name: 'Settings Popover' })
+  return {
+    presetSelect: screen.getByRole('combobox', { name: 'Settings State' }),
+    snapshotReadout: within(settingsRegion).getByRole('status'),
+  }
+}
+
 describe('SwarmPlaygroundWorkbench and playground preferences', () => {
   afterEach(() => {
     cleanup()
@@ -194,21 +202,12 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     pgStore.dispose()
   })
 
-  it('previews interactive Settings Popover across writable, read-only, unavailable, reset-to-base, and save-refusal states in en/zh and light/dark', async () => {
+  it('saves and resets settings and disables edits in read-only and unavailable previews', async () => {
     const user = userEvent.setup()
-    let theme: 'light' | 'dark' = 'light'
-    const onToggleTheme = () => {
-      theme = theme === 'light' ? 'dark' : 'light'
-    }
-
-    const rendered = render(
-      <SwarmPlaygroundWorkbench initialLocale="en" theme={theme} onToggleTheme={onToggleTheme} />,
-    )
+    const rendered = render(<SwarmPlaygroundWorkbench initialLocale="en" theme="light" />)
 
     const toggleButton = screen.getByRole('button', { name: 'Open Settings Popover' })
-    const presetSelect = screen.getByRole('combobox', { name: 'Settings State' })
-    const settingsRegion = screen.getByRole('region', { name: 'Settings Popover' })
-    const snapshotReadout = within(settingsRegion).getByRole('status')
+    const { presetSelect, snapshotReadout } = getSettingsControls()
     expect(snapshotReadout).toHaveTextContent('rev 1')
     expect(screen.queryByRole('dialog')).toBeNull()
 
@@ -259,6 +258,18 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(snapshotReadout).toHaveTextContent('rev 2')
     expect(snapshotReadout).toHaveTextContent('maxLiveWorkers=8')
     expect(snapshotReadout).toHaveTextContent('overrides=none')
+  })
+
+  it('previews settings save refusals and model catalog recovery across languages and themes', async () => {
+    const user = userEvent.setup()
+    let theme: 'light' | 'dark' = 'light'
+    const onToggleTheme = () => {
+      theme = theme === 'light' ? 'dark' : 'light'
+    }
+    const rendered = render(
+      <SwarmPlaygroundWorkbench initialLocale="en" theme={theme} onToggleTheme={onToggleTheme} />,
+    )
+    const { presetSelect, snapshotReadout } = getSettingsControls()
 
     await user.selectOptions(presetSelect, 'save-refusal')
     await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
