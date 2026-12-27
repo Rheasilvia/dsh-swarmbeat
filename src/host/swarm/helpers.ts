@@ -42,6 +42,7 @@ export function isQuotaError(error: unknown): boolean {
   if (record.status === 429) return true
   if (
     record.code === 'quota' ||
+    record.code === 'QUOTA' ||
     record.code === 'RATE_LIMIT' ||
     record.code === 'RESOURCE_EXHAUSTED'
   ) {

@@ -1,6 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Session, SessionId, SessionMessageProjection } from '@deepseek-ai/dsh-session'
+import type {
+  Session,
+  SessionEvent,
+  SessionHeader,
+  SessionHeaderMeta,
+  SessionId,
+  SessionLogOffset,
+  SessionMessageProjection,
+} from '@deepseek-ai/dsh-session'
 import {
   evaluateDshRuntimeSources,
   type DshRuntimeCompatibilityResult,
@@ -18,11 +26,17 @@ export interface DshPermissionPresetsService {
   readonly current?: (session: Session) => string | undefined
 }
 
+export interface DshSandboxResolvedPolicy {
+  readonly mode?: string
+  readonly workspaceRoot?: string
+  readonly additionalWritableRoots?: readonly string[]
+}
+
 export interface DshSandboxPolicyService {
   readonly overrideOf?: (session: Session) => string | undefined
   readonly resolve?: (request?: {
     readonly session?: Session
-  }) => { readonly mode?: string } | undefined
+  }) => DshSandboxResolvedPolicy | undefined
   readonly defaultMode?: string
   readonly registerWritableRoot?: (session: Session, directory: string) => () => void
 }
@@ -31,9 +45,66 @@ export interface DshApprovalService {
   readonly overrideOf?: (session: Session) => string | undefined
 }
 
+export interface DshWorkingDirectoryHost {
+  readonly id: string
+  readonly cwd: string
+}
+
 export interface DshWorkingDirectoryService {
   readonly get?: (session: Session) => string
-  readonly set?: (target: Agent, path: string) => Promise<string>
+  readonly set?: (
+    target: Agent,
+    path: string,
+    signal?: AbortSignal,
+    host?: DshWorkingDirectoryHost | null,
+  ) => Promise<string>
+  readonly host?: (session: Session) => DshWorkingDirectoryHost | undefined
+  readonly setHost?: (
+    target: Agent,
+    host: DshWorkingDirectoryHost | null,
+    signal?: AbortSignal,
+  ) => Promise<void>
+}
+
+export type DshAllowedExecHost =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }
+
+export interface DshExecHostPolicyService {
+  readonly localAlias?: string
+  readonly canSwitchHosts?: (session: Session) => boolean
+  readonly allowedHosts?: (session: Session) => readonly DshAllowedExecHost[]
+  readonly setAllowedHosts?: (session: Session, hosts: readonly DshAllowedExecHost[]) => void
+  readonly currentHost?: (session: Session) => DshAllowedExecHost
+  readonly setCurrentHost?: (
+    agent: Agent,
+    host: DshAllowedExecHost,
+    signal?: AbortSignal,
+  ) => Promise<void>
+}
+
+export interface DshWritableSessionData {
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffset
+  close(): Promise<void>
+}
+
+export interface DshSessionDataCreateOptions {
+  readonly seed?: readonly SessionEvent[]
+  readonly inheritedEventCount?: SessionLogOffset
+  readonly parentSource?: {
+    readonly sessionId: SessionId
+    readonly endSeq: SessionLogOffset
+  }
+  readonly signal?: AbortSignal
+}
+
+export interface DshSessionDataService {
+  readonly create?: (
+    id: SessionId,
+    meta?: SessionHeaderMeta,
+    options?: DshSessionDataCreateOptions,
+  ) => Promise<DshWritableSessionData>
 }
 
 export interface DshSessionsService {
@@ -118,8 +189,10 @@ export interface DshOptionalServiceMap {
   readonly agents: NonNullable<Context['agents']>
   readonly subagents: NonNullable<Context['subagents']>
   readonly sessions: DshSessionsService
+  readonly sessionData: DshSessionDataService
   readonly sessionPersistence: DshSessionPersistenceService
   readonly workingDirectory: DshWorkingDirectoryService
+  readonly execHostPolicy: DshExecHostPolicyService
   readonly llm: DshLlmService
   readonly subagentModelSelection: DshSubagentModelSelection
   readonly sandboxPolicy: DshSandboxPolicyService

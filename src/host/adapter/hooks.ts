@@ -157,7 +157,7 @@ export function wireDshAgentLifecycle(
           quotaHandledTurn = null
           return
         }
-        const alreadyHandled = reason.kind === 'error' && quotaHandledTurn === turn
+        const alreadyHandled = quotaHandledTurn === turn
         quotaHandledTurn = null
         if (reason.kind === 'error') {
           if (!alreadyHandled)
@@ -166,7 +166,7 @@ export function wireDshAgentLifecycle(
           return
         }
         const aborted = reason.kind === 'aborted' || reason.kind === 'interrupted'
-        if (aborted) runtime.onTurnAborted(memberName)
+        if (aborted && !alreadyHandled) runtime.onTurnAborted(memberName)
         runtime.onTurnEnd?.(memberName, turn, aborted)
       }
     }),
@@ -205,6 +205,16 @@ export function wireDshAgentLifecycle(
             signal,
           })
           if (!check.ok) {
+            if (typeof ctx.logger?.warn === 'function') {
+              ctx.logger.warn(`SwarmBeat boundary guard blocked @${memberName}: ${check.reason}`)
+            }
+            const member = runtime.resolveMember(memberName)
+            const blockedAfterFinish =
+              runtime.isFinished?.() === true &&
+              (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
+            if (!blockedAfterFinish) {
+              void runtime.onTurnError(memberName, new Error(check.reason)).catch(() => undefined)
+            }
             return { kind: 'reject', reason: check.reason } as PreStepDecision
           }
         }
@@ -284,6 +294,9 @@ export function wireDshAgentLifecycle(
           (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
         ) {
           return 'delegate'
+        }
+        if (turn !== undefined && quotaHandledTurn === turn) {
+          return 'handled'
         }
         quotaHandledTurn = turn ?? null
         await runtime.onTurnError(memberName, failure)

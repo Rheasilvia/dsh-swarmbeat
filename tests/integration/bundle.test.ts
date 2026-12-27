@@ -306,6 +306,7 @@ describe('built DSH bundles', () => {
     expect(readdirSync(resolve(process.cwd(), 'lib/providers')).sort()).toEqual([
       'dsh-03.js',
       'dsh-04.js',
+      'shared.js',
     ])
     const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
     expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
@@ -313,15 +314,33 @@ describe('built DSH bundles', () => {
 
     const indexSource = readFileSync(resolve(process.cwd(), 'lib/index.js'), 'utf8')
     const dsh03Source = readFileSync(resolve(process.cwd(), 'lib/providers/dsh-03.js'), 'utf8')
+    const dsh04Source = readFileSync(resolve(process.cwd(), 'lib/providers/dsh-04.js'), 'utf8')
+    const sharedProviderSource = readFileSync(
+      resolve(process.cwd(), 'lib/providers/shared.js'),
+      'utf8',
+    )
     expect(indexSource).toMatch(/import\(["'`]\.\/providers\/dsh-03\.js["'`]\)/)
     expect(indexSource).toMatch(/import\(["'`]\.\/providers\/dsh-04\.js["'`]\)/)
     expect(indexSource).not.toContain('agent/request-error')
+    expect(indexSource).not.toContain('agent/request-finish')
+    expect(indexSource).not.toContain('execHostPolicy')
     expect(dsh03Source).toContain('agent/request-error')
+    expect(dsh03Source).not.toContain('agent/request-finish')
+    expect(dsh03Source).not.toContain('execHostPolicy')
+    expect(dsh03Source).not.toContain('createFromData')
+    expect(dsh04Source).toContain('agent/request-finish')
+    expect(dsh04Source).toContain('execHostPolicy')
+    expect(dsh04Source).toContain('createFromData')
+    expect(dsh04Source).not.toContain('agent/request-error')
+    expect(sharedProviderSource).not.toContain('agent/request-error')
+    expect(sharedProviderSource).not.toContain('agent/request-finish')
+    expect(sharedProviderSource).not.toContain('execHostPolicy')
 
     for (const rel of [
       'lib/index.js',
       'lib/providers/dsh-03.js',
       'lib/providers/dsh-04.js',
+      'lib/providers/shared.js',
       'lib/tools.js',
       'lib/commands.js',
     ]) {
@@ -373,13 +392,48 @@ describe('built DSH bundles', () => {
         await unsupportedCtx.fiber.dispose()
 
         const ctx04 = new Context()
-        vi.spyOn(ctx04.logger, 'warn').mockImplementation(() => undefined)
         ctx04.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.0-rc.1' })
         await ctx04.plugin(loaded, { enabled: true, dataDir: join(stageRoot, 'd4') })
-        expect(ctx04.get('agySwarm') === undefined).toBe(true)
-        expect(ctx04.get('agySwarmMigration') === undefined).toBe(true)
+        expect(ctx04.get('agySwarm') !== undefined).toBe(true)
+        expect(ctx04.get('agySwarmMigration') !== undefined).toBe(true)
+        const runtime04 = ctx04.get('agySwarmRuntime') as
+          { readonly provider: { readonly line: string } } | undefined
+        expect(runtime04?.provider.line).toBe('0.4')
         expect(loadedLines).toEqual(['0.4'])
         await ctx04.fiber.dispose()
+
+        const stageFail04 = join(stageRoot, 'lib-fail-04')
+        cpSync(resolve(process.cwd(), 'lib'), stageFail04, { recursive: true })
+        loadedLines.length = 0
+        writeFileSync(
+          join(stageFail04, 'providers/dsh-04.js'),
+          `globalThis[${JSON.stringify(markerKey)}]('0.4-fail'); throw new Error('simulated 0.4 load failure');`,
+          'utf8',
+        )
+        writeFileSync(
+          join(stageFail04, 'providers/dsh-03.js'),
+          `globalThis[${JSON.stringify(markerKey)}]('0.3-unexpected'); export const createProviderPlugin = () => () => {};`,
+          'utf8',
+        )
+        const loadedFail04 = (await import(
+          `${pathToFileURL(join(stageFail04, 'index.js')).href}?case=fail04`
+        )) as {
+          readonly apply: (ctx: Context, config: unknown) => Promise<void>
+        }
+        const fail04Ctx = new Context()
+        const warnings04: string[] = []
+        vi.spyOn(fail04Ctx.logger, 'warn').mockImplementation((message: unknown) => {
+          warnings04.push(String(message))
+        })
+        fail04Ctx.provide('profileContext', { home: stageRoot, runtimeVersion: '0.4.0-rc.1' })
+        await fail04Ctx.plugin(loadedFail04, { enabled: true, dataDir: join(stageRoot, 'df4') })
+        expect(fail04Ctx.get('agySwarm') === undefined).toBe(true)
+        expect(fail04Ctx.get('agySwarmIo') === undefined).toBe(true)
+        expect(fail04Ctx.get('agySwarmMigration') === undefined).toBe(true)
+        expect(fail04Ctx.get('agySwarmRuntime') === undefined).toBe(true)
+        expect(loadedLines).toEqual(['0.4-fail'])
+        expect(warnings04.some((msg) => msg.includes('simulated 0.4 load failure'))).toBe(true)
+        await fail04Ctx.fiber.dispose()
 
         loadedLines.length = 0
         const ctx03 = new Context()
@@ -487,7 +541,8 @@ describe('built DSH bundles', () => {
     }> = [
       { path: 'lib/index.js', maxRawBytes: 398_000, maxGzipBytes: 124_000 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
-      { path: 'lib/providers/dsh-04.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
+      { path: 'lib/providers/dsh-04.js', maxRawBytes: 22_000, maxGzipBytes: 7_000 },
+      { path: 'lib/providers/shared.js', maxRawBytes: 12_000, maxGzipBytes: 4_000 },
       { path: 'lib/client.js', maxRawBytes: 515_000, maxGzipBytes: 144_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
@@ -620,6 +675,7 @@ describe('built DSH bundles', () => {
       'lib/index.js',
       'lib/providers/dsh-03.js',
       'lib/providers/dsh-04.js',
+      'lib/providers/shared.js',
       'lib/tools.js',
       'lib/commands.js',
     ]) {

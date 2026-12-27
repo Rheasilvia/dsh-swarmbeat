@@ -1,4 +1,4 @@
-import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
+import { provideDsh03Runtime, provideDsh04Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -41,15 +41,17 @@ import * as commandsEntry from '@host/commands'
 import * as hostEntry from '@host'
 import * as toolsEntry from '@host/tools'
 
-type DshHostVersion = '0.3.0-rc.1'
+type DshHostVersion = '0.3.0-rc.5' | '0.4.0-rc.1'
 
 interface DshHostProfile {
   readonly hostVersion: DshHostVersion
+  readonly line: '0.3' | '0.4'
   readonly validateParentSource: boolean
 }
 
 const DSH_HOST_PROFILES: readonly DshHostProfile[] = [
-  { hostVersion: '0.3.0-rc.1', validateParentSource: true },
+  { hostVersion: '0.3.0-rc.5', line: '0.3', validateParentSource: true },
+  { hostVersion: '0.4.0-rc.1', line: '0.4', validateParentSource: true },
 ]
 
 interface DualHostAgentHandle {
@@ -168,7 +170,11 @@ async function createDualHostHarness(
   wsDir: string,
   hooks: DualHostHarnessHooks = {},
 ) {
-  provideDsh03Runtime(ctx, profile.hostVersion)
+  if (profile.line === '0.4') {
+    provideDsh04Runtime(ctx, profile.hostVersion)
+  } else {
+    provideDsh03Runtime(ctx, profile.hostVersion)
+  }
   await ctx.plugin(SessionStore)
   const sessionStore = ctx.reflect.get('sessions') as SessionStore
 
@@ -296,16 +302,49 @@ async function createDualHostHarness(
     return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
   }
 
+  const readSessionCwd = (session: SessionInterface): string => {
+    const cwd = readLastSessionEventData(session, 'workspace-root/change')?.['cwd']
+    return typeof cwd === 'string' ? cwd : (session.header.cwd ?? wsDir)
+  }
+
+  const readSessionWdHost = (
+    session: SessionInterface,
+  ): { readonly id: string; readonly cwd: string } | undefined => {
+    const host = readLastSessionEventData(session, 'workspace-root/change')?.['host'] as
+      { readonly id?: unknown; readonly cwd?: unknown } | undefined
+    if (host !== undefined && typeof host.id === 'string' && typeof host.cwd === 'string') {
+      return { id: host.id, cwd: host.cwd }
+    }
+    return undefined
+  }
+
   ctx.provide('sandboxPolicy', {
-    ...(hooks.defaultSandboxMode !== undefined
+    ...(hooks.defaultSandboxMode !== undefined || profile.line === '0.4'
       ? {
-          defaultMode: hooks.defaultSandboxMode,
-          resolve: (request?: { readonly session?: SessionInterface }) => ({
-            mode:
-              (request?.session !== undefined
-                ? resolveSandboxOverride(request.session)
-                : undefined) ?? hooks.defaultSandboxMode!,
-          }),
+          defaultMode: hooks.defaultSandboxMode ?? 'workspace-write',
+          resolve: (request?: { readonly session?: SessionInterface }) => {
+            const session = request?.session
+            const mode =
+              (session !== undefined ? resolveSandboxOverride(session) : undefined) ??
+              hooks.defaultSandboxMode ??
+              'workspace-write'
+            const workspaceRoot = session !== undefined ? readSessionCwd(session) : wsDir
+            const additionalWritableRoots =
+              session === undefined
+                ? []
+                : writableRoots
+                    .filter((entry) => !entry.disposed && entry.sessionId === session.id)
+                    .map((entry) => entry.directory)
+            return {
+              mode,
+              ...(profile.line === '0.4'
+                ? {
+                    workspaceRoot,
+                    ...(additionalWritableRoots.length > 0 ? { additionalWritableRoots } : {}),
+                  }
+                : {}),
+            }
+          },
         }
       : {}),
     overrideOf: resolveSandboxOverride,
@@ -317,6 +356,37 @@ async function createDualHostHarness(
       }
     },
   })
+
+  if (profile.line === '0.4') {
+    const allowedHostsBySession = new Map<
+      string,
+      readonly (
+        | { readonly kind: 'local' }
+        | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }
+      )[]
+    >()
+    ctx.provide('execHostPolicy', {
+      currentHost: (session: SessionInterface) => {
+        const host = readSessionWdHost(session)
+        return host === undefined
+          ? { kind: 'local' }
+          : { kind: 'exec-host', id: host.id, cwd: host.cwd }
+      },
+      allowedHosts: (session: SessionInterface) =>
+        allowedHostsBySession.get(session.id) ?? [{ kind: 'local' }],
+      setAllowedHosts: (
+        session: SessionInterface,
+        hosts: readonly (
+          | { readonly kind: 'local' }
+          | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }
+        )[],
+      ) => {
+        allowedHostsBySession.set(session.id, [...hosts])
+      },
+      canSwitchHosts: (session: SessionInterface) =>
+        (allowedHostsBySession.get(session.id)?.length ?? 1) > 1,
+    })
+  }
 
   if (!hooks.omitApproval) {
     ctx.provide('approval', {
@@ -535,12 +605,29 @@ async function createDualHostHarness(
   ctx.provide('llm', mockLlm(hooks.onListProviders))
   const changeEvent = 'workspace-root/change'
   const workingDirectory = {
-    get: (session: SessionInterface) => {
-      const cwd = readLastSessionEventData(session, changeEvent)?.['cwd']
-      return typeof cwd === 'string' ? cwd : (session.header.cwd ?? wsDir)
-    },
-    set: async (agent: Agent, cwd: string) => {
-      if (workingDirectory.get(agent.session) !== cwd) agent.session.append(changeEvent, { cwd })
+    get: (session: SessionInterface) => readSessionCwd(session),
+    host: (session: SessionInterface) => readSessionWdHost(session),
+    set: async (
+      agent: Agent,
+      cwd: string,
+      _signal?: AbortSignal,
+      ...rest: [{ readonly id: string; readonly cwd: string } | null] | []
+    ) => {
+      const hasHost = rest.length > 0
+      const host = hasHost ? rest[0] : undefined
+      const current = readSessionCwd(agent.session)
+      const currentHost = readSessionWdHost(agent.session)
+      const moved = current !== cwd
+      const hostChanged =
+        hasHost &&
+        ((host === null && currentHost !== undefined) ||
+          (host !== null && (currentHost?.id !== host?.id || currentHost?.cwd !== host?.cwd)))
+      if (moved || hostChanged) {
+        agent.session.append(
+          changeEvent,
+          host === undefined || host === null ? { cwd } : { cwd, host },
+        )
+      }
       return cwd
     },
   }
@@ -568,152 +655,341 @@ async function createDualHostHarness(
     },
   })
 
-  ctx.provide('agents', {
-    get: (id: string) => agents.get(id)?.agent,
-    create: async (opts: CreateAgentOptions) => {
-      hooks.onAgentCreate?.(opts)
-      agentCreates.push({
-        sessionId: opts.sessionId,
-        meta: opts.meta,
-        ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
-        ...(opts.inheritedEventCount !== undefined
-          ? { inheritedEventCount: opts.inheritedEventCount }
-          : {}),
-        ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
+  const validateSeededParentSource = (
+    checkedEvents: readonly SessionEvent[],
+    inheritedEventCount: SessionLogOffset,
+    parentSource: CreateAgentOptions['parentSource'],
+  ) => {
+    if (parentSource === undefined) {
+      if (profile.line === '0.3') {
+        throw Object.assign(new Error('seeded session requires parentSource'), {
+          code: 'INVALID_BOUNDARY',
+          name: 'SessionForkError',
+        })
+      }
+      return
+    }
+    if (profile.line === '0.4' && Number(inheritedEventCount) !== Number(parentSource.endSeq)) {
+      throw Object.assign(
+        new Error(
+          `fork inherits ${String(inheritedEventCount)} events but shares ${String(parentSource.endSeq)} with its parent`,
+        ),
+        {
+          code: 'SESSION_FORK_INHERITED_COUNT_MISMATCH',
+          name: 'HarnessError',
+        },
+      )
+    }
+    const persistedParent = durableLogs.get(parentSource.sessionId)
+    const endSeq = Number(parentSource.endSeq)
+    if (persistedParent === undefined || persistedParent.events.length < endSeq) {
+      throw Object.assign(new Error('fork parent prefix not persisted'), {
+        code: 'SESSION_FORK_PREFIX_NOT_PERSISTED',
+        name: 'SessionForkError',
       })
-
-      const isSeeded = Boolean(opts.meta?.isSeeded)
-      if (isSeeded && opts.seed === undefined) {
-        throw new Error('seeded session requires an explicit constructor seed')
+    }
+    if (checkedEvents.length < endSeq) {
+      throw Object.assign(new Error('parentSource endSeq exceeds seed length'), {
+        code: 'INVALID_BOUNDARY',
+        name: 'SessionForkError',
+      })
+    }
+    for (let i = 0; i < endSeq; i += 1) {
+      if (JSON.stringify(checkedEvents[i]) !== JSON.stringify(persistedParent.events[i])) {
+        throw Object.assign(new Error(`seed mismatch with parent at seq ${String(i)}`), {
+          code: 'INVALID_BOUNDARY',
+          name: 'SessionForkError',
+        })
       }
+    }
+  }
 
-      const header = buildSessionHeader(opts.sessionId, opts.meta)
-      const checked = checkSessionLog(
-        opts.sessionId,
-        header,
-        opts.seed,
-        opts.inheritedEventCount,
-        'snapshot',
-      )
-      validateSessionLog(
-        checked.header,
-        checked.events,
-        checked.inheritedEventCount,
-        undefined,
-        sessionStore.messageProjections,
-      )
-
-      if (profile.validateParentSource && isSeeded) {
-        if (opts.parentSource === undefined) {
-          throw Object.assign(new Error('seeded session requires parentSource'), {
-            code: 'INVALID_BOUNDARY',
-            name: 'SessionForkError',
-          })
-        }
-        const persistedParent = durableLogs.get(opts.parentSource.sessionId)
-        const endSeq = Number(opts.parentSource.endSeq)
-        if (persistedParent === undefined || persistedParent.events.length < endSeq) {
-          throw Object.assign(new Error('fork parent prefix not persisted'), {
-            code: 'SESSION_FORK_PREFIX_NOT_PERSISTED',
-            name: 'SessionForkError',
-          })
-        }
-        if (checked.events.length < endSeq) {
-          throw Object.assign(new Error('parentSource endSeq exceeds seed length'), {
-            code: 'INVALID_BOUNDARY',
-            name: 'SessionForkError',
-          })
-        }
-        for (let i = 0; i < endSeq; i += 1) {
-          if (JSON.stringify(checked.events[i]) !== JSON.stringify(persistedParent.events[i])) {
-            throw Object.assign(new Error(`seed mismatch with parent at seq ${String(i)}`), {
-              code: 'INVALID_BOUNDARY',
-              name: 'SessionForkError',
-            })
-          }
+  const finalizeCreatedAgent = async (
+    sessionId: SessionId,
+    data: ReturnType<typeof createWritableSessionData>,
+    agentOptions: AgentOptions | undefined,
+    setup: CreateAgentOptions['setup'],
+    inboxSourceId: string | undefined,
+  ) => {
+    const session = sessionStore.prepare(data as never, { mode: 'create' })
+    const detachSession = sessionStore.enter(session)
+    sessionStore.announce(session)
+    const handle = buildAgentHandle(sessionId, agentOptions ?? {}, session, detachSession)
+    if (data.header.isSeeded && inboxSourceId !== undefined) {
+      const sourceHandle = agents.get(inboxSourceId)
+      if (sourceHandle !== undefined && sourceHandle.inboxQueue.length > 0) {
+        handle.inboxQueue.push(...sourceHandle.inboxQueue)
+      }
+    }
+    try {
+      await setup?.(handle.agent.ctx, handle.agent)
+      handle.clearedDuringSetup = handle.inboxClearCalls > 0 && handle.inboxQueue.length === 0
+      if (hooks.derivePermissionPresets) {
+        const ev = readLastSessionEventData(handle.agent.session, 'permission/preset')
+        if (ev?.['preset'] === 'auto') {
+          throw new Error('permission: cannot restore preset "auto" without its active integration')
         }
       }
-
-      const data = createWritableSessionData(
-        checked.header,
-        checked.events,
-        checked.inheritedEventCount,
-      )
-      const session = sessionStore.prepare(data as never, { mode: 'create' })
-      const detachSession = sessionStore.enter(session)
-      sessionStore.announce(session)
-
-      const handle = buildAgentHandle(
-        opts.sessionId,
-        opts.agentOptions ?? {},
-        session,
-        detachSession,
-      )
-      if (isSeeded && opts.parentSource !== undefined) {
-        const sourceHandle = agents.get(opts.parentSource.sessionId)
-        if (sourceHandle !== undefined && sourceHandle.inboxQueue.length > 0) {
-          handle.inboxQueue.push(...sourceHandle.inboxQueue)
-        }
+      if (
+        hooks.leakSubagentSandboxMode !== undefined &&
+        handle.agent.session.header.origin === 'subagent'
+      ) {
+        ;(handle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+          'sandbox/mode',
+          { mode: hooks.leakSubagentSandboxMode, source: 'user' },
+        )
       }
-      try {
-        await opts.setup?.(handle.agent.ctx, handle.agent)
-        handle.clearedDuringSetup = handle.inboxClearCalls > 0 && handle.inboxQueue.length === 0
-        if (hooks.derivePermissionPresets) {
-          const ev = readLastSessionEventData(handle.agent.session, 'permission/preset')
-          if (ev?.['preset'] === 'auto') {
-            throw new Error(
-              'permission: cannot restore preset "auto" without its active integration',
-            )
-          }
+      for (const fn of createdListeners) {
+        await fn({ agent: handle.agent, source: 'startup' })
+      }
+    } catch (error) {
+      handle.disposeSession()
+      throw error
+    }
+    return {
+      agent: handle.agent,
+      dispose: async () => {
+        handle.disposeSession()
+      },
+    }
+  }
+
+  if (profile.line === '0.4') {
+    const dataSourceMap = new WeakMap<object, string | undefined>()
+    ctx.provide('sessionData', {
+      create: async (
+        id: SessionId,
+        meta?: CreateAgentOptions['meta'],
+        createOpts?: {
+          readonly seed?: readonly SessionEvent[]
+          readonly inheritedEventCount?: SessionLogOffset
+          readonly parentSource?: CreateAgentOptions['parentSource']
+          readonly signal?: AbortSignal
+        },
+      ) => {
+        createOpts?.signal?.throwIfAborted()
+        const syntheticOpts = {
+          sessionId: id,
+          ...(meta !== undefined ? { meta } : {}),
+          ...(createOpts?.seed !== undefined ? { seed: createOpts.seed } : {}),
+          ...(createOpts?.inheritedEventCount !== undefined
+            ? { inheritedEventCount: createOpts.inheritedEventCount }
+            : {}),
+          ...(createOpts?.parentSource !== undefined
+            ? { parentSource: createOpts.parentSource }
+            : {}),
+        } as CreateAgentOptions
+        hooks.onAgentCreate?.(syntheticOpts)
+        agentCreates.push({
+          sessionId: id,
+          meta,
+          ...(createOpts?.seed !== undefined ? { seed: createOpts.seed } : {}),
+          ...(createOpts?.inheritedEventCount !== undefined
+            ? { inheritedEventCount: createOpts.inheritedEventCount }
+            : {}),
+          ...(createOpts?.parentSource !== undefined
+            ? { parentSource: createOpts.parentSource }
+            : {}),
+        })
+
+        const isSeeded = Boolean(meta?.isSeeded)
+        if (isSeeded && createOpts?.seed === undefined) {
+          throw new Error('seeded session requires an explicit constructor seed')
         }
-        if (
-          hooks.leakSubagentSandboxMode !== undefined &&
-          handle.agent.session.header.origin === 'subagent'
-        ) {
-          ;(handle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
-            'sandbox/mode',
-            { mode: hooks.leakSubagentSandboxMode, source: 'user' },
+        const header = buildSessionHeader(id, meta)
+        const checked = checkSessionLog(
+          id,
+          header,
+          createOpts?.seed,
+          createOpts?.inheritedEventCount,
+          'snapshot',
+        )
+        validateSessionLog(
+          checked.header,
+          checked.events,
+          checked.inheritedEventCount,
+          undefined,
+          sessionStore.messageProjections,
+        )
+        if (profile.validateParentSource && isSeeded) {
+          validateSeededParentSource(
+            checked.events,
+            checked.inheritedEventCount,
+            createOpts?.parentSource,
           )
         }
-        for (const fn of createdListeners) {
-          await fn({ agent: handle.agent, source: 'startup' })
+        const writable = createWritableSessionData(
+          checked.header,
+          checked.events,
+          checked.inheritedEventCount,
+        )
+        dataSourceMap.set(writable, createOpts?.parentSource?.sessionId ?? meta?.parentSession)
+        return writable
+      },
+    })
+
+    ctx.provide('agents', {
+      get: (id: string) => agents.get(id)?.agent,
+      create: async (opts: CreateAgentOptions) => {
+        if (
+          opts.meta?.isSeeded === true ||
+          opts.parentSource !== undefined ||
+          opts.inheritedEventCount !== undefined ||
+          (opts.seed !== undefined && opts.seed.length > 0)
+        ) {
+          throw Object.assign(
+            new Error(
+              'ctx.agents.create() starts an empty Session. Use ctx.agents.createFromData() to import or fork history.',
+            ),
+            { code: 'AGENT_INVALID_OPTIONS' },
+          )
         }
-      } catch (error) {
-        handle.disposeSession()
-        throw error
-      }
-      return {
-        agent: handle.agent,
-        dispose: async () => {
-          handle.disposeSession()
+        hooks.onAgentCreate?.(opts)
+        agentCreates.push({ sessionId: opts.sessionId, meta: opts.meta })
+        const header = buildSessionHeader(opts.sessionId, opts.meta)
+        const writable = createWritableSessionData(header, [], SessionLogOffset(0))
+        return finalizeCreatedAgent(
+          opts.sessionId,
+          writable,
+          opts.agentOptions,
+          opts.setup,
+          undefined,
+        )
+      },
+      createFromData: async (
+        data: ReturnType<typeof createWritableSessionData>,
+        opts?: {
+          readonly mode?: string
+          readonly agentOptions?: AgentOptions
+          readonly setup?: CreateAgentOptions['setup']
+          readonly signal?: AbortSignal
         },
-      }
-    },
-    resume: async (opts: {
-      readonly resumeSessionId: string
-      readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
-    }) => {
-      resumeCalls.push(opts.resumeSessionId)
-      const existing = agents.get(opts.resumeSessionId)
-      if (existing !== undefined) {
-        await opts.setup?.(existing.agent.ctx, existing.agent)
+      ) => {
+        if (opts?.mode === 'restore') {
+          await data.close()
+          throw Object.assign(
+            new Error("Replace mode: 'restore' with ctx.agents.resume({ resumeSessionId })."),
+            { code: 'AGENT_INVALID_OPTIONS' },
+          )
+        }
+        opts?.signal?.throwIfAborted()
+        try {
+          return await finalizeCreatedAgent(
+            data.header.id,
+            data,
+            opts?.agentOptions,
+            opts?.setup,
+            dataSourceMap.get(data),
+          )
+        } catch (error) {
+          await data.close().catch(() => undefined)
+          throw error
+        }
+      },
+      resume: async (opts: {
+        readonly resumeSessionId: string
+        readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+      }) => {
+        resumeCalls.push(opts.resumeSessionId)
+        const existing = agents.get(opts.resumeSessionId)
+        if (existing !== undefined) {
+          await opts.setup?.(existing.agent.ctx, existing.agent)
+          return {
+            agent: existing.agent,
+            dispose: async () => {
+              existing.disposeSession()
+            },
+          }
+        }
+        const fallback = spawnRootAgent(opts.resumeSessionId)
+        await opts.setup?.(fallback.agent.ctx, fallback.agent)
         return {
-          agent: existing.agent,
+          agent: fallback.agent,
           dispose: async () => {
-            existing.disposeSession()
+            fallback.disposeSession()
           },
         }
-      }
-      const fallback = spawnRootAgent(opts.resumeSessionId)
-      await opts.setup?.(fallback.agent.ctx, fallback.agent)
-      return {
-        agent: fallback.agent,
-        dispose: async () => {
-          fallback.disposeSession()
-        },
-      }
-    },
-  })
+      },
+    })
+  } else {
+    ctx.provide('agents', {
+      get: (id: string) => agents.get(id)?.agent,
+      create: async (opts: CreateAgentOptions) => {
+        hooks.onAgentCreate?.(opts)
+        agentCreates.push({
+          sessionId: opts.sessionId,
+          meta: opts.meta,
+          ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+          ...(opts.inheritedEventCount !== undefined
+            ? { inheritedEventCount: opts.inheritedEventCount }
+            : {}),
+          ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
+        })
+
+        const isSeeded = Boolean(opts.meta?.isSeeded)
+        if (isSeeded && opts.seed === undefined) {
+          throw new Error('seeded session requires an explicit constructor seed')
+        }
+
+        const header = buildSessionHeader(opts.sessionId, opts.meta)
+        const checked = checkSessionLog(
+          opts.sessionId,
+          header,
+          opts.seed,
+          opts.inheritedEventCount,
+          'snapshot',
+        )
+        validateSessionLog(
+          checked.header,
+          checked.events,
+          checked.inheritedEventCount,
+          undefined,
+          sessionStore.messageProjections,
+        )
+
+        if (profile.validateParentSource && isSeeded) {
+          validateSeededParentSource(checked.events, checked.inheritedEventCount, opts.parentSource)
+        }
+
+        const data = createWritableSessionData(
+          checked.header,
+          checked.events,
+          checked.inheritedEventCount,
+        )
+        return finalizeCreatedAgent(
+          opts.sessionId,
+          data,
+          opts.agentOptions,
+          opts.setup,
+          opts.parentSource?.sessionId,
+        )
+      },
+      resume: async (opts: {
+        readonly resumeSessionId: string
+        readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+      }) => {
+        resumeCalls.push(opts.resumeSessionId)
+        const existing = agents.get(opts.resumeSessionId)
+        if (existing !== undefined) {
+          await opts.setup?.(existing.agent.ctx, existing.agent)
+          return {
+            agent: existing.agent,
+            dispose: async () => {
+              existing.disposeSession()
+            },
+          }
+        }
+        const fallback = spawnRootAgent(opts.resumeSessionId)
+        await opts.setup?.(fallback.agent.ctx, fallback.agent)
+        return {
+          agent: fallback.agent,
+          dispose: async () => {
+            fallback.disposeSession()
+          },
+        }
+      },
+    })
+  }
 
   ctx.provide('subagents', {
     startActivation: async (spec: SubagentActivationSpec) => {
@@ -722,7 +998,7 @@ async function createDualHostHarness(
       const parentHeader = spec.parent.session.header
       const depth = (parentHeader.delegationDepth ?? 0) + 1
       const header = buildSessionHeader(id, {
-        cwd: spec.cwd ?? wsDir,
+        cwd: profile.line === '0.4' ? (parentHeader.cwd ?? wsDir) : (spec.cwd ?? wsDir),
         parentSession: spec.parent.id,
         isSeeded: false,
         origin: 'subagent',
@@ -733,6 +1009,9 @@ async function createDualHostHarness(
       const detachSession = sessionStore.enter(session)
       sessionStore.announce(session)
       const handle = buildAgentHandle(id, spec.agentOptions ?? {}, session, detachSession)
+      if (profile.line === '0.4' && spec.cwd !== undefined && spec.cwd !== header.cwd) {
+        session.append(changeEvent, { cwd: spec.cwd })
+      }
       const promptText = spec.prompt.map((part) => ('text' in part ? part.text : '')).join('\n')
       session.append(
         'user/message',
@@ -1428,13 +1707,19 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       harness.sessionStore.messageProjections,
     )
     if (profile.validateParentSource) {
-      expect(cancelCreate.parentSource).toEqual({
-        sessionId: alphaId,
-        endSeq: verbatimAbortPrefixLen,
-      })
-      expect(Number(cancelCreate.parentSource?.endSeq)).toBeLessThan(
-        Number(cancelCreate.inheritedEventCount),
-      )
+      if (profile.line === '0.4') {
+        expect(cancelCreate.parentSource).toBeUndefined()
+        expect(cancelCreate.meta?.isSeeded).toBe(true)
+        expect(Number(cancelCreate.inheritedEventCount)).toBeGreaterThan(verbatimAbortPrefixLen)
+      } else {
+        expect(cancelCreate.parentSource).toEqual({
+          sessionId: alphaId,
+          endSeq: verbatimAbortPrefixLen,
+        })
+        expect(Number(cancelCreate.parentSource?.endSeq)).toBeLessThan(
+          Number(cancelCreate.inheritedEventCount),
+        )
+      }
     }
     const cancelMsgs = cancelChild.agent.session.deriveMessages()
     expect(cancelMsgs.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'tool', 'tool'])
@@ -1514,10 +1799,16 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       harness.sessionStore.messageProjections,
     )
     if (profile.validateParentSource) {
-      expect(failCreate.parentSource).toEqual({
-        sessionId: rootHandle.agent.id,
-        endSeq: verbatimErrorPrefixLen,
-      })
+      if (profile.line === '0.4') {
+        expect(failCreate.parentSource).toBeUndefined()
+        expect(failCreate.meta?.isSeeded).toBe(true)
+        expect(Number(failCreate.inheritedEventCount)).toBeGreaterThan(verbatimErrorPrefixLen)
+      } else {
+        expect(failCreate.parentSource).toEqual({
+          sessionId: rootHandle.agent.id,
+          endSeq: verbatimErrorPrefixLen,
+        })
+      }
     }
     const failMsgs = failChild.agent.session.deriveMessages()
     expect(failMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'tool'])
@@ -2157,10 +2448,16 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       harness.sessionStore.messageProjections,
     )
     if (profile.validateParentSource) {
-      expect(killedAbortedCreate.parentSource).toEqual({
-        sessionId: 'sess-killed-aborted-int-t2',
-        endSeq: 5,
-      })
+      if (profile.line === '0.4') {
+        expect(killedAbortedCreate.parentSource).toBeUndefined()
+        expect(killedAbortedCreate.meta?.isSeeded).toBe(true)
+        expect(Number(killedAbortedCreate.inheritedEventCount)).toBeGreaterThan(5)
+      } else {
+        expect(killedAbortedCreate.parentSource).toEqual({
+          sessionId: 'sess-killed-aborted-int-t2',
+          endSeq: 5,
+        })
+      }
     }
     const killedAbortedMsgs = killedAbortedChild.agent.session.deriveMessages()
     expect(killedAbortedMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'tool'])
