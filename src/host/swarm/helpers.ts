@@ -123,7 +123,7 @@ export function hasTaskAssignmentThisRound(
 ): boolean {
   if (variant === 'sizing') return true
   const workers = board
-    .workers({ includeKilled: true })
+    .workers({ includeKilled: true, includeRetired: true })
     .filter(
       (member) =>
         getPublicRoleCapabilities(member).countsAsTaskWorker && member.conversation_id !== null,
@@ -137,6 +137,7 @@ export function hasTaskAssignmentThisRound(
         post.agent === 'coordinator' &&
         workers.some(
           (member) =>
+            (!member.retired || post.seq <= (member.retired_seq ?? 0)) &&
             (!board.isUnread(post.seq, member.name, member.last_read_seq) ||
               (Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
                 (!board.hasDeferredRead(post.seq, member.name) ||

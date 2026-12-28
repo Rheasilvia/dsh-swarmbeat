@@ -155,7 +155,8 @@ export class MemberControl {
     brief: string | undefined,
   ): Promise<MemberControlResult> {
     const { manual_pause: pause, name } = member
-    if (!pause) throw new Error('This member has no manual pause to resume.')
+    if (!pause)
+      throw new Error(`There's no manual pause. Send work via post_message to:["@${name}"].`)
     this.#requireCurrent(member, pause)
     const stopped = await this.adapter.isMemberStopped?.(member, pause)
     this.#requireCurrent(member, pause)

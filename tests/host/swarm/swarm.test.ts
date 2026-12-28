@@ -1348,7 +1348,7 @@ describe('swarm package', () => {
       const head = orchestrator.board.head
       await expect(
         orchestrator.executeTool('coordinator', 'post_message', { to: [], text }),
-      ).rejects.toThrow(/Conflicting .*done.*empty to/i)
+      ).rejects.toThrow(/Conflicting .*done.*empty to.*keep \[done\].*remove @mentions/i)
       expect(orchestrator.board.head).toBe(head)
       const res = await orchestrator.executeTool('coordinator', 'post_message', {
         to: [selector],
@@ -1361,6 +1361,8 @@ describe('swarm package', () => {
 
     for (const [selector, error] of [
       ['@nobody', /unknown recipient.*@nobody/i],
+      ['@lead', /unknown recipient.*@lead.*\["@coordinator"\]/i],
+      ['coordinator', /unknown recipient.*\["@coordinator"\]/i],
       ['@#old', /archived channel.*@#old/i],
       ['@#main', /@all.*@#main/],
       ['@<name>', /invalid|unknown/i],

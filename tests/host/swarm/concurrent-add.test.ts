@@ -41,7 +41,10 @@ it('grants the last worker slot to only one concurrent caller', async () => {
 
   const results = await Promise.all([add('alpha', 'left'), add('coordinator', 'right')])
   expect(results.filter((result) => result['ok'])).toHaveLength(1)
-  expect(results).toContainEqual(expect.objectContaining({ ok: false, code: 'quota_exceeded' }))
+  const rejected = results.find((result) => !result['ok'])
+  expect(rejected).toMatchObject({ ok: false, code: 'quota_exceeded' })
+  expect(rejected?.['reason']).toMatch(/limit 2.*reuse.*retire.*handoff/i)
+  expect(rejected?.['reason']).not.toMatch(/\bkill\b/i)
   expect(swarm.board.liveWorkerCount()).toBe(2)
   expect(swarm.board.head).toBe(2)
 })

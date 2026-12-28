@@ -123,7 +123,7 @@ export async function executeBoardPost(
     throw new Error('to is required. Use [] for a board-only post or ["@name"] to address someone.')
   if (hasMention)
     throw new Error(
-      'Conflicting [done] with an empty to and mentions. Use a plain [done] to finish, or set to explicitly.',
+      'Conflicting [done] with empty to. To finish, keep [done] and remove @mentions. Otherwise set to.',
     )
   if (!deps.channelsEnabled && (input.channel != null || to?.some((s) => s.startsWith('@#'))))
     throw new Error('channels are disabled: post_message does not accept channel or @# recipients')

@@ -105,6 +105,46 @@ afterEach(() => {
 })
 
 describe('Ticket 10 graceful member retirement', () => {
+  it('preserves delegation after the last worker retires without crediting a later round', async () => {
+    const { swarm, deliveries } = makeHarness()
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'writer',
+        brief: 'Write the answer',
+      })
+      swarm.onTurnStart('coordinator')
+      await swarm.executeTool('writer', 'read_board', { since: 0 })
+      await swarm.executeTool('writer', 'post_message', {
+        to: ['@coordinator'],
+        text: 'Wrote and checked the answer',
+      })
+      swarm.board.transitionMember('writer', {
+        type: 'park',
+        since: swarm.board.head,
+        mentionsOnly: true,
+      })
+      await swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'writer' })
+      const before = deliveries.filter((d) => d.member === 'writer').length
+      const closeRound = () =>
+        swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] Answer verified' })
+      await closeRound()
+      expect(swarm.board.finished).toBe(true)
+
+      await swarm.reopen()
+      await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@writer'],
+        text: 'Check again',
+      })
+      await expect(closeRound()).rejects.toThrow(/Delegate this round/)
+      expect(swarm.board.finished).toBe(false)
+      expect(swarm.board.member('writer')?.retired).toBe(true)
+      expect(deliveries.filter((d) => d.member === 'writer')).toHaveLength(before)
+    } finally {
+      swarm.close()
+    }
+  })
+
   it('rejects unsafe retire attempts without releasing quota, setting retired, or deleting files', async () => {
     let allowStop = false
     const { swarm, root } = makeHarness({

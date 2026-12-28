@@ -220,6 +220,16 @@ function controlled() {
   return { ...fixture, host, instruction, control, interrupt, resume, delivery }
 }
 
+it('explains how to assign work to an unpaused owner without sending anything on resume', async () => {
+  const { board, control, resume, delivery } = controlled()
+  board.transitionMember('head', { type: 'park', since: board.head, mentionsOnly: true })
+  const before = board.head
+  await expect(control(resume)).rejects.toThrow(/no manual pause.*post_message.*\["@head"\]/i)
+  expect(board.head).toBe(before)
+  expect(delivery).not.toHaveBeenCalled()
+  expect(board.member('head')?.status).toBe('waiting')
+})
+
 it('requires an admitted coordinator instruction tied to the same task and ignores board text', async () => {
   const { swarm, board, host, instruction, control, interrupt } = controlled()
   await board.append({ agent: 'arm', to: ['@head'], text: '@head ' + instruction })

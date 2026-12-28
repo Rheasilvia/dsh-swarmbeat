@@ -50,7 +50,7 @@ function expand(state: RouteState, author: string, selectors: readonly string[])
       add(selector.slice(1))
     } else {
       throw new Error(
-        `Invalid or unknown recipient in to: ${JSON.stringify(selector)}. Use "@name", "group:name", "@#channel" or "@all".`,
+        `Invalid or unknown recipient in to: ${JSON.stringify(selector)}. Use ["@name"], e.g. ["@coordinator"].`,
       )
     }
   }

@@ -235,7 +235,7 @@ export function validateBoardPreflight(
   if (maxLiveWorkers > 0 && liveWorkerCount + requests.length > maxLiveWorkers) {
     return createAddFailure(
       'quota_exceeded',
-      `cannot add ${String(requests.length)} worker(s): swarm already has ${String(liveWorkerCount)} live or reserved worker(s) (limit ${String(maxLiveWorkers)}); kill a finished worker to free a slot`,
+      `Cannot add ${String(requests.length)}. ${String(liveWorkerCount)} live or reserved (limit ${String(maxLiveWorkers)}). Reuse workers or add fewer. Coordinator can retire idle ones after handoff.`,
     )
   }
   return {
