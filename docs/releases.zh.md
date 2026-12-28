@@ -6,6 +6,16 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.4
+
+[GitHub Release `v0.3.4`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4)
+
+- **按收件人核对投递。** 看板在发送时记录目标，回执区分唤醒尝试、宿主接收和已读。暂停或改派后，宿主会重新检查待投递消息。手动暂停的成员需要显式恢复。见 [ADR-0036](adr/0036-explicit-board-delivery.md)。
+- **交接前保留私有工作。** 每份私有副本都有独立标识。新建副本时需指定输入路径，释放前需核对目标目录中的改动和删除。Stage 按来源工作区区分同名文件。见 [ADR-0037](adr/0037-private-workspace-ownership.md)。
+- **核验最新交付。** 独立评审任务为执行者和核验者保留容量。负责人正式提交证据后，由指定核验者评审。改派会使原提交失效。验收通过后，协调者决定何时关板。见 [ADR-0039](adr/0039-independent-review.md)。
+- **减少无效监控请求。** 被动模式只在内存中记录诊断。主动模式对未变化的阻塞事件最多调度一次独立 Monitor。宿主在投递告警前重新检查任务，取消过期唤醒。见 [ADR-0040](adr/0040-monitor-decisions.md)。
+- **两代 DSH 共用一个安装包。** 0.3 和 0.4 适配器分别使用各自的 SDK 做类型检查，共享投递、评审与工作区规则。宿主支持范围保持不变。见 [ADR-0041](adr/0041-dsh-adapter-contracts.md)。
+
 ## v0.3.3
 
 [GitHub Release `v0.3.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3)

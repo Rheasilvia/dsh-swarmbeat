@@ -6,6 +6,16 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.4
+
+[GitHub Release `v0.3.4`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4)
+
+- **Check delivery by recipient.** The Board records the targets chosen at send time. A receipt distinguishes a wake attempt, admission and a read. The host rechecks pending deliveries after a pause or reassignment. Only an explicit resume can restart a manually paused member. See [ADR-0036](adr/0036-explicit-board-delivery.md).
+- **Keep private work until handoff.** Each private copy has its own identity. Specify the input paths for a new copy. Before releasing it, reconcile changed files and deletions with the destination. Stage uses the source workspace to distinguish files with the same name. See [ADR-0037](adr/0037-private-workspace-ownership.md).
+- **Verify the latest work.** Independent tasks reserve capacity for both roles. The owner submits evidence to the assigned Verifier. Changing the assignment invalidates that submission. The Coordinator decides when to close the board after acceptance. See [ADR-0039](adr/0039-independent-review.md).
+- **Spend fewer turns on monitoring.** Passive mode reports diagnostics in memory. Active mode can call a separate Monitor once per unchanged incident. The host checks the work again before delivering an alert and drops stale wakeups. See [ADR-0040](adr/0040-monitor-decisions.md).
+- **Use the same package on DSH 0.3 and 0.4.** Each adapter is checked against its own SDK. Both share delivery, review and workspace rules. The supported host range is unchanged. See [ADR-0041](adr/0041-dsh-adapter-contracts.md).
+
 ## v0.3.3
 
 [GitHub Release `v0.3.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3)
