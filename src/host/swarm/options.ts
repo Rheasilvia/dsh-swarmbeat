@@ -59,8 +59,7 @@ export function buildMemberPromptAssembly(params: {
       : isWorkerOrVerifier && target.name !== 'coordinator'
         ? board.homeChannelOf(target.name)
         : undefined
-  const resolvedMonitorMode =
-    board.monitorModeExplicit && board.monitorMode !== undefined ? board.monitorMode : undefined
+  const resolvedMonitorMode = board.monitorMode
   const assembled = assembleSystemPrompt({
     role: target.role,
     ...(target.duty !== undefined ? { duty: target.duty } : {}),

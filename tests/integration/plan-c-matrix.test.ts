@@ -77,7 +77,7 @@ describe('Plan C V1-V10 integration matrix', () => {
       const reader = new Board({ dir: dirA, swarmId: 'a', readOnly: true })
       reader.close()
       sibling.addMember({ name: 'coordinator', role: 'coordinator' })
-      const posted = await sibling.append({ agent: 'coordinator', text: 'healthy sibling' })
+      const posted = await sibling.append({ to: [], agent: 'coordinator', text: 'healthy sibling' })
       expect(posted.seq).toBe(1)
     } finally {
       b1.close()
@@ -95,7 +95,7 @@ describe('Plan C V1-V10 integration matrix', () => {
     const tornDir = join(root, 'torn')
     const tornSetup = new Board({ dir: tornDir, swarmId: 't', workspaceRoot: root })
     tornSetup.addMember({ name: 'coordinator', role: 'coordinator' })
-    await tornSetup.append({ agent: 'coordinator', text: 'first' })
+    await tornSetup.append({ to: [], agent: 'coordinator', text: 'first' })
     tornSetup.close()
     writeFileSync(
       join(tornDir, 'board.jsonl'),
@@ -125,10 +125,19 @@ describe('Plan C V1-V10 integration matrix', () => {
       })
       swarm.board.transitionMember('beta', { type: 'start_turn' })
 
+      const head = swarm.board.head
+      await expect(
+        swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha', '@ghost'],
+          text: 'Invalid destination',
+        }),
+      ).rejects.toThrow(/ghost|unknown/i)
+      expect(swarm.board.head).toBe(head)
       const results = await Promise.all(
         Array.from({ length: 8 }, () =>
           swarm.executeTool('coordinator', 'post_message', {
-            text: '@alpha @beta @ghost sync check',
+            to: ['@alpha', '@beta'],
+            text: 'Sync check for @ghost',
             request_id: 'req-v2-1',
           }),
         ),
@@ -139,7 +148,8 @@ describe('Plan C V1-V10 integration matrix', () => {
 
       const onlySeq = results[0]!.seq
       const detail = swarm.board.deliveryDetail(onlySeq)
-      expect(detail.unresolved).toContain('ghost')
+      expect(detail.unresolved).toEqual([])
+      expect(detail.recipients).toHaveLength(2)
       expect(detail.recipients.some((r) => r.recipient === 'alpha')).toBe(true)
       expect(detail.recipients.some((r) => r.recipient === 'beta')).toBe(true)
 
@@ -357,7 +367,11 @@ describe('Plan C V1-V10 integration matrix', () => {
         task_id: 't-fileless',
         reviewer_id: 'api-reviewer',
       })
-      const fPost = await swarm.board.append({ agent: 'author', text: 'verbal verification note' })
+      const fPost = await swarm.board.append({
+        to: [],
+        agent: 'author',
+        text: 'verbal verification note',
+      })
       const fSub = (await callTask(swarm, 'author', 'submit', {
         task_id: 't-fileless',
         evidence: [{ seq: fPost.seq, label: 'verbal verification note' }],
@@ -397,7 +411,8 @@ describe('Plan C V1-V10 integration matrix', () => {
       const sid = member.dsh_session_id ?? member.conversation_id!
       expect(inspectPersistedSwarmMemberBySession(dir, sid)?.retired).toBe(true)
       const post = await swarm.executeTool('coordinator', 'post_message', {
-        text: '@w1 @all wake check',
+        to: ['@w1', '@all'],
+        text: 'Wake check',
       })
       expect(
         swarm.board.deliveryDetail(post.seq).recipients.find((r) => r.recipient === 'w1'),
@@ -482,7 +497,10 @@ describe('Plan C V1-V10 integration matrix', () => {
       swarm.onTurnStart('coordinator')
       await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'off' })
       await expect(
-        swarm.executeTool('team-watch', 'post_message', { text: '@coordinator [stall] old' }),
+        swarm.executeTool('team-watch', 'post_message', {
+          to: ['@coordinator'],
+          text: '@coordinator [stall] old',
+        }),
       ).rejects.toThrow(/monitor|active/i)
       await swarm.executeTool('coordinator', 'swarm', {
         action: 'monitor',

@@ -1,20 +1,18 @@
 ---
 name: swarm-worker-ops
-description: Load before spawning helper workers, using share/branch isolated workspaces, recovering from [quota] pauses, or routing across board channels.
+description: Helpers, workspaces, forks, quota and channels.
 ---
 
 # Worker Operations Playbook
 
-## Helper Workers
+Only the coordinator assigns tasks. Reuse waiting helpers by direct request. Broadcasts never restore stopped members. Escalate suppressed requests. Read truncated posts before parking.
 
-Spawn helpers only for independent work; only `@coordinator` creates/assigns `swarm_task`.
+Start independent helpers cold with separate paths, checks and reporting duties. Use `fork` only for essential ended-turn history. Give a new name. Readable killed sources work. The open turn is excluded. A fork inherits private changes and Git index unless given a fresh workspace.
 
-- Check `swarm{action:"status"}` and reuse `waiting` helpers via `@name`.
-- Start independent helpers cold (omit `fork`) with disjoint paths, constraints, and checks; instruct them to report blockers and `[done]` to your actual `@name`. Use `fork` only for essential ended-turn evidence (excludes open turn; readable `killed` sources work; new name required).
-- Use `workspace:"share"` only for overlapping locked builds/VCS (fall back immediately to disjoint files on `inherit` if unsupported). Integrate and verify helper results before `kill` (push only if asked). You may `kill` or switch `model` only for helpers you added or yourself; killing a parent leaves helpers active.
+Use `inherit` for disjoint edits, `share` for selected disk inputs and `branch` for Git worktrees. Preserve isolation on failure. Report exclusions. Integrate and verify changes including deletions before `kill`. Report retained copies. Only control yourself and helpers you added.
 
-## Workspaces, Quota & Channels
+For `quota_exceeded` shrink the batch. On `partial_failure` keep started workers and retry missing ones. For `[quota]` check `swarm{action:"models"}` and switch model using provider and full ID. Preserve history.
 
-- On `quota_exceeded`, reuse an existing helper or shrink the batch; on `partial_failure`, keep `started` helpers and retry missing items.
-- On `[quota]` pause, check `swarm{action:"models"}` (copy `provider` + full `id`) and switch via `swarm{action:"model", name?, provider?, model?}` to preserve history (never `kill`+re-`add`; wake by `@name` after recovery).
-- In multi-channel swarms, everyone sees `main` plus subscribed channels (`swarm{action:"channel"}`): post area work to your home channel and cross-area asks/results to `channel:"main"`. `@name`/`@all` cross channels and `@#channel` wakes subscribers.
+## Swarm Channels
+
+Manage subscriptions with `swarm{action:"channel"}`. Use your home channel for local work and `main` for shared decisions. Direct requests cross channels.

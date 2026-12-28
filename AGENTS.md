@@ -10,7 +10,7 @@ Use `dev/<topic>` for development and specifications, `fix/<topic>` for bug fixe
 
 ### Swarm protocol
 
-Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery, stalls and lifecycle regressions (and read-only live session triage). Follow [ADR-0035](docs/adr/0035-swarm-activation-and-session-history.md) for `/swarmit`, `/beat` alias retirement, command-event live refresh, and historical Turn indexing, [ADR-0033](docs/adr/0033-dsh-host-admission-and-adapters.md) for DSH `0.3`/`0.4` host admission and isolated providers, and [ADR-0034](docs/adr/0034-swarmbeat-storage-migration.md) for format-driven storage migration. The older commands in ADR-0005, ADR-0006, ADR-0013, ADR-0015, and ADR-0023 describe historical sessions.
+Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery, stalls and lifecycle regressions (and read-only live session triage). Follow [ADR-0035](docs/adr/0035-swarm-activation-and-session-history.md) for `/swarmit`, `/beat` alias retirement, command-event live refresh, and historical Turn indexing, [ADR-0033](docs/adr/0033-dsh-host-admission-and-adapters.md) for DSH `0.3`/`0.4` host admission and isolated providers, and [ADR-0034](docs/adr/0034-swarmbeat-storage-migration.md) for format-driven storage migration. Follow [ADR-0036](docs/adr/0036-explicit-board-delivery.md) for explicit delivery and wake eligibility and [ADR-0037](docs/adr/0037-private-workspace-ownership.md) for private roots, handoff and release. The older commands in ADR-0005, ADR-0006, ADR-0013, ADR-0015, and ADR-0023 describe historical sessions.
 
 ### Release and integration
 
@@ -27,6 +27,16 @@ Default five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+## Model context
+
+Prefer the smallest surface that solves the problem. Follow [ADR-0038](docs/adr/0038-model-context-budget.md).
+
+1. Start with the tool schema. Put parameters, required fields and concise usage there. Enforce constraints in the host and return actionable errors. Keep tool definitions scoped to the role.
+2. Put occasional workflows, examples and recovery procedures in an on-demand role skill. Check the fallback when a host cannot load skills.
+3. Change the system prompt last. Reserve it for an essential role boundary or decision needed on every turn. Keep variable evidence in tool results or one-time assignments. Avoid repeating arguments, tool descriptions or skill content in the prompt.
+
+Treat every increase as a design change. Record the failed behavior, why a schema or skill cannot fix it, the affected roles and before/after counts. Remove redundant text first. Keep both the static prefix and the full request small. An increase needs explicit justification and review, even under a size ceiling. Never raise a ceiling just to pass CI. Run the role, prompt and schema tests under `tests/host/agent` for all variants. Measure actual request payloads when changing what the model receives.
 
 ## Architecture & Module Boundaries
 

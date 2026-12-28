@@ -1,0 +1,8 @@
+[
+  { "requestId": "req-1", "tier": "free", "used": 80, "delta": 20 },
+  { "requestId": "req-2", "tier": "free", "used": 0, "delta": 25 },
+  { "requestId": "req-3", "tier": "pro", "used": 900, "delta": 100 },
+  { "requestId": "req-4", "tier": "pro", "used": 100, "delta": 200 },
+  { "requestId": "req-5", "tier": "enterprise", "used": 4600, "delta": 450 },
+  { "requestId": "req-6", "tier": "free", "used": 50, "delta": -5 }
+]

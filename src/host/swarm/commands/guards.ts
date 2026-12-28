@@ -6,7 +6,6 @@ import {
   isCoordinatorMember,
   isNarratorMember,
   normalizePromptSuggestionText,
-  parseMentions,
   type SwarmMemberRecord,
 } from '@shared'
 
@@ -27,36 +26,31 @@ export function buildCoordinatorIdleParkNote(board: Board, blocking = false): st
   }
   if (blocking) {
     const idle = liveWorkers.map((m) => `@${m.name}`).join(', ')
-    return `0 running task workers${idle ? ` (idle: ${idle})` : ''}; dispatch via @name or add, or post unaddressed [done].`
+    return `0 running task workers${idle ? ` (idle: ${idle})` : ''}; address a worker via post_message or add one, or post unaddressed [done].`
   }
   const narrators = members.filter((member) => !member.killed && isNarratorMember(member))
   const detail =
     narrators.length > 0
       ? `read-only ${narrators.map((m) => `@${m.name}`).join(', ')} cannot call post_message and will never wake you`
       : 'nobody in the swarm will wake you automatically'
-  return `Parked with 0 running task workers; ${detail}. Post unaddressed [done] if finished, @mention/add a worker for more work, or end your turn if waiting for the user.`
+  return `Parked with 0 running task workers; ${detail}. Post unaddressed [done] if finished, address or add a worker for more work, or end your turn if waiting for the user.`
 }
 
 export function collectReadOnlyMentionWarning(
   board: Board,
   actor: SwarmMemberRecord,
   text: string,
+  recipients: readonly string[],
 ): string | null {
   if (isNarratorMember(actor) || USER_FEEDBACK_PREFIX.test(text)) {
     return null
   }
-  const narratorRoster = board
-    .allMembers()
-    .filter((member) => !member.killed && isNarratorMember(member))
-    .map((member) => member.name)
-  if (narratorRoster.length === 0) {
-    return null
-  }
-  const parsed = parseMentions(text, { roster: narratorRoster, channels: [] })
-  if (parsed.names.length === 0) {
-    return null
-  }
-  return `@${parsed.names[0]!} is read-only (cannot call post_message or post [done]) and updates view.json automatically; do not wait for a board reply from it.`
+  const narrator = recipients.find((name) => {
+    const target = board.member(name)
+    return target && !target.killed && isNarratorMember(target)
+  })
+  if (!narrator) return null
+  return `@${narrator} is read-only (cannot call post_message or post [done]) and updates view.json automatically; do not wait for a board reply from it.`
 }
 
 export function resolveCoordinatorSuggestPrompt(

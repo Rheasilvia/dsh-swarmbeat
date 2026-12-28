@@ -114,9 +114,7 @@ function joinMarkdownFragments(fragments: readonly string[]): string {
 
 function adaptCoreForSkillsMode(text: string, skillsEnabled: boolean): string {
   if (skillsEnabled) return text
-  return text
-    .replace('call `skill{name:"swarm-narrator-schema"}`', 'follow the inlined reference below')
-    .replace(/load skill `[^`]+`\./g, 'follow the inlined reference below.')
+  return text.replace(/load skill `[^`]+`\./g, 'follow the inlined reference below.')
 }
 
 function selectProtocolFragments(

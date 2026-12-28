@@ -241,8 +241,21 @@ export function deriveGraphTimeline({
     const sender = msg.agent.toLowerCase()
     if (sender === 'system' || !rosterMap.has(sender)) continue
     postCounts.set(sender, (postCounts.get(sender) ?? 0) + 1)
-    const isBroadcast = msg.all === true || parseMentions(msg.text).all
+    const isBroadcast =
+      msg.all === true || (msg.addressed_members === undefined && parseMentions(msg.text).all)
     if (isBroadcast) allBroadcastCount += 1
+    if (msg.addressed_members !== undefined) {
+      if (msg.addressed_members.length === 0 && !isBroadcast) postedWithoutMentionSet.add(sender)
+      for (const target of msg.addressed_members) {
+        const id = target.toLowerCase()
+        if (id === sender || !rosterMap.has(id)) continue
+        const broadcastOnly =
+          isBroadcast && !msg.mentions.includes(id) && !msg.via_channel?.includes(id)
+        if (!broadcastOnly || expandAll)
+          upsertEdge(edgesMap, sender, id, broadcastOnly ? 'all' : 'mention', msg.seq)
+      }
+      continue
+    }
     const directTargets = new Set<string>()
     for (const target of msg.mentions) {
       const normalized = target.toLowerCase()

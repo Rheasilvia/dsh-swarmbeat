@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -418,5 +419,33 @@ describe('member resume guard SubagentError', () => {
     await expect(
       emitCreated(makeAgent('sess-independent', root, 'root-restart').agent),
     ).resolves.toBeUndefined()
+  })
+})
+
+describe('release checks for killed members', () => {
+  it('requires a known session, no live agent and stopped jobs before releasing files', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const { agentsMap } = makeCreatedHarness(ctx, tmpdir())
+    provideDsh03RuntimeProvider(ctx)
+    const adapter = new DshAgentAdapter(ctx, makeAgent('root', tmpdir()).agent)
+    const member = makeMember({ name: 'worker', dsh_session_id: 'child', killed: true })
+    try {
+      expect(await adapter.isMemberStopped({ ...member, killed: false })).toBe(true)
+      expect(await adapter.isMemberStopped(member)).toBe(false)
+      let running = true
+      ctx.provide('jobs', { list: () => (running ? [{ owner: 'child', status: 'running' }] : []) })
+      expect(await adapter.isMemberStopped(member)).toBe(false)
+      running = false
+      expect(
+        await adapter.isMemberStopped({ ...member, dsh_session_id: '', conversation_id: null }),
+      ).toBe(false)
+      agentsMap.set('child', makeAgent('child', tmpdir(), 'root').agent)
+      expect(await adapter.isMemberStopped(member)).toBe(false)
+      agentsMap.delete('child')
+      expect(await adapter.isMemberStopped(member)).toBe(true)
+    } finally {
+      adapter.dispose()
+    }
   })
 })

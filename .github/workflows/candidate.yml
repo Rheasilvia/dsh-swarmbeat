@@ -432,7 +432,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/dsh-npm/_cacache
           key: dsh-npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.hosts.outputs.rc3 }}-${{ steps.hosts.outputs.rc4 }}
-      - name: Verify dual-host compatibility and real DSH 0.4 SDK typecheck
+      - name: Verify dual-host compatibility and both SDK contracts
         env:
           npm_config_cache: ${{ runner.temp }}/dsh-npm
           RC3_VERSION: ${{ steps.hosts.outputs.rc3 }}
@@ -445,7 +445,7 @@ jobs:
 
           bash .github/scripts/run-parallel.sh \
             "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.5.0 ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json' \
-            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules'
+            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh03-sdk ../rc3/node_modules --dsh04-sdk ../rc4/node_modules'
 
           test -z "$(git status --porcelain)"
       - run: mv ../reports reports

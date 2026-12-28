@@ -1,49 +1,51 @@
 import type { Board } from '@host/board'
-import type { TaskRecord } from '@shared'
+import {
+  getPublicRoleCapabilities,
+  isMemberStarting,
+  PUBLIC_ROLE_CAPABILITIES,
+  type ResolvedAddIdentity,
+  type TaskRecord,
+} from '@shared'
 
-function currentSubmission(board: Board, task: TaskRecord) {
-  if (!task.active_submission_id) return null
-  const sub = board.tasks.getSubmission(task.active_submission_id)
+export function reviewerIssue(
+  board: Board,
+  name: string | null,
+  owner: string | null,
+  isRetiring?: (name: string) => boolean,
+) {
+  const member = name && board.member(name)
   if (
-    !sub ||
-    sub.task_id !== task.id ||
-    sub.submitted_by !== task.owner ||
-    sub.assignment_version !== task.assignment_version ||
-    (sub.acceptance ?? '') !== (task.acceptance ?? '')
+    !member ||
+    member.killed ||
+    member.retired ||
+    !getPublicRoleCapabilities(member).canVerifyTask
   )
-    return null
-  return sub
+    return 'Coordinator must assign_reviewer with a live Verifier before submit.'
+  if (name === owner) return 'Verifier must differ from owner'
+  if (member.manual_pause) return `Verifier @${name} is manually paused.`
+  if (isRetiring?.(member.name) || (isMemberStarting(member) && !member.conversation_id))
+    return `Verifier @${name} is retiring or starting.`
+  return undefined
 }
 
-export function reviewAction(board: Board, task: TaskRecord): string | undefined {
+export function reviewAction(
+  board: Board,
+  task: TaskRecord,
+  isRetiring?: (name: string) => boolean,
+): string | undefined {
   if (task.review_policy !== 'independent') return undefined
-  const sub = currentSubmission(board, task)
-  if (sub && task.state === 'done' && task.accepted_submission_id === sub.id) {
-    const accepted = board
-      .tasksSnapshot()
-      .verdicts.some(
-        (v) =>
-          v.task_id === task.id &&
-          v.submission_id === sub.id &&
-          v.decision === 'accepted' &&
-          v.reviewer_id === task.reviewer_id &&
-          v.assignment_version === task.assignment_version,
-      )
-    if (accepted) return undefined
-  }
+  const status = board.tasks.reviewStatus(task)
+  if (status === 'accepted') return undefined
   const owner = task.owner && board.member(task.owner)
   if (!owner || owner.killed || owner.retired) {
-    return 'Coordinator must assign this task to a live Worker owner to submit evidence. Use a separate Verifier for review.'
+    return 'Coordinator must assign a live Worker to submit evidence.'
   }
-  const reviewer = task.reviewer_id && board.member(task.reviewer_id)
-  if (!reviewer || reviewer.killed || reviewer.retired) {
-    return 'Coordinator must use assign_reviewer with a live Verifier before owner submission.'
+  const issue = reviewerIssue(board, task.reviewer_id, task.owner, isRetiring)
+  if (issue) return issue
+  if (status === 'pending') {
+    return `@${task.reviewer_id} must verify evidence and issue a verdict on submission_id=${task.active_submission_id} with current revision and assignment_version.`
   }
-  if (sub && task.state === 'review') {
-    return `@${reviewer.name} must check the evidence and issue a verdict on submission_id=${sub.id} using the latest revision and assignment_version.`
-  }
-  const reopen = task.state === 'done' ? 'Coordinator must reopen this task. ' : ''
-  return `${reopen}@${owner.name} must submit current evidence (for files use artifact_id and revision), then notify @${reviewer.name}.`
+  return `@${owner.name} must submit current evidence (for files use artifact_id and revision), then notify @${task.reviewer_id}.`
 }
 
 export function currentRoundTaskIds(board: Board, tasks: readonly TaskRecord[]): Set<string> {
@@ -66,18 +68,66 @@ export function currentRoundTaskIds(board: Board, tasks: readonly TaskRecord[]):
   return new Set(tasks.filter((t) => touched.has(t.id)).map((t) => t.id))
 }
 
-export function assertIndependentReviewsAccepted(board: Board): void {
-  const ids = currentRoundTaskIds(
+function independentTasks(board: Board) {
+  return currentRoundTaskIds(
     board,
     board.tasksSnapshot().tasks.filter((t) => t.review_policy === 'independent'),
   )
+}
+
+export function reviewCapacityError(
+  board: Board,
+  limit: number,
+  reservations: ReadonlyMap<string, ResolvedAddIdentity>,
+  proposed: ReadonlyMap<string, ResolvedAddIdentity>,
+): string | undefined {
+  if (limit <= 0) return
+  const seats = board.liveWorkers().map(getPublicRoleCapabilities)
+  for (const [name, identity] of reservations) {
+    if (!board.member(name)) seats.push(PUBLIC_ROLE_CAPABILITIES[identity.publicRole])
+  }
+  const occupied = seats.length
+  const remaining = limit - occupied - proposed.size
+  if (remaining >= 2) return
+  const demand = [...independentTasks(board)].some(
+    (id) => board.tasks.reviewStatus(board.tasks.requireTask(id)) !== 'accepted',
+  )
+  const reason = `Cannot add ${proposed.size}. ${occupied} live or reserved (limit ${limit}).`
+  if (demand) {
+    if (limit < 2) return reason + ' Independent review needs two seats, Worker and Verifier.'
+    if (remaining >= 0) {
+      for (const identity of proposed.values())
+        seats.push(PUBLIC_ROLE_CAPABILITIES[identity.publicRole])
+    }
+    const missing = []
+    if (!seats.some((s) => s.canOwnTask)) missing.push('Worker')
+    if (!seats.some((s) => s.canVerifyTask)) missing.push('Verifier')
+    if (missing.length && missing.length > remaining) {
+      const need = reason + ' Independent review needs ' + missing.join(' and ') + '.'
+      if (remaining >= 0) return need + ' Reuse members or add that role.'
+      const owners = board
+        .tasksSnapshot()
+        .tasks.filter((t) => t.owner && t.state !== 'done')
+        .slice(0, 4)
+        .map((t) => t.id + '=@' + t.owner)
+      return (
+        need +
+        ' Consolidate tasks on one Worker, then retire an idle member after handoff. ' +
+        owners.join(', ')
+      )
+    }
+  }
+  if (remaining < 0)
+    return reason + ' Reuse workers or add fewer. Coordinator can retire idle ones after handoff.'
+}
+
+export function assertIndependentReviewsAccepted(board: Board): void {
+  const ids = independentTasks(board)
   if (!ids.size) return
   board.refreshAcceptance(ids)
   const pending: string[] = []
   for (const id of ids) {
-    const task = board.tasks.getTask(id)
-    if (!task) throw new Error(`Independent task ${id} is missing`)
-    const action = reviewAction(board, task)
+    const action = reviewAction(board, board.tasks.requireTask(id))
     if (action) pending.push(`${id}: ${action}`)
   }
   if (pending.length) {

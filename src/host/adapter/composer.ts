@@ -228,6 +228,7 @@ export class DshAgentComposer {
 
       const workspaceDisposers = await this.#deps.provider.bindMemberWorkspaces({
         ctx,
+        workspaceAuthority: runtime.workspaceAuthority,
         agent,
         memberName: spec.memberName,
         forked: spec.forked === true,

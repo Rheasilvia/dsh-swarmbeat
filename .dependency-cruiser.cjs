@@ -1,14 +1,14 @@
 const HOST_OUTER =
-  '^src/host/(adapter|providers|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
+  '^src/host/(adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config|compat)\\.ts$'
 
 module.exports = {
   forbidden: [
     {
       name: 'no-circular',
-      comment: 'No dependency cycles.',
+      comment: 'No runtime dependency cycles.',
       severity: 'error',
       from: {},
-      to: { circular: true },
+      to: { circular: true, viaOnly: { dependencyTypesNot: ['type-only'] } },
     },
     {
       name: 'shared-entrypoint-boundary',
@@ -150,66 +150,38 @@ module.exports = {
     {
       name: 'host-adapter-entrypoint-boundary',
       comment:
-        'Only src/host/adapter/index.ts is public; internal modules are private to src/host/adapter/.',
+        'Keep adapter internals private. Only version entries and the common port are visible.',
       severity: 'error',
       from: { pathNot: '^src/host/adapter/' },
       to: {
         path: '^src/host/adapter/',
-        pathNot: '^src/host/adapter/index\\.ts$',
+        pathNot: '^src/host/adapter/(dsh-(03|04)/)?index\\.ts$',
       },
     },
     {
-      name: 'host-providers-entrypoint-boundary',
-      comment:
-        'Only src/host/index.ts may lazily load src/host/providers/dsh-*.ts; external callers may import only src/host/providers/index.ts.',
-      severity: 'error',
-      from: { pathNot: '^src/host/providers/|^src/host/index\\.ts$' },
-      to: {
-        path: '^src/host/providers/',
-        pathNot: '^src/host/providers/index\\.ts$',
-      },
-    },
-    {
-      name: 'host-providers-index-only-lazy-entries',
-      comment:
-        'src/host/index.ts may only lazily import top-level provider entries dsh-03.ts or dsh-04.ts.',
+      name: 'host-adapter-no-eager-load',
+      comment: 'The host loads the admitted adapter only after version selection.',
       severity: 'error',
       from: { path: '^src/host/index\\.ts$' },
+      to: { path: '^src/host/adapter/dsh-', dynamic: false },
+    },
+    {
+      name: 'host-common-layers-no-concrete-adapters',
+      comment: 'Shared modules depend on the runtime port. Tests may mount each adapter directly.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/host/(index\\.ts$|adapter/dsh-(03|04)/)' },
+      to: { path: '^src/host/adapter/dsh-' },
+    },
+    ...['03', '04'].map((line) => ({
+      name: 'host-adapter-isolated-' + line,
+      comment: 'Each DSH adapter depends only on its own line and the shared implementation.',
+      severity: 'error',
+      from: { path: '^src/host/adapter/dsh-' + line + '/' },
       to: {
-        path: '^src/host/providers/',
-        pathNot: '^src/host/providers/dsh-(03|04)\\.ts$',
+        path: '^src/host/adapter/',
+        pathNot: '^src/host/adapter/(index\\.ts$|shared/|dsh-' + line + '/)',
       },
-    },
-    {
-      name: 'host-providers-no-cross-line-03-to-04',
-      comment: 'DSH 0.3 provider must never import DSH 0.4 provider modules.',
-      severity: 'error',
-      from: { path: '^src/host/providers/(dsh-03\\.ts|v03/)' },
-      to: { path: '^src/host/providers/(dsh-04\\.ts|v04/)' },
-    },
-    {
-      name: 'host-providers-no-cross-line-04-to-03',
-      comment: 'DSH 0.4 provider must never import DSH 0.3 provider modules.',
-      severity: 'error',
-      from: { path: '^src/host/providers/(dsh-04\\.ts|v04/)' },
-      to: { path: '^src/host/providers/(dsh-03\\.ts|v03/)' },
-    },
-    {
-      name: 'host-providers-shared-no-line-specific',
-      comment:
-        'Shared provider helpers must remain line-agnostic and never import v03 or v04 modules.',
-      severity: 'error',
-      from: { path: '^src/host/providers/shared/' },
-      to: { path: '^src/host/providers/(dsh-03\\.ts|dsh-04\\.ts|v03/|v04/)' },
-    },
-    {
-      name: 'host-common-layers-no-providers',
-      comment:
-        'Shared host layers must depend on the DshRuntimeProvider port, never concrete provider implementations.',
-      severity: 'error',
-      from: { path: '^src/host/(adapter|service|http|plugins)/' },
-      to: { path: '^src/host/providers/' },
-    },
+    })),
     {
       name: 'host-entrypoint-boundary',
       comment:
@@ -219,7 +191,7 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter|providers|http|service)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(agent|platform|persistence|board|wake|workspace|swarm|adapter(/dsh-(03|04))?|http|service)/index\\.ts$',
       },
     },
     {
@@ -250,7 +222,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/host/persistence/' },
       to: {
-        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|providers|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
+        path: '^src/host/(agent|board|workspace|wake|swarm|adapter|plugins|http|service)/|^src/host/(index|tools|commands|projection|config)\\.ts$',
       },
     },
     {
@@ -543,6 +515,7 @@ module.exports = {
     exclude: { path: '(^|/)\\.venv/' },
     doNotFollow: { path: 'node_modules' },
     tsConfig: { fileName: 'tsconfig.json' },
+    tsPreCompilationDeps: true,
     enhancedResolveOptions: {
       conditionNames: ['source', 'types', 'import', 'default'],
       extensions: ['.ts', '.tsx', '.js', '.jsx', '.json'],

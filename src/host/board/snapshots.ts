@@ -4,7 +4,6 @@ import {
   getRoleCapabilities,
   isAuxiliaryMember,
   isMonitorMember,
-  matchGroupMembers,
   parseSwarmOverviewView,
   type BoardPostRecord,
   type DecoratedBoardMessage,
@@ -25,6 +24,7 @@ import {
   type MutableMemberRecord,
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './messaging/channels.ts'
+import { expandMessageRecipients } from './search.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
 import { copyDefined } from './roster/hydration.ts'
 
@@ -180,15 +180,7 @@ export function buildGraphSnapshot(state: BoardReadView): SwarmGraphSnapshot {
     const author = state.membersMap.get(msg.agent.toLowerCase()) ?? null
     if (isAuxiliaryMember(author)) continue
     const decorated = decorateBoardMessage(state, msg)
-    const expandedMentions = decorated.mentions.flatMap((mention) =>
-      nodeIds.has(mention) ? [mention] : matchGroupMembers(mention, nodeIds),
-    )
-    const targets = new Set<string>([...expandedMentions, ...(decorated.via_channel ?? [])])
-    if (decorated.all === true) {
-      for (const id of nodeIds) {
-        targets.add(id)
-      }
-    }
+    const { recipients: targets } = expandMessageRecipients(state, decorated)
     for (const target of targets) {
       if (target === msg.agent || !nodeIds.has(target)) continue
       const key = `${msg.agent}\u0000${target}`

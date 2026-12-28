@@ -1,6 +1,7 @@
 import {
   applyMemberLifecycleTransition,
   deriveMemberState,
+  isAuxiliaryMember,
   isCoordinatorMember,
   type MemberLifecyclePatch,
   type MemberLifecycleTransition,
@@ -9,6 +10,7 @@ import { nowIso } from '@host/persistence'
 import type { MutableMemberRecord } from '../types.ts'
 
 export interface MountRecoveryReport {
+  readonly lastActivity?: number
   readonly recovered: boolean
   readonly mutated: boolean
   readonly interrupted: readonly string[]
@@ -63,6 +65,7 @@ export function recoverRosterOnMount(
   if (options.enabled === false || finished || membersMap.size === 0) {
     return EMPTY_RECOVERY_REPORT
   }
+  let lastActivity = 0
   let mutated = false
   let hasWorkerRecord = false
   let hasStoppedWorkers = false
@@ -81,6 +84,9 @@ export function recoverRosterOnMount(
   }
 
   for (const member of membersMap.values()) {
+    if (!isAuxiliaryMember(member)) {
+      lastActivity = Math.max(lastActivity, Date.parse(member.updated_at) || 0)
+    }
     if (!isCoordinatorMember(member)) {
       hasWorkerRecord = true
       if (!member.killed && member.retired !== true) {
@@ -126,6 +132,7 @@ export function recoverRosterOnMount(
 
   return {
     recovered: true,
+    lastActivity,
     mutated,
     interrupted,
     waiting,

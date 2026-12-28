@@ -2,9 +2,10 @@
   "name": "swarm_task",
   "description": "Track, assign, submit, and review swarm tasks.",
   "variants": {
-    "coordinator": "create before add (formal review_policy=independent). assign Worker (omit brief after add, actual author for unowned QA). Verifier has no review authority until assign_reviewer. get/list refresh stale refs. update for state, move for thread_id only (required), reopen.",
-    "worker": "Call get first: update ordinary work to done, or for independent review post results then submit (req: task_id, expected_revision, evidence:[{seq}] or staged {artifact_id, revision}) and @mention reviewer with submission_id (republishes need fresh review; report missing assignments to @coordinator).",
-    "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; notify @coordinator on returned).",
+    "coordinator": "create before add (formal review_policy=independent). assign author (omit brief after add). Verifier has no review authority until assign_reviewer. Owners mark done. get before update to avoid stale revisions. update for state, move for thread_id only.",
+    "listFilter": "List filter only.",
+    "worker": "Get first. Only owners update. Mark ordinary work done before reporting. For independent review post results then submit with task_id, expected_revision, evidence:[{seq}] or [{artifact_id,revision}]. Send submission_id to reviewer. Republish needs new review.",
+    "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; send returns to @coordinator).",
     "monitor": "Read-only task inspection (get/list).",
     "narrator": "Read-only task inspection (get/list).",
     "verifierEvidence": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}])."
@@ -51,7 +52,7 @@
     },
     "brief": {
       "type": "string",
-      "description": "Optional assign brief (omit after add)."
+      "description": "Assign brief to owner only (omit after add)."
     },
     "waiting": {
       "type": "json",

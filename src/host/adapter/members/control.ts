@@ -54,6 +54,17 @@ function jobsStopped(primaryCtx: Context, sessionId: SessionId, fallbackCtx?: Co
     )
 }
 
+export function confirmReleasedSession(ctx: Context, session: string | null): boolean {
+  if (!session) return false
+  try {
+    const agents = lookupOptionalService(ctx, 'agents')
+    if (!agents || agents.get(session as SessionId) !== undefined) return false
+    return jobsStopped(ctx, session as SessionId)
+  } catch {
+    return false
+  }
+}
+
 export function currentMemberTurn(agent: Agent | null): number | null {
   if (!agent) return null
   const event = boundaries.get(agent)

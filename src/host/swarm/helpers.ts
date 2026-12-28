@@ -4,9 +4,7 @@ import {
   getPublicRoleCapabilities,
   getRoleCapabilities,
   isAuxiliaryMember,
-  isCoordinatorMember,
   matchGroupMembers,
-  parseMentions,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberDuty,
@@ -105,26 +103,13 @@ export function expandKillMemberTargets(board: Board, rawName: string): readonly
   return matchGroupMembers(lower, board.memberNames())
 }
 
-export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
-  const nonAuxiliary = members.filter((member) => !member.killed && !isAuxiliaryMember(member))
-  const owners = nonAuxiliary.filter((member) => !isCoordinatorMember(member))
-  if (owners.length && owners.every((member) => member.manual_pause)) return false
-  return (
-    nonAuxiliary.length > 0 &&
-    nonAuxiliary.every((member) => {
-      const state = deriveMemberState(member)
-      return state === 'waiting' || state === 'stopped'
-    })
-  )
-}
-
 export function hasTaskAssignmentThisRound(
   board: Board,
   variant: SwarmPromptVariant = 'base',
 ): boolean {
   if (variant === 'sizing') return true
   const workers = board
-    .workers({ includeKilled: true })
+    .workers({ includeKilled: true, includeRetired: true })
     .filter(
       (member) =>
         getPublicRoleCapabilities(member).countsAsTaskWorker && member.conversation_id !== null,
@@ -138,6 +123,7 @@ export function hasTaskAssignmentThisRound(
         post.agent === 'coordinator' &&
         workers.some(
           (member) =>
+            (!member.retired || post.seq <= (member.retired_seq ?? 0)) &&
             (!board.isUnread(post.seq, member.name, member.last_read_seq) ||
               (Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
                 (!board.hasDeferredRead(post.seq, member.name) ||
@@ -151,28 +137,8 @@ export function hasTaskAssignmentThisRound(
     )
 }
 
-export function isCheckpointPost(text: string): boolean {
-  return /^\s*\[checkpoint\]/i.test(text)
-}
-
 export function shouldTrackUnaddressedWorkerPost(actor: SwarmMemberRecord): boolean {
   return actor.role !== 'coordinator' && !isAuxiliaryMember(actor)
-}
-
-export function hasEffectiveBoardMention(board: Board, actorName: string, text: string): boolean {
-  const liveOtherRoster = board
-    .allMembers()
-    .filter((member) => !member.killed && member.name !== actorName)
-    .map((member) => member.name)
-  const activeChannels = board
-    .listChannels()
-    .filter((ch) => !ch.archived)
-    .map((ch) => ch.name)
-  const effective = parseMentions(text, {
-    roster: liveOtherRoster,
-    channels: activeChannels,
-  })
-  return effective.names.length > 0 || effective.all || effective.channels.length > 0
 }
 
 export function isCoordinatorSilentOnUnaddressed(
@@ -195,9 +161,6 @@ export function shouldWarnUnaddressedPost(
   options?: { readonly coordinatorDeferredPark?: boolean },
 ): boolean {
   if (!shouldTrackUnaddressedWorkerPost(actor) || !/^\s*\[(done|stall|quota)\]/i.test(text)) {
-    return false
-  }
-  if (hasEffectiveBoardMention(board, actor.name, text)) {
     return false
   }
   return isCoordinatorSilentOnUnaddressed(board, options)

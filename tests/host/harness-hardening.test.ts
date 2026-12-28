@@ -40,8 +40,6 @@ function createStubAdapter(snapshots: SwarmProjectionSnapshot[]): SwarmAgentAdap
         ],
       }
     },
-    startMonitorTimer() {},
-    stopMonitorTimer() {},
     onStateChanged(snapshot) {
       snapshots.push(snapshot)
     },
@@ -86,6 +84,7 @@ describe('agent harness and protocol hardening', () => {
         action: 'add',
         name: 'builder',
         brief: 'Build assets',
+        paths: ['.'],
         workspace: 'share',
       })
       expect(addRes.ok).toBe(true)
@@ -239,6 +238,7 @@ describe('agent harness and protocol hardening', () => {
 
       orch.onTurnStart('coordinator')
       const nonClosing = await orch.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha focus on tests',
         suggest_prompt: 'Should be ignored on active post',
       })
@@ -246,6 +246,7 @@ describe('agent harness and protocol hardening', () => {
       expect(orch.board.promptSuggestion?.text).toBe('Wait for @alpha slice')
 
       const addressedDone = await orch.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '[done] @alpha please double-check',
         suggest_prompt: 'Should be ignored on addressed done',
       })
@@ -255,6 +256,7 @@ describe('agent harness and protocol hardening', () => {
 
       await orch.executeTool('alpha', 'read_board', { since: 0 })
       const realDone = await orch.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] Slice complete',
         suggest_prompt: 'Run post-done smoke check',
       })
@@ -291,10 +293,12 @@ describe('agent harness and protocol hardening', () => {
       const firstReopenSeq = afterFirstReopen.round_start_seq!
 
       await orch.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha second round task',
       })
       await orch.executeTool('alpha', 'read_board', { since: 0 })
       await orch.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] Second round complete',
       })
       await orch.reopen()
@@ -350,9 +354,9 @@ describe('agent harness and protocol hardening', () => {
       await orch.settleAfterTurn('coordinator')
       orch.onTurnEnd('coordinator')
 
-      await expect(orch.executeTool('narrator', 'post_message', { text: 'hi' })).rejects.toThrow(
-        /view\.json.*swarm_wait/i,
-      )
+      await expect(
+        orch.executeTool('narrator', 'post_message', { to: [], text: 'hi' }),
+      ).rejects.toThrow(/view\.json.*swarm_wait/i)
 
       orch.onTurnStart('narrator')
       const narratorReadInitial = await orch.executeTool('narrator', 'read_board', { since: 0 })
@@ -373,6 +377,7 @@ describe('agent harness and protocol hardening', () => {
 
       orch.onTurnStart('coordinator')
       const mentionNarratorPost = await orch.executeTool('coordinator', 'post_message', {
+        to: ['@narrator'],
         text: '@narrator please confirm status',
       })
       expect(
@@ -380,6 +385,7 @@ describe('agent harness and protocol hardening', () => {
       ).toBe(true)
 
       const feedbackPost = await orch.executeTool('coordinator', 'post_message', {
+        to: ['@narrator'],
         text: '@narrator user feedback: keep workstream copy concise',
       })
       expect(
@@ -397,7 +403,10 @@ describe('agent harness and protocol hardening', () => {
 
       orch.onTurnStart('alpha')
       await orch.executeTool('alpha', 'read_board', { since: 0 })
-      await orch.executeTool('alpha', 'post_message', { text: '@coordinator [done] finished' })
+      await orch.executeTool('alpha', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator [done] finished',
+      })
       await orch.executeTool('alpha', 'swarm_wait', { since: orch.board.head, mentions_only: true })
       orch.onTurnEnd('alpha')
 
@@ -414,7 +423,10 @@ describe('agent harness and protocol hardening', () => {
 
       orch.onTurnStart('narrator')
       deliverSpy.mockClear()
-      await orch.executeTool('coordinator', 'post_message', { text: '[done] Swarm completed' })
+      await orch.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: '[done] Swarm completed',
+      })
       expect(orch.board.finished).toBe(true)
 
       const firstSettle = await orch.settleAfterTurn('narrator')

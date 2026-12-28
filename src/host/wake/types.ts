@@ -21,12 +21,16 @@ export interface WakeEngineOptions {
   readonly swarmId?: string
   readonly coordinatorCoalesceMs?: number
   readonly logger?: WakeLogger
-  readonly onWake?: (member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void
+  readonly onWake?: (
+    member: SwarmMemberRecord,
+    delivery: WakeDelivery,
+    refresh: () => WakeDelivery | null,
+  ) => Promise<void> | void
   readonly getCurrentTurn?: (member: SwarmMemberRecord) => number | null
   readonly tracksHandoffAdmission?: boolean
 }
 
-export type StopBlockReason = 'park_guard' | 'unaddressed_post'
+export type StopBlockReason = 'park_guard'
 
 export type ParkResult =
   | {
@@ -38,7 +42,7 @@ export type ParkResult =
   | {
       readonly parked: false
       readonly blocked: true
-      readonly reason: 'unread_before_since' | 'unaddressed_post' | 'no_active_workers'
+      readonly reason: 'unread_before_since' | 'no_active_workers'
       readonly messages: readonly DecoratedBoardMessage[]
       readonly note: string
     }
@@ -93,5 +97,16 @@ export interface WakeContext {
   readonly triggerSeq: number | null
   readonly pausedMember?: SwarmMemberRecord
   readonly deliveryId?: string
-  readonly excludeSeqs?: ReadonlySet<number>
 }
+
+export interface BoardWake {
+  readonly reason: 'board_moved' | 'mention' | 'anything' | 'turn_end' | 'park_guard'
+  readonly triggerSeqs: readonly number[]
+}
+
+export type WakeRequest =
+  | BoardWake
+  | {
+      readonly reason: 'quota_pause'
+      readonly pausedMember: SwarmMemberRecord
+    }

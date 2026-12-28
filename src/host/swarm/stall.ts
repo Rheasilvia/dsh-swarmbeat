@@ -1,13 +1,16 @@
 import { z } from 'zod'
 import type { Board } from '@host/board'
+import { buildMonitorTickPrompt } from '@host/agent'
+import { errorMessage } from '@host/platform'
+import type { WakeLogger } from '@host/wake'
+import type { SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
+import { assessStall, available } from './monitor.ts'
 import {
   deriveMemberState,
   isAuxiliaryMember,
-  isCoordinatorMember,
-  isMonitorMember,
-  matchGroupMembers,
-  parseMentions,
+  activeMonitorExecutor,
   SWARM_MONITOR_MODES,
+  type BoardPostRecord,
   type SwarmMemberRecord,
   type SwarmMonitorMode,
   type SwarmStallAlert,
@@ -34,116 +37,105 @@ export interface SwarmMonitorToolOutcome {
   readonly open_board: string
 }
 
-export function resolveEffectiveMonitorMode(board: Board): SwarmMonitorMode {
-  if (board.monitorModeExplicit && board.monitorMode !== undefined) return board.monitorMode
-  return resolveActiveMonitorExecutor(board) !== null ? 'active' : 'passive'
-}
-
-export function resolveActiveMonitorExecutor(board: Board): SwarmMemberRecord | null {
-  return (
-    board
-      .allMembers()
-      .filter((m) => !m.killed && m.retired !== true && isMonitorMember(m))
-      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
-  )
-}
-
-function hasUnfinishedWork(board: Board): boolean {
-  const tasks = board.tasksSnapshot().tasks
-  if (tasks.length > 0) {
-    return tasks.some((task) => task.state !== 'done')
-  }
-  const liveOwners = board
-    .allMembers()
-    .filter(
-      (member) =>
-        !member.killed &&
-        member.retired !== true &&
-        !isCoordinatorMember(member) &&
-        !isAuxiliaryMember(member),
-    )
-  return !board.finished && liveOwners.length > 0
-}
-
-function buildIncidentKey(board: Board): string {
-  const round = board.currentRoundStartSeq()
-  const taskVersion = board.tasksSnapshot().version
-  return `r${String(round)}:h${String(board.head)}:tv${String(taskVersion)}`
-}
-
 export interface StallControllerDeps {
   readonly board: Board
-  readonly getMaxLiveWorkers: () => number
-  readonly hasPendingWakes: () => boolean
+  readonly adapter: SwarmAgentAdapter
+  readonly logger: WakeLogger
+  readonly intervalMs: number
   readonly isClosed: () => boolean
+  readonly getMaxLiveWorkers: () => number
+  readonly hasPendingWork: () => boolean
   readonly emitStateChanged: () => void
-  readonly syncActiveTimer: (name: string | null) => void
-  readonly stopActiveTimers: () => void
+}
+
+interface Tick {
+  readonly key: string
+  readonly executor: SwarmMemberRecord
+  readonly session: string | null | undefined
+  alertSeq?: number
 }
 
 export class StallController {
   readonly #deps: StallControllerDeps
-  #gen = 0
-  #timer: ReturnType<typeof setInterval> | null = null
-  #pollMs = 0
-  #idleAt: number | null = null
+  #timer: ReturnType<typeof setInterval> | undefined
+  #schedule = ''
+  #tick: Tick | undefined
+  #dispatching = false
+  #since = Date.now()
+  #mounted = false
 
   constructor(deps: StallControllerDeps) {
     this.#deps = deps
   }
 
-  currentGeneration(): number {
-    return this.#gen
+  #executor() {
+    return activeMonitorExecutor(this.#deps.board.allMembers())
   }
 
-  effectiveMode(): SwarmMonitorMode {
-    return resolveEffectiveMonitorMode(this.#deps.board)
+  #mode(): SwarmMonitorMode {
+    return this.#deps.board.monitorMode ?? (this.#executor() ? 'active' : 'passive')
   }
 
-  thresholdMs(): number {
+  #thresholdMs(): number {
     return this.#deps.board.monitorThresholdMs ?? DEFAULT_PASSIVE_STALL_THRESHOLD_MS
   }
 
-  activeNote(): string | null {
-    if (this.effectiveMode() !== 'active') return null
-    const executor = resolveActiveMonitorExecutor(this.#deps.board)
+  #activeNote(): string | null {
+    if (this.#mode() !== 'active') return null
+    const executor = this.#executor()
     if (executor === null) {
       const live = this.#deps.board.liveWorkerCount()
       const max = this.#deps.getMaxLiveWorkers()
-      return `Active mode enabled, but no live monitor member exists (capacity: ${String(live)}/${String(max)}). Add a monitor or switch to passive/off.`
+      return `No live Monitor. Capacity ${String(live)}/${String(max)}. Add one or switch to passive/off.`
     }
     if (executor.manual_pause || executor.paused || executor.phase === 'failed') {
-      return `Active monitor @${executor.name} is paused or failed; resume or switch its model before active ticks resume.`
+      return `Monitor @${executor.name} unavailable. Resume or switch its model.`
     }
     return null
   }
 
   syncRuntimeState(): void {
-    const mode = this.effectiveMode()
-    this.#deps.board.setMonitorStatusNote(this.activeNote())
-    if (this.#deps.isClosed() || this.#deps.board.finished || mode === 'off') {
-      this.#stopTimer()
-      this.#deps.stopActiveTimers()
-      if (mode === 'off' && !this.#deps.isClosed() && !this.#deps.board.finished) {
-        this.#idleAt = null
-        this.#deps.board.setStallAlert(null)
-      }
-      return
+    const { board, isClosed, intervalMs } = this.#deps
+    const mode = this.#mode()
+    board.setMonitorStatusNote(this.#activeNote())
+    if (mode !== 'passive') board.setStallAlert(null)
+    const interval =
+      mode === 'active' && this.#executor()
+        ? intervalMs
+        : mode === 'passive'
+          ? Math.min(
+              MAX_PASSIVE_CHECK_INTERVAL_MS,
+              Math.max(MIN_PASSIVE_CHECK_INTERVAL_MS, Math.floor(this.#thresholdMs() / 2)),
+            )
+          : 0
+    if (isClosed() || board.finished || !interval) return this.onFinishOrClose()
+    const schedule = mode + interval
+    if (this.#schedule === schedule) return
+    clearInterval(this.#timer)
+    this.#schedule = schedule
+    const timer = setInterval(() => {
+      if (this.#timer !== timer || isClosed() || board.finished) return
+      const executor = mode === 'active' ? this.#executor() : null
+      if (this.#mode() !== mode || (mode === 'active' && !executor)) return this.syncRuntimeState()
+      this.#evaluate(executor)
+    }, interval)
+    this.#timer = timer
+    timer.unref?.()
+    const recovery = board.mountRecovery
+    if (
+      !this.#mounted &&
+      mode === 'passive' &&
+      recovery.lastActivity &&
+      !recovery.interrupted.length
+    ) {
+      this.#since = Math.max(
+        recovery.lastActivity,
+        Date.parse(board.posts().at(-1)?.time ?? '') || 0,
+        ...board.tasksSnapshot().tasks.map((t) => Date.parse(t.updated_at) || 0),
+      )
+      this.#evaluate(null)
     }
-    if (mode === 'passive') {
-      this.#deps.stopActiveTimers()
-      this.#startPassiveTimer()
-      return
-    }
-    this.#stopTimer()
-    this.#idleAt = null
-    this.#deps.board.setStallAlert(null)
-    this.#deps.syncActiveTimer(resolveActiveMonitorExecutor(this.#deps.board)?.name ?? null)
-  }
-
-  bumpGen(): number {
-    this.#gen += 1
-    return this.#gen
+    this.#mounted = true
   }
 
   setMode(
@@ -156,25 +148,21 @@ export class StallController {
     readonly stall_alert: SwarmStallAlert | null
     readonly note: string
   } {
-    this.bumpGen()
-    this.#idleAt = null
+    this.recordProgress()
     this.#deps.board.setMonitorConfig(mode, thresholdMs)
-    if (mode !== 'passive') {
-      this.#deps.board.setStallAlert(null)
-    }
     this.syncRuntimeState()
-    const executor = mode === 'active' ? resolveActiveMonitorExecutor(this.#deps.board) : null
-    const statusNote = this.activeNote()
+    const executor = mode === 'active' ? this.#executor() : null
+    const statusNote = this.#activeNote()
     const note =
       mode === 'off'
-        ? 'Monitor disabled. Pending ticks and passive alerts were cleared without killing any member.'
+        ? 'Monitor disabled. Members retained.'
         : mode === 'passive'
-          ? `Passive host stall detection enabled (threshold ${String(this.thresholdMs())}ms).`
+          ? `Passive threshold ${String(this.#thresholdMs())}ms.`
           : (statusNote ?? `Active monitor bound to @${executor!.name}.`)
     this.#deps.emitStateChanged()
     return {
       mode,
-      threshold_ms: this.thresholdMs(),
+      threshold_ms: this.#thresholdMs(),
       active_monitor: executor?.name ?? null,
       stall_alert: this.#deps.board.stallAlert,
       note,
@@ -182,75 +170,42 @@ export class StallController {
   }
 
   recordProgress(): void {
-    this.#idleAt = null
-    if (this.#deps.board.stallAlert !== null) {
-      this.#deps.board.setStallAlert(null)
-    }
-  }
-
-  onFinishOrClose(): void {
-    this.bumpGen()
-    this.#idleAt = null
-    this.#stopTimer()
-    this.#deps.stopActiveTimers()
-  }
-
-  prepareReopen(): void {
-    this.bumpGen()
-    this.#idleAt = null
+    this.#since = Date.now()
+    this.#tick = undefined
     this.#deps.board.setStallAlert(null)
   }
 
-  canMonitorPostStall(actor: SwarmMemberRecord): boolean {
-    if (!isMonitorMember(actor)) return true
-    if (this.#deps.isClosed() || this.#deps.board.finished) return false
-    if (this.effectiveMode() !== 'active') return false
-    const executor = resolveActiveMonitorExecutor(this.#deps.board)
-    return executor !== null && executor.name === actor.name
+  onFinishOrClose(): void {
+    clearInterval(this.#timer)
+    this.#timer = undefined
+    this.#schedule = ''
+    this.recordProgress()
   }
 
-  assertMonitorCanPost(actor: SwarmMemberRecord, text: string): void {
-    if (!isMonitorMember(actor)) return
-    if (this.#deps.isClosed() || this.#deps.board.finished) {
-      throw new Error('monitor cannot post on a closed or finished swarm')
-    }
-    const mode = this.effectiveMode()
+  endTurn(name: string): void {
+    if (this.#tick?.executor.name === name && !this.#tick.alertSeq) this.#tick = undefined
+  }
+
+  canDeliverAlert(seq: number, recipient: SwarmMemberRecord): boolean {
+    const { board } = this.#deps
+    const tick = this.#tick
+    if (tick?.alertSeq !== seq || !this.#current(tick) || !available(recipient)) return false
+    const incident = assessStall(board, recipient)
+    return incident?.key === tick.key && incident.targets.has(recipient.name)
+  }
+
+  prepareAlert(actor: SwarmMemberRecord, text: string, to: readonly string[], kind?: string) {
+    const mode = this.#mode()
     if (mode !== 'active') {
       throw new Error(`monitor cannot post while monitor mode is "${mode}"`)
     }
-    const executor = resolveActiveMonitorExecutor(this.#deps.board)
-    if (executor === null || executor.name !== actor.name) {
-      throw new Error('only the single active monitor executor can post')
-    }
     const board = this.#deps.board
-    const parsed = parseMentions(text, {
-      roster: board.memberNames(),
-      channels: board.listChannels().map((ch) => ch.name),
-      acceptUnknownChannels: true,
-    })
-    if (parsed.all) {
-      throw new Error('monitor cannot broadcast @all; address one actionable member')
-    }
-    if (parsed.channels.length > 0) {
-      throw new Error('monitor cannot broadcast to channels; address one actionable member')
-    }
-    const targets = new Set<string>()
-    for (const rawName of parsed.names) {
-      const lower = rawName.toLowerCase()
-      if (board.member(lower) !== null) {
-        targets.add(lower)
-      } else {
-        for (const matched of matchGroupMembers(lower, board.memberNames())) {
-          targets.add(matched.toLowerCase())
-        }
-      }
-    }
-    targets.delete(actor.name.toLowerCase())
-    if (targets.size !== 1) {
+    if (to.some((t) => t === '@all' || t.startsWith('@#')))
+      throw new Error('monitor cannot broadcast to @all or channels')
+    if (to.length !== 1 || !to[0]?.startsWith('@'))
       throw new Error('monitor must address exactly one actionable member')
-    }
-    const [onlyTarget] = [...targets]
-    const targetMember = onlyTarget !== undefined ? board.member(onlyTarget) : null
+    const name = to[0].slice(1)
+    const targetMember = board.member(name)
     if (
       targetMember === null ||
       targetMember.killed ||
@@ -259,98 +214,154 @@ export class StallController {
     ) {
       throw new Error('monitor can only address one live non-auxiliary member')
     }
-    const citedSeqs: number[] = []
+    const start = board.currentRoundStartSeq()
+    let cited = false
     for (const match of text.matchAll(/(?:^|[^\w@#])#(\d+)\b/gu)) {
-      const parsedSeq = Number(match[1])
-      if (Number.isSafeInteger(parsedSeq) && parsedSeq > 0) citedSeqs.push(parsedSeq)
-    }
-    if (board.posts().length > 0 && citedSeqs.length === 0) {
-      throw new Error('monitor report must cite at least one existing #seq')
-    }
-    for (const seq of citedSeqs) {
+      const seq = Number(match[1])
       if (!board.hasPostSeq(seq)) throw new Error(`unknown #${String(seq)} in monitor report`)
+      if (seq > start) cited = true
+    }
+    if (!cited) throw new Error('monitor must cite at least one #seq in this round')
+    if (kind !== 'stall' && (kind !== undefined || !/^\s*\[stall\]/i.test(text)))
+      throw new Error('monitor must send a [stall] alert')
+    const tick = this.#tick
+    if (!tick || tick.executor !== actor) throw new Error('monitor needs a current host Tick')
+    const beforeCommit = () => {
+      if (!this.#current(tick) || tick.alertSeq || deriveMemberState(actor) !== 'working')
+        throw new Error('monitor Tick expired or already reported')
+      const incident = this.#incident()
+      if (incident?.key !== tick.key || !incident.targets.has(name))
+        throw new Error('monitor needs a current actionable target')
+    }
+    beforeCommit()
+    return {
+      monitorAlert: true as const,
+      beforeCommit,
+      onCommitted: (post: BoardPostRecord) => {
+        tick.alertSeq = post.seq
+      },
     }
   }
 
-  evaluatePassiveNow(): void {
-    if (this.#deps.isClosed() || this.#deps.board.finished || this.effectiveMode() !== 'passive') {
-      return
-    }
-    const board = this.#deps.board
-    if (!this.#isPassiveStallEligible()) {
-      this.#idleAt = null
-      if (board.stallAlert !== null) {
+  #incident() {
+    const d = this.#deps
+    return d.isClosed() || d.board.finished || d.hasPendingWork() ? null : assessStall(d.board)
+  }
+
+  #evaluate(executor: SwarmMemberRecord | null): void {
+    const { board } = this.#deps
+    const incident = this.#incident()
+    if (!incident) {
+      this.#since = Date.now()
+      if (board.stallAlert) {
         board.setStallAlert(null)
+        this.#deps.emitStateChanged()
       }
       return
     }
-    const now = Date.now()
-    if (this.#idleAt === null) {
-      this.#idleAt = now
-    }
-    const elapsed = now - this.#idleAt
-    const threshold = this.thresholdMs()
-    const incidentKey = buildIncidentKey(board)
-    if (board.stallAlert?.incident_key === incidentKey) {
+    const elapsed = Date.now() - this.#since
+    if (executor) {
+      if (
+        elapsed < this.#deps.intervalMs ||
+        this.#dispatching ||
+        !available(executor) ||
+        deriveMemberState(executor) === 'working' ||
+        board.monitorTickKey === incident.key ||
+        !incident.hasEvidence
+      )
+        return
+      void this.#dispatch({
+        key: incident.key,
+        executor,
+        session: executor.dsh_session_id ?? executor.conversation_id,
+      })
       return
     }
-    if (elapsed < threshold) return
-    const alert: SwarmStallAlert = {
-      incident_key: incidentKey,
-      since_iso: new Date(this.#idleAt).toISOString(),
+    if (board.stallAlert?.incident_key === incident.key || elapsed < this.#thresholdMs()) return
+    board.setStallAlert({
+      incident_key: incident.key,
+      since_iso: new Date(this.#since).toISOString(),
       board_seq: board.head,
       reason: `All active members have waited for ${String(Math.round(elapsed / 60_000))}m with unfinished work.`,
       idle_ms: elapsed,
-    }
-    board.setStallAlert(alert)
+    })
     this.#deps.emitStateChanged()
   }
 
-  #isPassiveStallEligible(): boolean {
-    const board = this.#deps.board
-    if (this.#deps.hasPendingWakes()) return false
-    if (!hasUnfinishedWork(board)) return false
-    const tasks = board.tasksSnapshot().tasks
-    if (tasks.some((task) => task.state === 'waiting' && task.waiting?.provider_type === 'user')) {
-      return false
-    }
-    const nonAux = board
-      .allMembers()
-      .filter((member) => !member.killed && member.retired !== true && !isAuxiliaryMember(member))
-    const owners = nonAux.filter((member) => !isCoordinatorMember(member))
-    if (owners.length === 0 && tasks.length === 0) return false
-    if (
-      owners.length > 0 &&
-      owners.every((member) => Boolean(member.manual_pause) || member.paused)
-    ) {
-      return false
-    }
-    return nonAux.every((member) => {
-      const state = deriveMemberState(member)
-      return state === 'waiting' || state === 'stopped'
-    })
-  }
-
-  #startPassiveTimer(): void {
-    const threshold = this.thresholdMs()
-    const desiredInterval = Math.min(
-      MAX_PASSIVE_CHECK_INTERVAL_MS,
-      Math.max(MIN_PASSIVE_CHECK_INTERVAL_MS, Math.floor(threshold / 2)),
+  #current(tick: Tick): boolean {
+    const { executor } = tick
+    return (
+      this.#tick === tick &&
+      !this.#deps.isClosed() &&
+      !this.#deps.board.finished &&
+      this.#mode() === 'active' &&
+      this.#executor() === executor &&
+      available(executor) &&
+      (executor.dsh_session_id ?? executor.conversation_id) === tick.session
     )
-    if (this.#timer !== null && this.#pollMs === desiredInterval) return
-    this.#stopTimer()
-    this.#pollMs = desiredInterval
-    this.#timer = setInterval(() => {
-      this.evaluatePassiveNow()
-    }, desiredInterval)
-    if (typeof this.#timer.unref === 'function') this.#timer.unref()
   }
 
-  #stopTimer(): void {
-    if (this.#timer !== null) {
-      clearInterval(this.#timer)
-      this.#timer = null
+  async #dispatch(tick: Tick) {
+    const { board, adapter, logger, isClosed } = this.#deps
+    const { executor } = tick
+    const valid = () => this.#current(tick) && this.#incident()?.key === tick.key
+    const before = { ...executor }
+    const { name } = before
+    const epoch = board.roundEpoch
+    const origin = adapter.memberTurn?.(before)
+    const ownsWake = () => {
+      const turn = adapter.memberTurn?.(executor)
+      return (
+        !isClosed() &&
+        !board.finished &&
+        board.roundEpoch === epoch &&
+        board.member(name) === executor &&
+        available(executor) &&
+        deriveMemberState(executor) === 'working' &&
+        executor.dsh_session_id === before.dsh_session_id &&
+        executor.conversation_id === before.conversation_id &&
+        (origin == null || turn == null || origin === turn)
+      )
     }
-    this.#pollMs = 0
+    let sent = false
+    this.#dispatching = true
+    this.#tick = tick
+    try {
+      board.transitionMember(name, { type: 'wake' })
+      if (!valid()) return
+      const delivery: SwarmTurnDelivery = {
+        kind: 'monitor_tick',
+        reason: 'monitor_tick',
+        text: buildMonitorTickPrompt(),
+        messages: [],
+        triggerSeq: null,
+        seqs: [],
+      }
+      let cancelled = false
+      await adapter.deliverTurn(executor, delivery, () => {
+        cancelled = !ownsWake() || !valid()
+        return cancelled ? null : delivery
+      })
+      sent = !cancelled
+      if (sent && !isClosed() && !board.finished && board.roundEpoch === epoch)
+        board.monitorTickKey = tick.key
+    } catch (error) {
+      logger.error(`monitor ${name} tick failed: ${errorMessage(error)}`)
+    } finally {
+      this.#dispatching = false
+      if (!sent && this.#tick === tick) this.#tick = undefined
+      if (!sent && ownsWake()) {
+        board.transitionMember(
+          name,
+          before.status === 'stopped'
+            ? { type: 'stop', waitSince: before.wait_since }
+            : {
+                type: 'park',
+                since: before.wait_since,
+                mentionsOnly: before.wake_mode !== 'anything',
+              },
+        )
+      }
+    }
   }
 }

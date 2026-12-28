@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import type { Board } from '@host/board'
 import {
-  getPublicRoleCapabilities,
   resolvePublicRole,
   REVIEW_POLICIES,
   SWARM_THREAD_OPS,
@@ -13,9 +12,12 @@ import {
 } from '@shared'
 import {
   executeAssignTask,
-  requireTask,
+  requireOwner,
+  requireLiveTaskActor,
+  resolveReviewerName,
   runTaskSerialized,
   type TaskActionResult,
+  type TaskDependencies,
 } from './assign.ts'
 import { executeSubmitTask, executeVerdictTask } from './verdict.ts'
 
@@ -150,45 +152,8 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
   return base
 }
 
-function requireTaskMember(board: Board, rawName: string): SwarmMemberRecord {
-  const name = rawName.trim().replace(/^@/u, '').toLowerCase()
-  const member = board.member(name)
-  if (member === null || member.killed || member.retired === true) {
-    throw new Error(`member ${JSON.stringify(name)} not active`)
-  }
-  return member
-}
-
-function requireLiveTaskActor(board: Board, actorName: string): SwarmMemberRecord {
-  const member = requireTaskMember(board, actorName)
-  if (member.manual_pause != null) {
-    throw new Error(`member ${JSON.stringify(member.name)} is manually paused`)
-  }
-  return member
-}
-
-function resolveReviewerName(
-  board: Board,
-  rawName: string | null | undefined,
-  ownerName: string | null,
-): string | null {
-  if (rawName == null) return null
-  const rev = requireTaskMember(board, rawName)
-  if (!getPublicRoleCapabilities(rev).canVerifyTask) {
-    throw new Error(`@${rev.name} lacks verifier duty`)
-  }
-  if (ownerName !== null && ownerName.toLowerCase() === rev.name) {
-    throw new Error('reviewer must differ from owner')
-  }
-  return rev.name
-}
-
 export async function executeTaskAction(
-  deps: {
-    readonly board: Board
-    readonly emitStateChanged: () => void
-    readonly isRetiring?: (name: string) => boolean
-  },
+  deps: TaskDependencies,
   actor: SwarmMemberRecord,
   input: SwarmTaskArgs,
 ): Promise<TaskActionResult> {
@@ -208,7 +173,7 @@ export async function executeTaskAction(
     event?: Parameters<Board['tasks']['updateTask']>[2],
   ) =>
     runTaskSerialized(board, taskId, async () => {
-      const liveActor = requireLiveTaskActor(board, actor.name)
+      const liveActor = requireLiveTaskActor(deps, actor.name)
       return commit({ task: board.tasks.updateTask(liveActor.name, patch, event) })
     })
   if (op === 'list') {
@@ -237,7 +202,7 @@ export async function executeTaskAction(
   }
   if (op === 'get') {
     const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'].trim() : ''
-    const task = requireTask(board, taskId)
+    const task = board.tasks.requireTask(taskId)
     const snap = board.tasksSnapshot()
     const latestVerdict = snap.verdicts.findLast((v) => v.task_id === task.id)
     return {
@@ -284,17 +249,8 @@ export async function executeTaskAction(
           )
       }
       const parsed = CREATE_TASK_SCHEMA.parse(payload)
-      let ownerName: string | null = null
-      if (parsed.owner != null) {
-        const owner = requireTaskMember(board, parsed.owner)
-        if (!getPublicRoleCapabilities(owner).canOwnTask) {
-          throw new Error(
-            `${resolvePublicRole(owner)} @${owner.name} cannot own implementation tasks. Use a Worker owner and a separate Verifier as reviewer_id.`,
-          )
-        }
-        ownerName = owner.name
-      }
-      const reviewerName = resolveReviewerName(board, parsed.reviewer_id, ownerName)
+      const ownerName = parsed.owner == null ? null : requireOwner(deps, parsed.owner).name
+      const reviewerName = resolveReviewerName(deps, parsed.reviewer_id, ownerName)
       return commitVer({
         task: board.tasks.createTask(actor.name, {
           ...parsed,
@@ -305,28 +261,22 @@ export async function executeTaskAction(
     }
     case 'assign':
       needCoord()
-      return executeAssignTask(deps, actor, payload, requireTaskMember, requireLiveTaskActor)
+      return executeAssignTask(deps, actor, payload)
     case 'assign_reviewer': {
       needCoord()
       const parsed = ASSIGN_REVIEWER_SCHEMA.parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
-        const liveActor = requireLiveTaskActor(board, actor.name)
-        const current = requireTask(board, parsed.task_id)
-        const reviewerName = resolveReviewerName(board, parsed.reviewer_id, current.owner)
-        if (
-          reviewerName === current.reviewer_id &&
-          (parsed.expected_revision === undefined || parsed.expected_revision === current.revision)
-        ) {
+        const liveActor = requireLiveTaskActor(deps, actor.name)
+        const current = board.tasks.requireTask(parsed.task_id, parsed.expected_revision)
+        const reviewerName = resolveReviewerName(deps, parsed.reviewer_id, current.owner)
+        if (reviewerName === current.reviewer_id) {
           return { ok: true, task: current, duplicate: true }
         }
         return commit({
           task: board.tasks.updateTask(
             liveActor.name,
             {
-              task_id: current.id,
-              ...(parsed.expected_revision !== undefined
-                ? { expected_revision: parsed.expected_revision }
-                : {}),
+              ...parsed,
               reviewer_id: reviewerName,
               bump_assignment: true,
             },
@@ -352,15 +302,21 @@ export async function executeTaskAction(
           `${
             actorRole === 'coordinator'
               ? 'Use assign to change owner and assign_reviewer to change reviewer_id.'
-              : 'Only coordinator can assign owner or reviewer_id.'
+              : 'Only coordinator can assign owner or reviewer_id. Check ownership and revision with get before retrying.'
           } No update applied.`,
         )
       }
       const parsed = UPDATE_TASK_SCHEMA.parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
-        const liveActor = requireLiveTaskActor(board, actor.name)
+        const liveActor = requireLiveTaskActor(deps, actor.name)
         const liveRole = resolvePublicRole(liveActor)
-        const current = requireTask(board, parsed.task_id)
+        const current = board.tasks.requireTask(parsed.task_id)
+        if (
+          (current.review_policy === 'independent' || parsed.review_policy === 'independent') &&
+          ('summary' in payload || 'evidence' in payload)
+        ) {
+          throw new Error('Use submit for summary and evidence.')
+        }
         if (liveRole === 'verifier') throw new Error('verifier cannot update task')
         if (liveRole === 'worker' && current.owner !== liveActor.name) {
           throw new Error(
@@ -387,7 +343,7 @@ export async function executeTaskAction(
       const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'] : ''
       const fn = op === 'submit' ? executeSubmitTask : executeVerdictTask
       return runTaskSerialized(board, taskId, async () => {
-        const liveActor = requireLiveTaskActor(board, actor.name)
+        const liveActor = requireLiveTaskActor(deps, actor.name)
         return fn(deps, liveActor, payload)
       })
     }

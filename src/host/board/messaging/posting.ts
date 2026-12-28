@@ -1,10 +1,4 @@
-import {
-  isMemberWakeBlocked,
-  parseMentions,
-  type BoardPostRecord,
-  type BoardRecord,
-  type DecoratedBoardMessage,
-} from '@shared'
+import { type BoardPostRecord, type BoardRecord, type DecoratedBoardMessage } from '@shared'
 import { BoardStorageError, type BoardEventsLog, type BoardLog } from '@host/persistence'
 import type { ChannelRegistry } from './channels.ts'
 import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
@@ -12,7 +6,7 @@ import type { BoardRateLimiter } from './limiter.ts'
 import type { BoardReceiptStore } from './receipts.ts'
 import type { BoardRoster } from '../roster/store.ts'
 import * as queries from '../queries.ts'
-import { collectAddressedMembers } from '../search.ts'
+import { resolveRoute } from './routes.ts'
 import type { BoardTaskStore } from '../tasks/store.ts'
 import type {
   AppendPostInput,
@@ -20,7 +14,7 @@ import type {
   BoardReadView,
   LookupRequestInput,
 } from '../types.ts'
-import { addressText, prepareBoardPost } from '../roster/validation.ts'
+import { prepareBoardPost } from '../roster/validation.ts'
 
 export interface PostExecutionParts {
   readonly log: BoardLog
@@ -80,7 +74,7 @@ export function flushPendingPostBroadcast(
     if (retry.length) deps.onPost(msg, retry, closesRound)
     return
   }
-  if (!receipts.hasTargetsFor(seq)) initTargets(deps.parts, roundStartSeq, rec, msg, [])
+  if (!receipts.hasTargetsFor(seq)) initTargets(deps.parts, roundStartSeq, rec, [])
   receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg, undefined, closesRound))
 }
 
@@ -98,7 +92,7 @@ export function lookupDuplicatePost(
     throw new Error('assignment brief not committed; retry via swarm task assign')
   }
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
-  if (input.deferBroadcast !== true) {
+  if (input.deferBroadcast !== true && existing.record.route) {
     flushPendingPostBroadcast(deps, existing.seq, decorated, input.closesRound)
   }
   return {
@@ -163,17 +157,19 @@ export async function executeAppendPost(
       ) {
         failUncertain('channel history uncertain; non-main blocked')
       }
-      if (
-        parseMentions(addressText(input), {
-          roster: [...roster.membersMap.keys()],
-          channels: ch.channelsMap.keys(),
-          acceptUnknownChannels: true,
-        }).channels.length > 0
-      ) {
+      if (input.to?.some((selector) => selector.trim().startsWith('@#'))) {
         failUncertain('channel history uncertain; @#channel blocked')
       }
     }
     const links = resolvePostLinks(tasks, input)
+    const route = resolveRoute(deps.parts, input, prepared.agent, links.task_id)
+    const warnings = route.targets.flatMap((t) =>
+      t.suppressed
+        ? [
+            `@${t.member} suppressed: ${t.suppressed}.${t.suppressed === 'no_current_collaboration' ? ' Ask the coordinator to address this member directly.' : ''}`,
+          ]
+        : [],
+    )
     const limitDecision = lim.allow()
     if (!limitDecision.allowed) throw limitDecision.error
     input.beforeCommit?.()
@@ -181,6 +177,7 @@ export async function executeAppendPost(
     const record = log.appendPost(
       {
         agent: prepared.agent,
+        route,
         text: prepared.text,
         channel: prepared.channel,
         ...(fp !== null ? { request_id: fp.requestId, request_hash: fp.requestHash } : {}),
@@ -195,13 +192,7 @@ export async function executeAppendPost(
         }
         receipts.markPendingBroadcast(durableRecord.seq, roundStartSeq)
         if (input.assign_ver === undefined) {
-          initTargets(
-            deps.parts,
-            roundStartSeq,
-            durableRecord,
-            queries.decorateBoardMessage(deps.readView(), durableRecord),
-            prepared.warnings,
-          )
+          initTargets(deps.parts, roundStartSeq, durableRecord, warnings)
         }
       },
     )
@@ -212,11 +203,14 @@ export async function executeAppendPost(
         deps.onPost(decorated, undefined, input.closesRound),
       )
     }
-    return { seq: record.seq, message: decorated, warnings: prepared.warnings }
+    return { seq: record.seq, message: decorated, warnings }
   })
 }
 
 export function resolveRequestFingerprint(input: {
+  readonly to?: readonly string[]
+  readonly directed_brief?: true
+  readonly assign_ver?: number
   readonly request_id?: string | null
   readonly text: string
   readonly channel?: string | null
@@ -234,6 +228,17 @@ export function resolveRequestFingerprint(input: {
       : null
   const requestHash = computePostIntentHash({
     text: input.text,
+    ...(input.to !== undefined
+      ? {
+          to: input.to,
+          operation:
+            input.assign_ver !== undefined
+              ? ('assignment' as const)
+              : input.directed_brief
+                ? ('brief' as const)
+                : ('post' as const),
+        }
+      : {}),
     channelPresent,
     channelNormalized,
     suggestPrompt: input.suggest_prompt ?? null,
@@ -245,23 +250,14 @@ export function resolveRequestFingerprint(input: {
 }
 
 function initTargets(
-  { receipts, roster, ch }: PostExecutionParts,
+  { receipts, roster }: PostExecutionParts,
   roundStartSeq: number,
   record: BoardPostRecord,
-  decorated: DecoratedBoardMessage,
   warnings: readonly string[],
 ): void {
-  const { membersMap, finished: boardFinished } = roster
-  const { channelsMap } = ch
-  const parsed = parseMentions(addressText(record), {
-    roster: [...membersMap.keys()],
-    channels: channelsMap.keys(),
-    acceptUnknownChannels: true,
-  })
-  const resolved = collectAddressedMembers(membersMap, decorated, {
-    excludeRetired: true,
-    excludeAuthor: true,
-  })
+  const { membersMap } = roster
+  const resolved =
+    record.route?.targets.map((t) => t.member) ?? receipts.getResolvedTargets(record.seq) ?? []
   receipts.recordTargets({
     seq: record.seq,
     agent: record.agent,
@@ -273,28 +269,22 @@ function initTargets(
             const m = membersMap.get(name)
             return m && Math.max(m.last_read_seq, m.last_nudged_seq, m.wait_since) >= record.seq
           }),
-    unresolved: parsed.unknown,
+    unresolved: [],
     warnings,
     roundStartSeq,
   })
   for (const name of resolved) {
     const target = membersMap.get(name)
     if (target === undefined) continue
+    const suppressed =
+      record.route?.targets.find((t) => t.member === name)?.suppressed ??
+      (roster.monitorInactive(target) ? 'monitor_inactive' : undefined)
     receipts.recordOutcome({
       seq: record.seq,
       recipient: name,
       roundStartSeq,
-      ...(isMemberWakeBlocked(target, boardFinished)
-        ? {
-            status: 'suppressed' as const,
-            reason: target.killed
-              ? 'killed'
-              : target.retired
-                ? 'retired'
-                : target.manual_pause
-                  ? 'manual_pause'
-                  : 'finished',
-          }
+      ...(suppressed
+        ? { status: 'suppressed' as const, reason: suppressed }
         : {
             status: 'queued' as const,
             path: target.wake_mode === 'working' ? ('in_turn' as const) : ('wake' as const),

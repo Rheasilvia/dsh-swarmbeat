@@ -1,15 +1,15 @@
 import type { z } from 'zod'
-import { parseMentions, type PostDeliveryDetail, type SwarmMemberRecord } from '@shared'
+import {
+  isMonitorMember,
+  normalizedSelectors,
+  parseMentions,
+  type PostDeliveryDetail,
+  type SwarmMemberRecord,
+} from '@shared'
 import type { Board, ReadBoardResult } from '@host/board'
 import type { WakeEngine } from '@host/wake'
 import type { PostMessageArgsSchema, ReadBoardArgsSchema } from './schemas.ts'
-import {
-  collectUnreadMentionWarning,
-  hasEffectiveBoardMention,
-  isCheckpointPost,
-  shouldTrackUnaddressedWorkerPost,
-  shouldWarnUnaddressedPost,
-} from '../helpers.ts'
+import { collectUnreadMentionWarning, shouldWarnUnaddressedPost } from '../helpers.ts'
 import { assertIndependentReviewsAccepted } from '../tasks/review.ts'
 import type { SwarmLifecycle } from '../lifecycle.ts'
 import { collectReadOnlyMentionWarning } from './guards.ts'
@@ -43,6 +43,7 @@ function pickDefined<T extends Record<string, unknown>>(
 export async function executeBoardPost(
   deps: {
     readonly board: Board
+    readonly channelsEnabled: boolean
     readonly wake: WakeEngine
     readonly lifecycle: SwarmLifecycle
     readonly spawner: WorkerSpawner
@@ -52,14 +53,11 @@ export async function executeBoardPost(
   actor: SwarmMemberRecord,
   input: z.infer<typeof PostMessageArgsSchema>,
 ): Promise<ExecuteBoardPostOutcome> {
-  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
-  deps.stallController.assertMonitorCanPost(actor, input.text)
-  if (/\[stall\]/i.test(input.text) && !deps.stallController.canMonitorPostStall(actor)) {
-    throw new Error('monitor is not active; stale [stall] post rejected')
-  }
+  const to = input.to === undefined ? undefined : normalizedSelectors(input.to)
   const postFields = {
     text: input.text,
     ...pickDefined({
+      to,
       channel: input.channel,
       request_id: input.request_id,
       suggest_prompt: input.suggest_prompt,
@@ -100,12 +98,13 @@ export async function executeBoardPost(
   const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
   const hasMention =
     isCoordinatorLeadingDone &&
+    !to?.length &&
     parseMentions(input.text, {
       roster: deps.board.memberNames(),
       channels: deps.board.listChannels().map((ch) => ch.name),
       acceptUnknownChannels: true,
     }).ordered.length > 0
-  const closesRound = isCoordinatorLeadingDone && !hasMention
+  const closesRound = isCoordinatorLeadingDone && !to?.length && !hasMention
   const existingDuplicate = deps.board.lookupRequestId({
     agent: actor.name,
     closesRound,
@@ -120,6 +119,19 @@ export async function executeBoardPost(
   if (existingDuplicate !== null && !resumeUnfinishedDone) {
     return formatOutcome(existingDuplicate, existingDuplicate.warnings, true)
   }
+  if (!to && !resumeUnfinishedDone)
+    throw new Error('to is required. Use [] for a board-only post or ["@name"] to address someone.')
+  if (hasMention)
+    throw new Error(
+      'Conflicting [done] with empty to. To finish, keep [done] and remove @mentions. Otherwise set to.',
+    )
+  if (!deps.channelsEnabled && (input.channel != null || to?.some((s) => s.startsWith('@#'))))
+    throw new Error('channels are disabled: post_message does not accept channel or @# recipients')
+  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
+  const recipients = to ?? []
+  const alert = isMonitorMember(actor)
+    ? deps.stallController.prepareAlert(actor, input.text, recipients, input.kind)
+    : undefined
   if (closesRound) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.spawner.hasPendingAdds(),
@@ -130,6 +142,7 @@ export async function executeBoardPost(
             agent: actor.name,
             closesRound,
             ...postFields,
+            to: recipients,
             beforeCommit: () => assertIndependentReviewsAccepted(deps.board),
           }))
         if (!entry.duplicate || resumeUnfinishedDone) {
@@ -145,42 +158,43 @@ export async function executeBoardPost(
   const posted = await deps.board.append({
     agent: actor.name,
     ...postFields,
+    to: recipients,
+    ...alert,
   })
   if (posted.duplicate) {
     return formatOutcome(posted, posted.warnings, true)
   }
-  deps.stallController.recordProgress()
+  if (!alert) deps.stallController.recordProgress()
   const extraWarnings: string[] = []
   if (isCoordinatorLeadingDone) {
     extraWarnings.push(
-      '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
+      '[done] with recipients is a directed post. Use to: [] without mentions to finish the swarm.',
     )
   }
   if (suggestedPrompt !== undefined) {
     extraWarnings.push(
       isCoordinatorLeadingDone
-        ? 'suggest_prompt on post_message was ignored because this [done] post has @ mentions; remove @ mentions to close, or pass suggest_prompt on swarm_wait while active.'
+        ? 'suggest_prompt on post_message was ignored because this [done] post has recipients; use to: [] without mentions to close, or pass suggest_prompt on swarm_wait while active.'
         : 'suggest_prompt on post_message applies only to an unaddressed [done] closing post and was ignored; pass suggest_prompt on swarm_wait while active.',
     )
   }
-  if (shouldTrackUnaddressedWorkerPost(actor)) {
-    const addressed = hasEffectiveBoardMention(deps.board, actor.name, input.text)
-    const checkpoint = isCheckpointPost(input.text)
-    const warned =
-      !addressed &&
-      shouldWarnUnaddressedPost(deps.board, actor, input.text, {
-        coordinatorDeferredPark: deps.turnState.deferredParkOf('coordinator').active,
-      })
-    if (warned) {
-      extraWarnings.push(
-        'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-      )
-    }
-    deps.turnState.recordWorkerPost(actor.name, posted.seq, { addressed, checkpoint })
-  }
+  if (
+    !posted.message.addressed_members?.length &&
+    shouldWarnUnaddressedPost(deps.board, actor, input.text, {
+      coordinatorDeferredPark: deps.turnState.deferredParkOf('coordinator').active,
+    })
+  )
+    extraWarnings.push(
+      'No member was addressed. Use to: ["@coordinator"] or name a peer in to if someone should act now.',
+    )
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
   if (unreadWarning !== null) extraWarnings.push(unreadWarning)
-  const readOnlyWarning = collectReadOnlyMentionWarning(deps.board, actor, input.text)
+  const readOnlyWarning = collectReadOnlyMentionWarning(
+    deps.board,
+    actor,
+    input.text,
+    posted.message.mentions,
+  )
   if (readOnlyWarning !== null) extraWarnings.push(readOnlyWarning)
   if (extraWarnings.length > 0) {
     deps.board.recordPostWarnings(posted.seq, extraWarnings)

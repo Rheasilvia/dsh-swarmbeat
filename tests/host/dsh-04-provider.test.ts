@@ -23,10 +23,10 @@ import {
 import type {
   DshAllowedExecHost,
   DshSessionDataCreateOptions,
-  DshWorkingDirectoryHost,
   DshWritableSessionData,
-} from '@host/compat'
-import { createDsh04RuntimeProvider } from '@host/providers'
+  DshWorkingDirectoryHost,
+} from '@host/adapter/dsh-04'
+import { createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmAddCodedError, type CreateMemberSpec } from '@host/swarm'
 import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'
 

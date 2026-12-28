@@ -370,10 +370,13 @@ export async function verifySettingsRuntime(
     const r2Header = await readFirstNonInheritedRequestConfig(dshHome, r2Added.conversation_id)
     assert.equal(r2Worker.model, root1Model)
     assert.equal(r2Header.model, root1Model)
-    r2Worker.call('post_message', { text: '@coordinator [done] Root 2 worker done.' })
+    r2Worker.call('post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator [done] Root 2 worker done.',
+    })
     ;(await provider.next('set-r2')).say('Root 2 worker done.')
     root2 = await nextRoot2()
-    root2.call('post_message', { text: '[done] Root 2 complete.' })
+    root2.call('post_message', { to: [], text: '[done] Root 2 complete.' })
     root2 = await nextRoot2()
     root2.say('Root 2 complete.')
 
@@ -396,7 +399,10 @@ export async function verifySettingsRuntime(
     await view(page).send('Proceed with high effort, fork, helper, and verifier checks.')
     root1 = await nextRoot1()
 
-    root1.call('post_message', { text: '@set-existing Confirm unchanged model.' })
+    root1.call('post_message', {
+      to: ['@set-existing'],
+      text: '@set-existing Confirm unchanged model.',
+    })
     root1 = await nextRoot1()
     const existingWake = await provider.next('set-existing')
     assert.equal(existingWake.model, root1Model, 'Existing member must keep initial model')
@@ -551,7 +557,7 @@ export async function verifySettingsRuntime(
     resetWorker.call('read_board', { since: 0 })
     ;(await provider.next('set-reset')).say('Post-reset worker done.')
 
-    root1.call('post_message', { text: '[done] Settings verification complete.' })
+    root1.call('post_message', { to: [], text: '[done] Settings verification complete.' })
     root1 = await nextRoot1()
     root1.say('Settings verification complete.')
     await bar.waitFor({ state: 'hidden' })

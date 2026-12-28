@@ -1,6 +1,8 @@
 import { mockLlm } from '@fixtures/llm'
+import { randomUUID, createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -66,6 +68,7 @@ function createHarness(ctx: Context, workspaceDir: string) {
         ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
       }),
       entries: () => [],
+      snapshotEvents: () => [],
     } as unknown as Session
 
     const agentCtx = {
@@ -100,6 +103,8 @@ function createHarness(ctx: Context, workspaceDir: string) {
         followups.push(msg)
       },
       inject: () => undefined,
+      cancel: () => undefined,
+      whenIdle: async () => undefined,
     } as unknown as Agent
 
     const handle: MockAgentHandle = { agent, tools, followups }
@@ -211,10 +216,8 @@ function createHarness(ctx: Context, workspaceDir: string) {
 function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
   readonly adapter: SwarmAgentAdapter
   readonly deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }>
-  readonly timers: Map<string, () => void>
 } {
   const deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }> = []
-  const timers = new Map<string, () => void>()
   const adapter: SwarmAgentAdapter = {
     createCoordinator: ({ workspace }) => ({
       conversationId: `conv-coordinator-${workspace.kind}`,
@@ -227,15 +230,9 @@ function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
     stopMember: () => undefined,
     currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
     listModels: () => ({ models: [] }),
-    startMonitorTimer: (name, _intervalMs, onTick) => {
-      timers.set(name, onTick)
-    },
-    stopMonitorTimer: (name) => {
-      timers.delete(name)
-    },
     ...overrides,
   }
-  return { adapter, deliveries, timers }
+  return { adapter, deliveries }
 }
 
 describe('host stage & runtime hardening', () => {
@@ -253,6 +250,187 @@ describe('host stage & runtime hardening', () => {
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  async function stageOrigins() {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-origin-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createHarness(ctx, ws)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+    const swarmId = 'stage-origins'
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-origins' as never,
+      agent: mock.createMockAgent(swarmId).agent,
+      rawInput: 'verify stage origins',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const swarm = ctx.agySwarm.getSwarm(swarmId)!
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'builder',
+      brief: 'stage views',
+      workspace: 'inherit',
+    })
+    const createRoot = (body: string) => {
+      const path = join(root, body)
+      mkdirSync(path)
+      writeFileSync(join(path, 'output.html'), body)
+      writeFileSync(join(path, 'script.js'), body + '-script')
+      return { kind: 'share' as const, owned: true, path, id: randomUUID() }
+    }
+    const a = createRoot('A')
+    const b = createRoot('B')
+    const { board } = swarm
+    board.updateMemberMetadata('builder', { workspace: a, workspaces: [a, b] })
+    const publish = (path: string) => swarm.executeTool('builder', 'stage_artifact', { path })
+    const content = (id: string, asset = '') =>
+      mock.routes
+        .get('/api/agy-swarm/stage/content')!
+        .fetch(
+          new Request(
+            `http://localhost/api/agy-swarm/stage/content?swarmId=${swarmId}&artifactId=${id}${asset}`,
+          ),
+        )
+    return { a, b, board, swarm, publish, content, ws }
+  }
+
+  it('binds absolute stage publication, evidence and HTTP bytes to the requested private root', async () => {
+    const { a, b, board, publish, content } = await stageOrigins()
+    const first = await publish(join(a.path, 'output.html'))
+    const second = await publish(join(b.path, 'output.html'))
+    expect.soft(second.artifactId).not.toBe(first.artifactId)
+    expect.soft(second.unchanged).not.toBe(true)
+    expect.soft(await (await content(first.artifactId!)).text()).toBe('A')
+    expect.soft(await (await content(second.artifactId!)).text()).toBe('B')
+    expect
+      .soft(await (await content(second.artifactId!, '&asset=script.js')).text())
+      .toBe('B-script')
+    expect
+      .soft(board.stageArtifactFingerprint(second.artifactId!)?.sha256)
+      .toBe(createHash('sha256').update('B').digest('hex'))
+    await expect(publish('output.html')).rejects.toThrow(/ambiguous.*absolute/i)
+  })
+
+  it('pins a private origin through restart, descriptor reordering, loss and replacement', async () => {
+    const { a, b, board, ws, publish, content } = await stageOrigins()
+    const published = await publish(join(b.path, 'output.html'))
+    const id = published.artifactId!
+    board.updateMemberMetadata('builder', { workspaces: [b, a] })
+    const cold = new Board({ swarmId: board.swarmId, dir: board.dir, readOnly: true })
+    try {
+      const sha256 = createHash('sha256').update('B').digest('hex')
+      expect(cold.stageArtifact(id)).toMatchObject({
+        workspaceId: b.id,
+        dedupeKey: `${b.id}:output.html`,
+      })
+      expect(cold.stageArtifactFingerprint(id)?.sha256).toBe(sha256)
+      expect(cold.verifyStageEvidence({ artifact_id: id, content_sha256: sha256 })?.id).toBe(id)
+      expect(await (await content(id)).text()).toBe('B')
+      rmSync(join(b.path, 'script.js'))
+      expect((await content(id, '&asset=script.js')).status).toBe(404)
+      writeFileSync(join(ws, 'output.html'), 'old-project-file')
+      renameSync(b.path, b.path + '-moved')
+      expect((await content(id)).status).toBe(404)
+      mkdirSync(b.path)
+      writeFileSync(join(b.path, 'output.html'), 'unrelated replacement')
+      expect((await content(id)).status).toBe(404)
+      expect(cold.stageArtifact(id)).toBeNull()
+      expect(board.stageArtifactFingerprint(id)).toBeNull()
+      expect(() => board.verifyStageEvidence({ artifact_id: id })).toThrow(/missing|stale/)
+      await expect(publish(join(b.path, 'output.html'))).rejects.toThrow(/origin/)
+    } finally {
+      cold.close()
+    }
+  })
+
+  it('distinguishes new publications from legacy roots and suppresses old ambiguous entries', async () => {
+    const { a, b, board, publish, content } = await stageOrigins()
+    const legacyA = { path: a.path, kind: a.kind, owned: true }
+    const legacyB = { path: b.path, kind: b.kind, owned: true }
+    board.updateMemberMetadata('builder', { workspace: legacyA, workspaces: [legacyA, legacyB] })
+    const prior = board.upsertStageArtifact({
+      member: 'builder',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@builder:output.html',
+      target: 'output.html',
+      kind: 'html',
+    })
+    const first = await publish(join(a.path, 'output.html'))
+    const second = await publish(join(b.path, 'output.html'))
+    expect(first.artifactId).not.toBe(second.artifactId)
+    expect((await content(prior.artifact.id)).status).toBe(404)
+    expect(await (await content(second.artifactId!)).text()).toBe('B')
+    const cold = new Board({ swarmId: board.swarmId, dir: board.dir, readOnly: true })
+    try {
+      expect(cold.stageArtifact(prior.artifact.id)).toBeNull()
+      expect(cold.stageSnapshot().artifacts.map((artifact) => artifact.id)).toEqual([
+        first.artifactId,
+        second.artifactId,
+      ])
+      expect(cold.stageArtifactFingerprint(second.artifactId!)?.sha256).toBe(
+        createHash('sha256').update('B').digest('hex'),
+      )
+    } finally {
+      cold.close()
+    }
+  })
+
+  it('skips ambiguous done-post references and watches each private root independently', async () => {
+    const { a, b, board, swarm, content } = await stageOrigins()
+    writeFileSync(join(b.path, 'only-b.svg'), '<svg>B</svg>')
+    await swarm.executeTool('builder', 'post_message', {
+      to: ['@coordinator'],
+      text: '[done] output.html and only-b.svg',
+    })
+    expect(board.stageSnapshot().artifacts).toMatchObject([
+      { workspaceId: b.id, target: 'only-b.svg' },
+    ])
+    swarm.onTurnStart('builder')
+    writeFileSync(join(a.path, 'fresh.png'), 'first')
+    writeFileSync(join(b.path, 'fresh.png'), 'second')
+    const fresh = () =>
+      board.stageSnapshot().artifacts.filter((artifact) => artifact.target === 'fresh.png')
+    await vi.waitFor(() => expect(fresh()).toHaveLength(2))
+    const first = fresh().find((artifact) => artifact.workspaceId === a.id)!
+    const second = fresh().find((artifact) => artifact.workspaceId === b.id)!
+    expect(await (await content(first.id)).text()).toBe('first')
+    expect(await (await content(second.id)).text()).toBe('second')
+    writeFileSync(join(b.path, 'fresh.png'), 'second updated')
+    await vi.waitFor(() =>
+      expect(board.stageArtifact(second.id)?.revision).toBe(second.revision + 1),
+    )
+    expect(board.stageArtifact(first.id)?.revision).toBe(first.revision)
+    expect(await (await content(second.id)).text()).toBe('second updated')
+  })
+
+  it('never redirects a killed private Stage link to an unrelated project file', async () => {
+    const { a, board, swarm, ws, publish, content } = await stageOrigins()
+    board.updateMemberMetadata('builder', { workspaces: [a] })
+    writeFileSync(join(ws, 'output.html'), 'old-project-file')
+    const staged = await publish(join(a.path, 'output.html'))
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'builder' })
+    const response = await content(staged.artifactId!)
+    expect.soft(await response.text()).not.toBe('old-project-file')
+    expect.soft(response.status).toBe(404)
+    expect(board.stageArtifact(staged.artifactId!)).toBeNull()
+    expect(
+      board.events.all().find((event) => event.object_id === staged.artifactId)?.data,
+    ).toMatchObject({
+      workspace_id: a.id,
+      content_sha256: createHash('sha256').update('A').digest('hex'),
+    })
   })
 
   it('isolates exceptions in flushFile, board.onPost reconciliation, and reconcileOverview with logger warnings', async () => {
@@ -307,6 +485,7 @@ describe('host stage & runtime hardening', () => {
     orch.onTurnStart('worker')
     await expect(
       orch.executeTool('worker', 'post_message', {
+        to: ['@coordinator'],
         text: '@coordinator [done] Check boom.png',
       }),
     ).resolves.toMatchObject({ ok: true })
@@ -785,7 +964,13 @@ describe('host stage & runtime hardening', () => {
     })
   })
 
-  it('guards monitor ticks against failed phase, double-queuing before onTurnStart, token races, and deliverTurn failure', async () => {
+  it('guards monitor ticks against failed phase, double-queuing before onTurnStart, token races, and deliverTurn failure', async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-monitor-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -799,7 +984,7 @@ describe('host stage & runtime hardening', () => {
 
     let resolveSlowTick: (() => void) | null = null
     let shouldRejectNext = false
-    const { adapter, deliveries, timers } = createOrchAdapter({
+    const { adapter, deliveries } = createOrchAdapter({
       deliverTurn: async (member, delivery) => {
         if (delivery.kind === 'monitor_tick') {
           if (shouldRejectNext) {
@@ -845,18 +1030,18 @@ describe('host stage & runtime hardening', () => {
     await orch.executeTool('monitor', 'swarm_wait', { since: orch.board.head })
     await orch.settleAfterTurn('monitor')
     orch.onTurnStart('worker')
-    await orch.executeTool('worker', 'post_message', { text: '[done] stalled work' })
+    await orch.executeTool('worker', 'post_message', { to: [], text: '[done] stalled work' })
     await orch.settleAfterTurn('worker')
 
     const deliveriesBefore = deliveries.length
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(deliveries.length).toBe(deliveriesBefore + 1)
 
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(deliveries.length).toBe(deliveriesBefore + 1)
 
     orch.onTurnStart('coordinator')
-    await orch.executeTool('coordinator', 'post_message', { text: '[done] finish round' })
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: '[done] finish round' })
     await orch.reopen({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'read_board', { since: 0 })
@@ -867,7 +1052,7 @@ describe('host stage & runtime hardening', () => {
     if (slowRelease !== null) {
       ;(slowRelease as () => void)()
     }
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(0)
 
     orch.onTurnStart('monitor')
     await orch.executeTool('monitor', 'read_board', { since: 0 })
@@ -876,16 +1061,27 @@ describe('host stage & runtime hardening', () => {
 
     const monitorCount = (): number =>
       deliveries.filter((item) => item.delivery.kind === 'monitor_tick').length
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(1)
-
-    timers.get('monitor')?.()
+    orch.board.tasks.createThread('coordinator', { id: 'th', title: 'Another round' })
+    orch.board.tasks.createTask('coordinator', {
+      id: 't',
+      thread_id: 'th',
+      title: 'Unfinished',
+      owner: 'worker',
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(monitorCount()).toBe(1)
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: 'New round evidence' })
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(0)
 
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: 'New evidence' })
     orch.board.transitionMember('monitor', { type: 'fail_turn', waitSince: orch.board.head })
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
 
     orch.board.transitionMember('monitor', {
@@ -894,8 +1090,8 @@ describe('host stage & runtime hardening', () => {
       mentionsOnly: true,
     })
     shouldRejectNext = true
-    timers.get('monitor')?.()
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(0)
     expect(errors.some((entry) => entry.includes('monitor offline'))).toBe(true)
     expect(orch.board.member('monitor')?.status).toBe('waiting')
   })

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
@@ -57,12 +57,27 @@ describe('Ticket 05 per-recipient delivery receipts', () => {
       })
       swarm.board.transitionMember('beta', { type: 'resume_working' })
 
+      const head = swarm.board.head
+      const text = '@alpha @beta @ghost sync up'
+      await expect(
+        swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha', '@beta', '@ghost'],
+          text,
+        }),
+      ).rejects.toThrow(/unknown recipient.*@ghost/i)
+      expect(swarm.board.head).toBe(head)
       const posted = await swarm.executeTool('coordinator', 'post_message', {
-        text: '@alpha @beta @ghost sync up',
+        to: ['@beta', '@alpha', '@alpha'],
+        text,
       })
       expect(posted.ok).toBe(true)
 
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await vi.waitFor(() =>
+        expect(
+          swarm.board.deliveryDetail(posted.seq).recipients.find((r) => r.recipient === 'alpha')
+            ?.status,
+        ).toBe('admitted'),
+      )
 
       const readRes = (await swarm.executeTool('coordinator', 'read_board', {
         seqs: [posted.seq],
@@ -78,18 +93,30 @@ describe('Ticket 05 per-recipient delivery receipts', () => {
       }
       const detail = readRes.delivery?.[String(posted.seq)]
       expect(detail).toBeDefined()
-      expect(detail?.unresolved).toContain('ghost')
+      expect(detail?.unresolved).toEqual([])
+      expect(detail?.recipients.map((r) => r.recipient)).toEqual(['alpha', 'beta'])
       const alpha = detail?.recipients.find((r) => r.recipient === 'alpha')
       const beta = detail?.recipients.find((r) => r.recipient === 'beta')
       expect(alpha?.status).toBe('admitted')
       expect(alpha?.read_status).toBe('unread')
       expect(beta?.status).toBe('queued')
+      expect(beta?.read_status).toBe('unread')
+      await swarm.executeTool('beta', 'read_board', { seqs: [posted.seq] })
+      const afterRead = swarm.board.deliveryDetail(posted.seq)
+      expect(afterRead.recipients.find((r) => r.recipient === 'beta')).toMatchObject({
+        status: 'queued',
+        read_status: 'read',
+      })
+      expect(afterRead.recipients.find((r) => r.recipient === 'alpha')).toMatchObject({
+        status: 'admitted',
+        read_status: 'unread',
+      })
     } finally {
       swarm.close()
     }
   })
 
-  it('tracks delivery outcomes across restart and marks legacy posts explicitly', async () => {
+  it('preserves the explicit recipient and delivery outcome across restart', async () => {
     const { root, dir, adapter, swarm } = makeHarness()
     await swarm.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -103,8 +130,16 @@ describe('Ticket 05 per-recipient delivery receipts', () => {
       since: swarm.board.head,
       mentionsOnly: true,
     })
-    const posted = await swarm.executeTool('coordinator', 'post_message', { text: '@alpha ping' })
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    const posted = await swarm.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
+      text: '@alpha ping',
+    })
+    await vi.waitFor(() =>
+      expect(
+        swarm.board.deliveryDetail(posted.seq).recipients.find((r) => r.recipient === 'alpha')
+          ?.status,
+      ).toBe('admitted'),
+    )
     swarm.close()
 
     const reloaded = new SwarmOrchestrator({
@@ -116,7 +151,13 @@ describe('Ticket 05 per-recipient delivery receipts', () => {
     })
     try {
       const detail = reloaded.board.deliveryDetail(posted.seq)
-      expect(detail.recipients.find((r) => r.recipient === 'alpha')?.status).toBe('admitted')
+      expect(detail.legacy).toBe(false)
+      expect(detail.recipients).toHaveLength(1)
+      expect(detail.recipients[0]).toMatchObject({
+        recipient: 'alpha',
+        status: 'admitted',
+        read_status: 'unread',
+      })
     } finally {
       reloaded.close()
     }

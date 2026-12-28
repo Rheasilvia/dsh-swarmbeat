@@ -1,7 +1,7 @@
 import { watch, type FSWatcher, type Stats } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
-import type { Board } from '@host/board'
+import type { Board, StageOrigin } from '@host/board'
 import { isPathWithin, isSamePath } from '@host/platform'
 import {
   deriveMemberState,
@@ -15,7 +15,6 @@ import {
   normalizeStageRelativePath,
   type SwarmWorkspaceMode,
 } from '@shared'
-import { memberWorkspaceIdOf } from './action.ts'
 
 export const MAX_WATCH_WALK_ENTRIES = 10_000
 export const MAX_WATCH_WALK_DEPTH = 16
@@ -42,9 +41,7 @@ export interface WatchScanTarget {
   readonly stats: Map<string, FileFingerprint>
 }
 
-export interface WatchedWorkspaceEntry extends WatchScanTarget {
-  readonly entryKey: string
-  readonly workspaceId: string
+export interface WatchedWorkspaceEntry extends WatchScanTarget, StageOrigin {
   readonly workspaceMode: SwarmWorkspaceMode
   readonly ownerLower: string | null
   readonly memberName: string | null
@@ -59,17 +56,17 @@ export interface WatchedWorkspaceEntry extends WatchScanTarget {
   closed: boolean
 }
 
-export function createWatchedWorkspaceEntry(options: {
-  readonly entryKey: string
-  readonly workspaceId: string
-  readonly workspaceMode: SwarmWorkspaceMode
-  readonly ownerLower: string | null
-  readonly memberName: string | null
-  readonly path: string
-  readonly boardDir: string
-  readonly explicit: Set<string>
-  readonly watcher: FSWatcher
-}): WatchedWorkspaceEntry {
+export function createWatchedWorkspaceEntry(
+  options: StageOrigin & {
+    readonly workspaceMode: SwarmWorkspaceMode
+    readonly ownerLower: string | null
+    readonly memberName: string | null
+    readonly path: string
+    readonly boardDir: string
+    readonly explicit: Set<string>
+    readonly watcher: FSWatcher
+  },
+): WatchedWorkspaceEntry {
   return {
     ...options,
     ignDir: isPathWithin(options.path, options.boardDir),
@@ -214,7 +211,7 @@ export function seedExplicitTargets(board: Board, workspaceId: string): Set<stri
     ) {
       continue
     }
-    if (memberWorkspaceIdOf(artifact.member, artifact.workspaceMode) === workspaceId) {
+    if ((artifact.workspaceId ?? 'inherit') === workspaceId) {
       explicit.add(artifact.target)
     }
   }

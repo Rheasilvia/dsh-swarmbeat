@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, statSync, type Stats } from 'node:fs'
+import { lstatSync, statSync, type Stats } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { Board } from '@host/board'
+import { stageWorkspaceOrigin, type Board } from '@host/board'
 import {
   canonicalizeExistingAncestor,
   canonicalizePath,
@@ -42,25 +42,16 @@ export function tryStat(targetPath: string): Stats | null {
   }
 }
 
-export function memberWorkspaceIdOf(memberName: string, mode: SwarmWorkspaceMode): string {
+export function loopbackWorkspaceId(memberName: string, mode: SwarmWorkspaceMode): string {
   return mode === 'inherit' ? 'inherit' : `${mode}:@${memberName.toLowerCase()}`
 }
 
 function resolveMemberWorkspace(
   workspaces: WorkspaceManager,
   actor: SwarmMemberRecord,
-  relativeTarget?: string,
 ): WorkspaceDescriptor {
   const candidates = memberWorkspacesOf(actor)
-  if (relativeTarget !== undefined && candidates.length > 1) {
-    for (const candidate of candidates) {
-      if (existsSync(resolve(candidate.path, relativeTarget))) {
-        return candidate
-      }
-    }
-  }
   return (
-    actor.workspace ??
     candidates[0] ?? {
       kind: 'inherit',
       path: workspaces.root,
@@ -69,6 +60,8 @@ function resolveMemberWorkspace(
   )
 }
 
+const ERR_AMBIGUOUS =
+  'stage_artifact path is ambiguous across workspaces; provide an absolute path under one root'
 const ERR_NOT_FILE = 'stage_artifact path must be a regular file, not a directory'
 const ERR_ESCAPES = 'stage_artifact path escapes member workspace'
 
@@ -111,17 +104,22 @@ function resolveStageFileInput(
     const relPath = normalizeStageRelativePath(trimmed)
     const candidates = memberWorkspacesOf(actor)
     if (candidates.length > 1) {
+      let matched: WorkspaceDescriptor | undefined
       let blockedReason: 'escape' | 'not-file' | null = null
       for (const candidate of candidates) {
         const kind = inspectStageTarget(candidate, relPath, boardDir).kind
-        if (kind === 'file') return { workspace: candidate, relPath }
+        if (kind === 'file') {
+          if (matched !== undefined) throw new Error(ERR_AMBIGUOUS)
+          matched = candidate
+        }
         if (kind === 'escape' || kind === 'excluded') blockedReason = 'escape'
         else if (kind === 'not-file' && blockedReason === null) blockedReason = 'not-file'
       }
+      if (matched !== undefined) return { workspace: matched, relPath }
       if (blockedReason === 'escape') throw new Error(ERR_ESCAPES)
       if (blockedReason === 'not-file') throw new Error(ERR_NOT_FILE)
     }
-    const workspace = resolveMemberWorkspace(workspaces, actor, relPath)
+    const workspace = resolveMemberWorkspace(workspaces, actor)
     assertInspectedStageFile(workspace, relPath, boardDir)
     return { workspace, relPath }
   }
@@ -131,6 +129,7 @@ function resolveStageFileInput(
     memberCandidates.length > 0
       ? memberCandidates
       : [{ kind: 'inherit', path: workspaces.root, owned: false }]
+  let match: { workspace: WorkspaceDescriptor; relPath: string } | undefined
   for (const ws of candidates) {
     const canonicalWs = canonicalizePath(resolve(ws.path))
     if (isSamePath(canonicalWs, canonicalTarget)) throw new Error(ERR_NOT_FILE)
@@ -139,9 +138,11 @@ function resolveStageFileInput(
       relative(canonicalWs, canonicalTarget).replaceAll('\\', '/'),
     )
     assertInspectedStageFile(ws, relPath, boardDir)
-    return { workspace: ws, relPath }
+    if (match) throw new Error(ERR_AMBIGUOUS)
+    match = { workspace: ws, relPath }
   }
-  throw new Error(ERR_ESCAPES)
+  if (!match) throw new Error(ERR_ESCAPES)
+  return match
 }
 
 export function executeStageArtifact(
@@ -170,12 +171,16 @@ export function executeStageArtifact(
     kind = inferred
   }
 
+  const origin =
+    kind === 'localhost' ? undefined : stageWorkspaceOrigin(workspace, deps.board.workspaceRoot)
+  if (origin === null) throw new Error('stage_artifact workspace origin is unavailable')
   const dedupeKey = createStageArtifactDedupeKey(
-    memberWorkspaceIdOf(actor.name, workspace.kind),
+    origin?.workspaceId ?? loopbackWorkspaceId(actor.name, workspace.kind),
     target,
   )
   const { artifact, invalidatedTaskIds, unchanged } = deps.board.upsertStageArtifact({
     source: 'publish',
+    ...origin,
     member: actor.name,
     workspaceMode: workspace.kind,
     dedupeKey,

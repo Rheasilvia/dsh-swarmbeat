@@ -8,12 +8,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
-import {
-  buildDeferredWaitResult,
-  isCoordinatorSilentOnUnaddressed,
-  recordMemberTurnEnd,
-  shouldTrackUnaddressedWorkerPost,
-} from './helpers.ts'
+import { buildDeferredWaitResult, recordMemberTurnEnd } from './helpers.ts'
 import { buildCoordinatorIdleParkNote } from './commands/guards.ts'
 import {
   applyCoordinatorSuggestPrompt,
@@ -60,8 +55,6 @@ interface MemberTurnState {
   dPrompt: string | null
   dSeq: number | null
   setPrompt: boolean
-  unSeq: number | null
-  warnSeq: number | null
 }
 
 function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
@@ -76,8 +69,6 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
     dPrompt: null,
     dSeq: null,
     setPrompt: false,
-    unSeq: null,
-    warnSeq: null,
   }
 }
 
@@ -108,25 +99,21 @@ export function executeSwarmWait(
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   const mentionsOnly =
     input.mentions_only === undefined ? !isNarratorMember(actor) : input.mentions_only !== false
-  const block = (reason: 'unaddressed_post' | 'no_active_workers', note: string) => ({
-    ok: true as const,
-    parked: false as const,
-    blocked: true as const,
-    reason,
-    messages: [] as const,
-    note,
-  })
   if (turnState.shouldDeferCoordinatorWait(actor)) {
     const idleNote = !wake.hasPendingWakes() ? buildCoordinatorIdleParkNote(board, true) : undefined
-    if (idleNote !== undefined) return block('no_active_workers', idleNote)
+    if (idleNote !== undefined)
+      return {
+        ok: true,
+        parked: false,
+        blocked: true,
+        reason: 'no_active_workers',
+        messages: [],
+        note: idleNote,
+      }
     turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt, board.head)
     return buildDeferredWaitResult()
   }
   if (suggestedPrompt !== undefined) turnState.clearDeferredPark(actor.name, true)
-  if (!turnState.hasSelfModelSwitch(actor.name) && wake.unreadMentions(actor).length === 0) {
-    const note = turnState.consumeUnaddressedPostWarning(actor)
-    if (note !== null) return block('unaddressed_post', note)
-  }
   const result = wake.park(actor.name, {
     since: input.since,
     mentionsOnly,
@@ -246,39 +233,6 @@ export class TurnStateTracker {
     }
   }
 
-  recordWorkerPost(
-    memberName: string,
-    seq: number,
-    outcome: {
-      readonly addressed: boolean
-      readonly checkpoint: boolean
-    },
-  ): void {
-    const state = this.#ensure(memberName)
-    if (outcome.addressed) {
-      state.unSeq = null
-      state.warnSeq = null
-      return
-    }
-    if (outcome.checkpoint) return
-    state.unSeq = seq
-  }
-
-  consumeUnaddressedPostWarning(actor: SwarmMemberRecord): string | null {
-    if (this.hasSelfModelSwitch(actor.name) || !shouldTrackUnaddressedWorkerPost(actor)) return null
-    const state = this.#states.get(actor.name.toLowerCase())
-    if (state === undefined || state.unSeq === null || state.warnSeq === state.unSeq) return null
-    const deferredCoord = this.deferredParkOf('coordinator').active
-    if (
-      !isCoordinatorSilentOnUnaddressed(this.#board, { coordinatorDeferredPark: deferredCoord })
-    ) {
-      return null
-    }
-    const seq = state.unSeq
-    state.warnSeq = seq
-    return `Your post #${String(seq)} had no @mention, so nobody was woken (@coordinator is in mentions mode). Post a brief follow-up mentioning @coordinator or the next @peer if someone should act or reply; otherwise end your turn again to leave it as a passive note.`
-  }
-
   #activeMember(memberName: string): SwarmMemberRecord | null {
     if (this.#isClosed()) return null
     const member = this.#board.member(memberName)
@@ -359,11 +313,6 @@ export class TurnStateTracker {
     if (!wakeGuard.allow) {
       this.clearDeferredPark(memberName)
       return wakeGuard
-    }
-    const note = this.consumeUnaddressedPostWarning(member)
-    if (note !== null) {
-      this.clearDeferredPark(memberName)
-      return { allow: false, unread: [], note, reason: 'unaddressed_post' }
     }
     return { allow: true }
   }

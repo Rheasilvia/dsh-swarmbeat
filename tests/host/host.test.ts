@@ -1,10 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import type {
-  Agent,
-  AgentOptions,
-  CreateAgentOptions,
-  ModelSelection,
-} from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import {
   CommandId,
   parseCommand,
@@ -43,6 +39,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -52,8 +49,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { createDsh03RuntimeProvider } from '@host/providers'
-import { provideDsh03Runtime, provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
+import {
+  createDsh03RuntimeProvider,
+  provideDsh03Runtime,
+  provideDsh03RuntimeProvider,
+} from '@fixtures/dsh-runtime'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import { mockLlm } from '@fixtures/llm'
 import {
@@ -148,6 +148,17 @@ async function runMockTurn(
       data: { turn, reason: { kind: 'completed' } },
     })
   }
+}
+
+function expectAllocatedRoots(orchestrator: SwarmOrchestrator, names: readonly string[]): void {
+  const root = orchestrator.workspaces.worktreeRoot
+  const ids = names.map((name) => {
+    const workspace = orchestrator.board.member(name)!.workspace!
+    expect(workspace.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(workspace.path).toBe(join(root, workspace.id!))
+    return workspace.id!
+  })
+  expect(existsSync(root) ? readdirSync(root).sort() : []).toEqual(ids.sort())
 }
 
 function initGitWorkspace(dir: string): void {
@@ -425,6 +436,11 @@ function createMockHarness(
     return handle
   }
 
+  const workingDirectoryOf = (session: Session) =>
+    workingDirCalls.findLast((call) => call.sessionId === session.id)?.path ??
+    session.header.cwd ??
+    workspaceDir
+
   const services: Record<string, unknown> = {
     tools: {
       register: vi.fn(() => () => {}),
@@ -444,16 +460,20 @@ function createMockHarness(
     },
     ...(ctx.get('llm') === undefined ? { llm: mockLlm(hooks.onListProviders) } : {}),
     workingDirectory: {
-      get: (session: Session) =>
-        workingDirCalls.findLast((call) => call.sessionId === session.id)?.path ??
-        session.header.cwd ??
-        workspaceDir,
+      get: workingDirectoryOf,
       set: async (agent: Agent, path: string) => {
         workingDirCalls.push({ sessionId: agent.id, path })
         return path
       },
     },
     sandboxPolicy: {
+      resolve: ({ session }: { session: Session }) => ({
+        mode: 'workspace-write',
+        workspaceRoot: workingDirectoryOf(session),
+        additionalWritableRoots: writableRoots
+          .filter((entry) => entry.sessionId === session.id && !entry.disposed)
+          .map((entry) => entry.directory),
+      }),
       registerWritableRoot: (session: Session, directory: string) => {
         const record = { sessionId: session.id, directory, disposed: false }
         writableRoots.push(record)
@@ -1352,6 +1372,7 @@ describe('host package', () => {
         action: 'add',
         name: 'worker_1',
         brief: 'Implement slice 1',
+        paths: ['.'],
         workspace: 'share',
       },
       execCtx,
@@ -1393,7 +1414,22 @@ describe('host package', () => {
     }
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
-      expect.stringMatching(/swarm_thread.*swarm_task.*add.*status.*@name.*never poll status/i),
+      expect.stringMatching(/track tasks.*before add.*reopen.*status.*reuse owners.*never poll/i),
+    )
+    for (const handle of [rootSession, workerHandle]) {
+      expect(handle.promptSections.get('agy-swarm:protocol')?.text).not.toMatch(/\bto\s*:\s*\[/)
+    }
+    expect(rootSession.promptSections.get('agy-swarm:protocol')?.text).toMatch(
+      /swarm_thread[\s\S]*swarm_task/i,
+    )
+    expect(workerSwarm.parameters).toHaveProperty('properties.paths.items.type', 'string')
+    expect(workerHandle.tools.get('post_message')!.parameters).toHaveProperty(
+      'required',
+      expect.arrayContaining(['to', 'text']),
+    )
+    expect(workerHandle.tools.get('post_message')!.parameters).toHaveProperty(
+      'properties.to.description',
+      expect.stringMatching(/@name.*exact/i),
     )
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
@@ -1411,6 +1447,10 @@ describe('host package', () => {
     expect(workerHandle.tools.has('post_message')).toBe(true)
     expect(workerHandle.tools.has('read_board')).toBe(true)
     expect(workerHandle.tools.has('swarm_wait')).toBe(true)
+    expect(workerHandle.tools.get('swarm_wait')!.parameters).toHaveProperty(
+      'properties.mentions_only.description',
+      expect.stringMatching(/addressed only.*false.*all/i),
+    )
     expect(workerHandle.promptSections.has('agy-swarm:protocol')).toBe(true)
     expect(workerHandle.promptSections.has('agy-swarm:runtime')).toBe(true)
     expect(workerHandle.promptSections.get('agy-swarm:runtime')?.text).toContain('@worker_1')
@@ -1526,7 +1566,10 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await seedPost.execute({ text: '@peerfork please check this unread mention' }, seedExec)
+    await seedPost.execute(
+      { to: ['@peerfork'], text: '@peerfork please check this unread mention' },
+      seedExec,
+    )
 
     const parkConclude = vi.fn()
     const blockedWait = await peerForkHandle.tools
@@ -2063,7 +2106,7 @@ describe('host package', () => {
     await glbResp.arrayBuffer()
   })
 
-  it('blocks traversal, symlinks, and disallowed MIME types with 403, and falls back to workspaceRoot on kill or returns 410', async () => {
+  it('blocks traversal, symlinks, and disallowed MIME types with 403, and rejects unrelated root files on kill or missing private workspace', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stage-sec-'))
     const ws = join(root, 'ws')
     const outside = join(root, 'outside')
@@ -2102,7 +2145,10 @@ describe('host package', () => {
     } as unknown as ToolRunContext
     await rootSession.tools
       .get('swarm')!
-      .execute({ action: 'add', name: 'isolated', brief: 'build in share workspace' }, rootExec)
+      .execute(
+        { action: 'add', name: 'isolated', paths: ['.'], brief: 'build in share workspace' },
+        rootExec,
+      )
 
     const workerHandle = mock.agents.get(mock.activations[0]!.childId!)!
     const workerExec = {
@@ -2189,8 +2235,8 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${mergedStage.artifactId}`,
       ),
     )
-    expect(mergedFallbackResp.status).toBe(200)
-    expect(await mergedFallbackResp.text()).toBe('root-merged-png')
+    expect(mergedFallbackResp.status).toBe(404)
+    expect(await mergedFallbackResp.text()).not.toContain('root-merged-png')
 
     const mergedMissingAssetResp = await contentRoute.fetch(
       new Request(
@@ -2210,15 +2256,13 @@ describe('host package', () => {
       .get('/api/agy-swarm/stage')!
       .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=root-stage-sec'))
     const stageSnap = (await stageSnapResp.json()) as StageSnapshot
-    expect(
-      stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
-    ).toBe(false)
+    expect(stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)).toBeUndefined()
     expect(stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     await rootSession.tools
       .get('swarm')!
       .execute(
-        { action: 'add', name: 'vanished', brief: 'share dir vanishes before kill' },
+        { action: 'add', name: 'vanished', paths: ['.'], brief: 'share dir vanishes before kill' },
         rootExec,
       )
     const vanishedHandle = mock.agents.get(mock.activations[1]!.childId!)!
@@ -2243,8 +2287,8 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${vanishedStage.artifactId}`,
       ),
     )
-    expect(vanishedFallbackResp.status).toBe(200)
-    expect(await vanishedFallbackResp.text()).toBe('root-vanished-fallback')
+    expect(vanishedFallbackResp.status).toBe(404)
+    expect(await vanishedFallbackResp.text()).not.toContain('root-vanished-fallback')
 
     await rootSession.tools
       .get('swarm')!
@@ -2364,12 +2408,16 @@ describe('host package', () => {
         { action: 'add', name: 'designer', brief: 'stage inherit asset', workspace: 'inherit' },
         rootExec,
       )
-    await rootSession.tools
-      .get('swarm')!
-      .execute(
-        { action: 'add', name: 'webgl', brief: 'stage share asset', workspace: 'share' },
-        rootExec,
-      )
+    await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'webgl',
+        brief: 'stage share asset',
+        paths: ['.'],
+        workspace: 'share',
+      },
+      rootExec,
+    )
 
     const designerHandle = mock1.agents.get(mock1.activations[0]!.childId!)!
     const designerExec = {
@@ -2458,9 +2506,7 @@ describe('host package', () => {
     expect(
       coldStageJson.artifacts.find((a) => a.id === heroStage.artifactId)?.workspaceReleased,
     ).toBe(false)
-    expect(
-      coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
-    ).toBe(false)
+    expect(coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)).toBeUndefined()
     expect(coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     const coldHeroResp = await contentRoute.fetch(
@@ -2476,8 +2522,8 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${mergedStage.artifactId}`,
       ),
     )
-    expect(coldMergedResp.status).toBe(200)
-    expect(await coldMergedResp.text()).toBe('<h1>Merged Root</h1>')
+    expect(coldMergedResp.status).toBe(404)
+    expect(await coldMergedResp.text()).not.toContain('Merged Root')
 
     const coldUnmergedResp = await contentRoute.fetch(
       new Request(
@@ -2562,7 +2608,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 please wake on cold resume' }, rootExec)
+      .execute({ to: ['@worker-1'], text: '@worker-1 please wake on cold resume' }, rootExec)
 
     await new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -2619,6 +2665,7 @@ describe('host package', () => {
         action: 'add',
         name: 'worker-1',
         brief: 'own a share workspace',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -2629,7 +2676,11 @@ describe('host package', () => {
     const primary = orchestrator.board.member('worker-1')!.workspace!
     expect(initialWorkerGrants).toHaveLength(0)
     expect(mock.workingDirCalls).toContainEqual({ sessionId: workerId, path: primary.path })
-    const extra = await orchestrator.workspaces.create({ memberName: 'extra', kind: 'share' })
+    const extra = await orchestrator.workspaces.create({
+      memberName: 'extra',
+      paths: ['.'],
+      kind: 'share',
+    })
     orchestrator.board.updateMemberMetadata('worker-1', { workspaces: [primary, extra] })
 
     await swarmTool.execute(
@@ -2658,7 +2709,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 resume with writable root' }, rootExec)
+      .execute({ to: ['@worker-1'], text: '@worker-1 resume with writable root' }, rootExec)
     await vi.waitFor(() => {
       expect(mock.agents.get(workerId)?.followups.length).toBeGreaterThan(0)
     })
@@ -2737,7 +2788,9 @@ describe('host package', () => {
       await session.tools
         .get('swarm')!
         .execute({ action: 'add', name: 'reviewer', brief: 'Verify the reopened goal' }, exec)
-      await session.tools.get('post_message')!.execute({ text: '[done] completed again' }, exec)
+      await session.tools
+        .get('post_message')!
+        .execute({ to: [], text: '[done] completed again' }, exec)
     }
     const board = () => ctx.agySwarm.getBoard('persisted-root')!
     return { session, invokeSwarmit, board }
@@ -2913,7 +2966,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: 'hello before restart [done]' }, rootExec)
+      .execute({ to: [], text: 'hello before restart [done]' }, rootExec)
 
     const viewDir = join(dataDir, 'persisted-root', 'swarm_view')
     mkdirSync(viewDir, { recursive: true })
@@ -3139,14 +3192,17 @@ describe('host package', () => {
     }
     await root2.tools
       .get('post_message')!
-      .execute({ text: 'unaddressed status update after restart' }, exec2)
+      .execute({ to: [], text: 'unaddressed status update after restart' }, exec2)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(mock2.agentResumes).toHaveLength(0)
     expect(orch2.board.member('worker-1')?.status).toBe('stopped')
 
     await root2.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 @worker-killed please resume' }, exec2)
+      .execute(
+        { to: ['@worker-1', '@worker-killed'], text: '@worker-1 @worker-killed please resume' },
+        exec2,
+      )
 
     await vi.waitFor(() => {
       expect(mock2.agentResumes.some((entry) => entry.resumeSessionId === worker1Id)).toBe(true)
@@ -3203,7 +3259,7 @@ describe('host package', () => {
         for (const listener of root1.statusListeners) {
           listener({ agent: root1.agent, status: 'running' })
         }
-        await root1.tools.get('post_message')!.execute({ text: '[done] all done' }, exec1)
+        await root1.tools.get('post_message')!.execute({ to: [], text: '[done] all done' }, exec1)
         expect(orch1.board.finished).toBe(true)
       } else {
         expect(orch1.board.finished).toBe(false)
@@ -3333,7 +3389,9 @@ describe('host package', () => {
         signal: new AbortController().signal,
         concludeTurn: vi.fn(),
       } as unknown as ToolRunContext
-      await root2.tools.get('post_message')!.execute({ text: '@worker-1 please continue' }, exec2)
+      await root2.tools
+        .get('post_message')!
+        .execute({ to: ['@worker-1'], text: '@worker-1 please continue' }, exec2)
 
       await vi.waitFor(() => {
         expect(mock2.agents.get(workerId)?.followups.length ?? 0).toBeGreaterThan(0)
@@ -3565,7 +3623,9 @@ describe('host package', () => {
         signal: new AbortController().signal,
         concludeTurn: vi.fn(),
       } as unknown as ToolRunContext
-      await root2.tools.get('post_message')!.execute({ text: '@worker-1 wake live' }, exec2)
+      await root2.tools
+        .get('post_message')!
+        .execute({ to: ['@worker-1'], text: '@worker-1 wake live' }, exec2)
 
       await vi.waitFor(() => {
         expect(postMountWorker.followups.length).toBeGreaterThan(0)
@@ -3810,7 +3870,9 @@ describe('host package', () => {
       for (const listener of rootHandle.statusListeners) {
         listener({ agent: rootHandle.agent, status: 'running' })
       }
-      await rootHandle.tools.get('post_message')!.execute({ text: '[done] round 1 done' }, exec)
+      await rootHandle.tools
+        .get('post_message')!
+        .execute({ to: [], text: '[done] round 1 done' }, exec)
 
       const orch = ctx.agySwarm.getSwarm('root-reopen-dispose')!
       expect(orch.board.finished).toBe(true)
@@ -3921,7 +3983,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-lc please wake up' }, rootExec)
+      .execute({ to: ['@worker-lc'], text: '@worker-lc please wake up' }, rootExec)
     await new Promise((resolve) => setTimeout(resolve, 10))
 
     expect(workerHandle.followups.length).toBeGreaterThan(0)
@@ -3931,7 +3993,7 @@ describe('host package', () => {
 
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '[done] round 1 complete' }, rootExec)
+      .execute({ to: [], text: '[done] round 1 complete' }, rootExec)
 
     expect(rootSession.restrictions).toHaveLength(0)
     const completedEvents = rootSession.agent.session.snapshotEvents()
@@ -4207,6 +4269,7 @@ describe('host package', () => {
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
+    initGitWorkspace(ws)
 
     const ctx = new Context()
     contexts.push(ctx)
@@ -4237,7 +4300,7 @@ describe('host package', () => {
     const swarmTool = rootSession.tools.get('swarm')!
 
     await swarmTool.execute(
-      { action: 'add', name: 'alpha', brief: 'Own part A', workspace: 'share' },
+      { action: 'add', name: 'alpha', brief: 'Own part A', paths: ['.'], workspace: 'share' },
       execCtx,
     )
     await swarmTool.execute(
@@ -4349,7 +4412,7 @@ describe('host package', () => {
     orchestrator.onTurnStart('alpha')
     await alphaHandle.tools
       .get('post_message')!
-      .execute({ text: '[checkpoint] alpha unaddressed update' }, {
+      .execute({ to: [], text: '[checkpoint] alpha unaddressed update' }, {
         agent: alphaHandle.agent,
         signal: new AbortController().signal,
         concludeTurn: vi.fn(),
@@ -4406,7 +4469,10 @@ describe('host package', () => {
         code: 'invalid_request',
       },
       { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },
-      { args: { action: 'add', name: 'alpha', brief: 'Ask @<mention>' }, code: 'invalid_request' },
+      {
+        args: { action: 'add', name: 'alpha', workspace: 'share', brief: 'missing scope' },
+        code: 'invalid_request',
+      },
       {
         args: { action: 'add', name: 'alpha', brief: 'missing ch', channels: ['nope'] },
         code: 'invalid_request',
@@ -4432,7 +4498,14 @@ describe('host package', () => {
         code: 'invalid_request',
       },
       {
-        args: { action: 'add', name: 'alpha', fork: 'coordinator', brief: 'Ask @name' },
+        args: {
+          action: 'add',
+          name: 'alpha',
+          fork: 'coordinator',
+          workspace: 'inherit',
+          paths: ['.'],
+          brief: 'invalid scope',
+        },
         code: 'invalid_request',
       },
       {
@@ -4477,7 +4550,7 @@ describe('host package', () => {
     }
 
     const alphaRes = (await swarmTool.execute(
-      { action: 'add', name: 'alpha', brief: 'work slice 1' },
+      { action: 'add', name: 'alpha', brief: 'work slice 1. Ask @<mention> and @coordinator' },
       rootExec,
     )) as Record<string, unknown>
     expect(alphaRes).toMatchObject({ ok: true, open_board: '' })
@@ -4503,10 +4576,17 @@ describe('host package', () => {
     alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     const forkRes = (await swarmTool.execute(
-      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork slice 2' },
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork slice 2. Ask @name and @alpha' },
       rootExec,
     )) as Record<string, unknown>
     expect(forkRes).toMatchObject({ ok: true, open_board: '' })
+    const briefs = orchestrator.board.posts().filter((post) => post.directed_brief)
+    expect(briefs[0]?.text).toContain('Ask @<mention> and @coordinator')
+    expect(briefs[1]?.text).toContain('Ask @name and @alpha')
+    expect(briefs.map((post) => post.route)).toMatchObject([
+      { selectors: ['@alpha'], targets: [{ member: 'alpha' }] },
+      { selectors: ['@beta'], targets: [{ member: 'beta' }] },
+    ])
 
     const agentsBeforeOverflow = mock.agents.size
     const activationsBeforeOverflow = mock.activations.length
@@ -5033,6 +5113,7 @@ describe('host package', () => {
         name: 'beta',
         fork: 'alpha',
         brief: 'retryable seeded brief',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -5056,7 +5137,7 @@ describe('host package', () => {
     const failedBetaId = mock.agentCreates[0]!.sessionId
     expect(mock.agents.get(failedBetaId)).toBeUndefined()
     expect(orchestrator.board.member('beta')).toBeNull()
-    expect(existsSync(join(root, 'data', 'sess-seeded-msg', 'workspaces', 'beta'))).toBe(false)
+    expectAllocatedRoots(orchestrator, [])
 
     const retryRes = (await coordSwarm.execute(
       {
@@ -5064,6 +5145,7 @@ describe('host package', () => {
         name: 'beta',
         fork: 'alpha',
         brief: 'retryable seeded brief',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -5472,6 +5554,7 @@ describe('host package', () => {
           name: 'blocked-fork',
           fork: 'coordinator',
           brief: 'must fail closed',
+          paths: ['.'],
           workspace: 'share',
         },
         rootExec,
@@ -5482,9 +5565,7 @@ describe('host package', () => {
       expect(res['code']).toBe('fork_boundary_unsupported')
       expect(orchestrator.board.member('blocked-fork')).toBeNull()
       expect(orchestrator.board.head).toBe(headBefore)
-      expect(existsSync(join(root, 'data', 'sess-perms-fail', 'workspaces', 'blocked-fork'))).toBe(
-        false,
-      )
+      expectAllocatedRoots(orchestrator, [])
       for (const created of mock.agentCreates.slice(createsBefore)) {
         expect(mock.agents.get(created.sessionId)).toBeUndefined()
       }
@@ -5542,6 +5623,7 @@ describe('host package', () => {
         name: 'blocked-fork',
         fork: 'coordinator',
         brief: 'succeeds cleanly after recovery',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -5825,7 +5907,9 @@ describe('host package', () => {
       const ev = readLastEventData(session, 'sandbox/mode')
       return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
     }
+    const resolveSandbox = existingSandboxPolicy.resolve!
     existingSandboxPolicy.resolve = (request?: { readonly session?: Session }) => ({
+      ...(request?.session ? resolveSandbox(request) : {}),
       mode:
         (request?.session !== undefined
           ? existingSandboxPolicy.overrideOf?.(request.session)
@@ -5901,6 +5985,7 @@ describe('host package', () => {
         name: 'blocked-default',
         fork: 'peer-high',
         brief: 'default caller cannot mask auto preset in non-deriving mock',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -5910,9 +5995,7 @@ describe('host package', () => {
     expect(failDefaultCaller['code']).toBe('fork_boundary_unsupported')
     expect(orchestrator.board.member('blocked-default')).toBeNull()
     expect(orchestrator.board.head).toBe(headBeforeFail)
-    expect(existsSync(join(root, 'data', 'sess-peer-perms', 'workspaces', 'blocked-default'))).toBe(
-      false,
-    )
+    expectAllocatedRoots(orchestrator, [])
     const failedCreateId = mock.agentCreates[0]!.sessionId
     expect(mock.agents.get(failedCreateId)).toBeUndefined()
 
@@ -5926,6 +6009,7 @@ describe('host package', () => {
         name: 'blocked-default',
         fork: 'peer-high',
         brief: 'downgrades to deployment default workspace-write',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -5984,7 +6068,9 @@ describe('host package', () => {
       const ev = readLastEventData(session, 'sandbox/mode')
       return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
     }
+    const resolveSandbox = existingSandboxPolicy.resolve!
     existingSandboxPolicy.resolve = (request?: { readonly session?: Session }) => ({
+      ...(request?.session ? resolveSandbox(request) : {}),
       mode:
         (request?.session !== undefined
           ? existingSandboxPolicy.overrideOf?.(request.session)
@@ -6066,6 +6152,7 @@ describe('host package', () => {
         name: 'child-bad-pin',
         fork: 'coordinator',
         brief: 'mismatched elevated mode pinned at agent/created must fail closed',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -6168,6 +6255,7 @@ describe('host package', () => {
     const approvalSvc = new ClassApprovalService()
     const agentPresetsSvc = new ClassAgentPresetsService()
     const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as Record<string, unknown>
+    Reflect.deleteProperty(existingSandboxPolicy, 'resolve')
     Object.setPrototypeOf(existingSandboxPolicy, ClassSandboxPolicy.prototype)
     existingSandboxPolicy['defaultMode'] = 'workspace-write'
     const sandboxSvc = existingSandboxPolicy as unknown as ClassSandboxPolicy
@@ -6359,6 +6447,7 @@ describe('host package', () => {
         name: 'batch',
         n: 3,
         brief: 'run host batch',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -6389,8 +6478,7 @@ describe('host package', () => {
     expect(orchestrator.board.member('batch-1')).not.toBeNull()
     expect(orchestrator.board.member('batch-2')).toBeNull()
     expect(orchestrator.board.member('batch-3')).toBeNull()
-    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'batch-1'))).toBe(true)
-    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'batch-2'))).toBe(false)
+    expectAllocatedRoots(orchestrator, ['batch-1'])
 
     const batch1Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch1Id)
     const batch2Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch2FailedId)
@@ -6426,13 +6514,25 @@ describe('host package', () => {
 
     expect(
       await coordSwarm.execute(
-        { action: 'add', name: 'batch-2', brief: 'retry batch-2', workspace: 'share' },
+        {
+          action: 'add',
+          name: 'batch-2',
+          brief: 'retry batch-2',
+          paths: ['.'],
+          workspace: 'share',
+        },
         rootExec,
       ),
     ).toMatchObject({ ok: true })
     expect(
       await coordSwarm.execute(
-        { action: 'add', name: 'batch-3', brief: 'retry batch-3', workspace: 'share' },
+        {
+          action: 'add',
+          name: 'batch-3',
+          brief: 'retry batch-3',
+          paths: ['.'],
+          workspace: 'share',
+        },
         rootExec,
       ),
     ).toMatchObject({ ok: true })
@@ -6455,6 +6555,7 @@ describe('host package', () => {
         name: 'coldappend',
         n: 3,
         brief: 'fail append on #2',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -6472,9 +6573,7 @@ describe('host package', () => {
         .map((spec) => spec.label),
     ).toEqual(['coldappend-1'])
     expect(orchestrator.board.member('coldappend-2')).toBeNull()
-    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'coldappend-2'))).toBe(
-      false,
-    )
+    expectAllocatedRoots(orchestrator, ['batch-1', 'batch-2', 'batch-3', 'coldappend-1'])
 
     const batch1Handle = mock.agents.get(batch1Id)!
     for (const listener of batch1Handle.statusListeners) {
@@ -6519,6 +6618,7 @@ describe('host package', () => {
         tasks: ['slice 1', 'slice 2', 'slice 3'],
         fork: 'batch-1',
         brief: 'fork batch partial failure',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -6541,9 +6641,13 @@ describe('host package', () => {
         .filter((entry) => entry.sessionId === fork2FailedId)
         .every((entry) => entry.disposed),
     ).toBe(true)
-    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'forkbatch-2'))).toBe(
-      false,
-    )
+    expectAllocatedRoots(orchestrator, [
+      'batch-1',
+      'batch-2',
+      'batch-3',
+      'coldappend-1',
+      'forkbatch-1',
+    ])
 
     await Promise.resolve()
     const fork1FollowupsBeforeRetry = mock.agents.get(fork1Id)!.followups.length
@@ -6556,6 +6660,7 @@ describe('host package', () => {
           name: 'forkbatch-2',
           fork: 'batch-1',
           brief: 'retry slice 2',
+          paths: ['.'],
           workspace: 'share',
         },
         rootExec,
@@ -6568,6 +6673,7 @@ describe('host package', () => {
           name: 'forkbatch-3',
           fork: 'batch-1',
           brief: 'retry slice 3',
+          paths: ['.'],
           workspace: 'share',
         },
         rootExec,
@@ -6881,7 +6987,7 @@ describe('host package', () => {
     expect(mock.agents.get(alphaId)).toBeUndefined()
 
     const coordPost = rootSession.tools.get('post_message')!
-    await coordPost.execute({ text: '[done] pausing round' }, rootExec)
+    await coordPost.execute({ to: [], text: '[done] pausing round' }, rootExec)
     expect(durableLogs.has(betaId)).toBe(true)
     expect(mock.agents.get(betaId)).toBeUndefined()
 
@@ -7855,7 +7961,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 wake with same parent preset' }, rootExec)
+      .execute({ to: ['@worker-1'], text: '@worker-1 wake with same parent preset' }, rootExec)
     await new Promise((resolve) => setTimeout(resolve, 15))
 
     const resumedSame = mock.agents.get(workerId)!
@@ -7874,7 +7980,7 @@ describe('host package', () => {
 
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 wake when parent preset differs' }, rootExec)
+      .execute({ to: ['@worker-1'], text: '@worker-1 wake when parent preset differs' }, rootExec)
     await new Promise((resolve) => setTimeout(resolve, 15))
 
     const resumedMount = mock.agents.get(workerId)!
@@ -7894,7 +8000,10 @@ describe('host package', () => {
 
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 wake with deleted preset falls back to default' }, rootExec)
+      .execute(
+        { to: ['@worker-1'], text: '@worker-1 wake with deleted preset falls back to default' },
+        rootExec,
+      )
     await new Promise((resolve) => setTimeout(resolve, 15))
 
     const resumedFallback = mock.agents.get(workerId)!
@@ -8357,7 +8466,9 @@ describe('host package', () => {
     for (const listener of rootSession.statusListeners) {
       listener({ agent: rootSession.agent, status: 'running' })
     }
-    await rootSession.tools.get('post_message')!.execute({ text: '[done] all checked' }, rootExec)
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ to: [], text: '[done] all checked' }, rootExec)
     expect(orchestrator.board.member('coordinator')?.finished).toBe(true)
     expect(orchestrator.board.member('coordinator')?.phase).toBe('done')
 
@@ -8425,12 +8536,16 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await rootSession.tools
-      .get('swarm')!
-      .execute(
-        { action: 'add', name: 'worker-share', brief: 'share ws', workspace: 'share' },
-        rootExec,
-      )
+    await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'worker-share',
+        brief: 'share ws',
+        paths: ['.'],
+        workspace: 'share',
+      },
+      rootExec,
+    )
 
     const workerId = mock.activations[0]!.childId!
     const initialWorker = mock.agents.get(workerId)!
@@ -8653,9 +8768,6 @@ describe('host package', () => {
       currentModel: (member) => baseAdapter.currentModel(member),
       listModels: (query) => baseAdapter.listModels(query),
       validateModel: (selection) => baseAdapter.validateModel(selection),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        baseAdapter.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => baseAdapter.stopMonitorTimer(name),
       onBoardToolsUnlocked: (member) => baseAdapter.onBoardToolsUnlocked(member),
       onStateChanged: (snapshot) => baseAdapter.onStateChanged(snapshot),
       onSwarmFinished: () => baseAdapter.onSwarmFinished(),
@@ -8809,7 +8921,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@alpha follow-up wake' }, rootExec)
+      .execute({ to: ['@alpha'], text: '@alpha follow-up wake' }, rootExec)
 
     await vi.waitFor(() => {
       expect(deliverSpy).toHaveBeenCalledTimes(1)
@@ -8817,11 +8929,13 @@ describe('host package', () => {
     expect(alphaHandle.followups).toHaveLength(1)
   })
 
-  it('threads defaultWorkspaceMode from AgySwarmService config for workers and verifiers while keeping monitor and narrator on inherit', async () => {
+  it('applies defaultWorkspaceMode to workers while keeping verifier, monitor and narrator on inherit', async () => {
     const shareRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-share-'))
     const shareWs = join(shareRoot, 'ws')
     mkdirSync(shareWs, { recursive: true })
     dirs.push(shareRoot)
+    writeFileSync(join(shareWs, 'selected.txt'), 'chosen input')
+    writeFileSync(join(shareWs, 'unrelated.txt'), 'unrelated input')
 
     const shareCtx = new Context()
     contexts.push(shareCtx)
@@ -8855,8 +8969,16 @@ describe('host package', () => {
     } as unknown as ToolRunContext
     const shareSwarmTool = shareRootSession.tools.get('swarm')!
 
+    const missingScope = await shareSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'missing input scope' },
+      shareExec,
+    )
+    expect(missingScope).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(missingScope).toHaveProperty('reason', expect.stringMatching(/paths/))
+    expect(shareOrch.board.member('alpha')).toBeNull()
+    expect(shareMock.activations).toHaveLength(0)
     const shareAlphaRes = await shareSwarmTool.execute(
-      { action: 'add', name: 'alpha', brief: 'omitted share worker' },
+      { action: 'add', name: 'alpha', paths: ['selected.txt'], brief: 'omitted share worker' },
       shareExec,
     )
     await shareSwarmTool.execute(
@@ -8885,6 +9007,8 @@ describe('host package', () => {
       const ws = shareOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('share')
       expect(ws?.owned).toBe(true)
+      expect(readFileSync(join(ws!.path, 'selected.txt'), 'utf8')).toBe('chosen input')
+      expect(existsSync(join(ws!.path, 'unrelated.txt'))).toBe(false)
       const activation = shareMock.activations.find((entry) => entry.name === workerName)
       expect(activation?.cwd).toBe(ws?.path)
       expect(
@@ -8896,7 +9020,8 @@ describe('host package', () => {
         shareMock.writableRoots.filter((rootEntry) => rootEntry.sessionId === activation?.childId),
       ).toHaveLength(0)
       const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
-      expect(runtimeText).toContain('workspace mode is `share`')
+      expect(runtimeText).toContain('only in your `share` directory')
+      expect(runtimeText).toContain(ws!.path)
     }
     expect(shareAlphaRes).toMatchObject({
       ok: true,
@@ -8912,7 +9037,7 @@ describe('host package', () => {
         false,
       )
       const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
-      expect(runtimeText).not.toContain('workspace mode is')
+      expect(runtimeText).not.toContain('## Assigned Workspace')
     }
 
     const branchRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-branch-'))
@@ -8974,6 +9099,7 @@ describe('host package', () => {
         action: 'add',
         name: 'explicit-share',
         brief: 'explicit share under branch default',
+        paths: ['.'],
         workspace: 'share',
       },
       branchExec,
@@ -8988,7 +9114,8 @@ describe('host package', () => {
       const activation = branchMock.activations.find((entry) => entry.name === workerName)
       expect(activation?.cwd).toBe(ws?.path)
       const runtimeText = readRuntimePromptText(branchMock.agents, activation?.childId)
-      expect(runtimeText).toContain('workspace mode is `branch`')
+      expect(runtimeText).toContain('only in your `branch` directory')
+      expect(runtimeText).toContain(ws!.path)
     }
     for (const auxName of ['monitor', 'narrator', 'verifier']) {
       expect(branchOrch.board.member(auxName)?.workspace).toEqual({
@@ -9052,6 +9179,7 @@ describe('host package', () => {
         action: 'add',
         name: 'explicit-share',
         brief: 'explicit share under inherit default',
+        paths: ['.'],
         workspace: 'share',
       },
       inheritExec,
@@ -9135,7 +9263,7 @@ describe('host package', () => {
 
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@alpha unread mention' }, rootExec)
+      .execute({ to: ['@alpha'], text: '@alpha unread mention' }, rootExec)
 
     const blockedConclude = vi.fn()
     const blockedRes = await alphaHandle.tools
@@ -9277,10 +9405,10 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: 'status ping for narrator cold resume' }, rootExec)
+      .execute({ to: [], text: 'status ping for narrator cold resume' }, rootExec)
 
     await vi.waitFor(() => {
-      expect(mock.agents.get(narratorId)).toBeDefined()
+      expect(mock.agents.get(narratorId)?.followups.length).toBeGreaterThan(0)
     })
     const resumedNarrator = mock.agents.get(narratorId)!
     expect(resumedNarrator.promptSections.get('agy-swarm:runtime')?.text).toContain(
@@ -9388,7 +9516,13 @@ describe('host package', () => {
     const coordSwarm = rootSession.tools.get('swarm')!
 
     await coordSwarm.execute(
-      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      {
+        action: 'add',
+        name: 'alpha',
+        brief: 'own share workspace',
+        paths: ['.'],
+        workspace: 'share',
+      },
       rootExec,
     )
     const alphaId = mock.activations[0]!.childId!
@@ -9416,6 +9550,7 @@ describe('host package', () => {
     const alphaWs = orchestrator.board.member('alpha')!.workspace!
     const alphaExtraWs = await orchestrator.workspaces.create({
       memberName: 'alpha-extra',
+      paths: ['.'],
       kind: 'share',
     })
     orchestrator.board.updateMemberMetadata('alpha', {
@@ -9432,9 +9567,19 @@ describe('host package', () => {
     await Promise.resolve()
 
     const betaMember = orchestrator.board.member('beta')!
-    const betaPrimaryPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta')
-    const betaExtraPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta-2')
-    expect(betaMember.workspaces).toHaveLength(2)
+    expect(betaMember.workspaces).toMatchObject([
+      { source_id: alphaWs.id, forked_from: alphaWs.path },
+      { source_id: alphaExtraWs.id, forked_from: alphaExtraWs.path },
+    ])
+    const [primary, extra] = betaMember.workspaces!
+    expect(betaMember.workspace).toEqual(primary)
+    const ids = [alphaWs.id, alphaExtraWs.id, primary!.id, extra!.id]
+    expect(new Set(ids).size).toBe(4)
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    const betaPrimaryPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', primary!.id!)
+    const betaExtraPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', extra!.id!)
+    expect(primary!.path).toBe(betaPrimaryPath)
+    expect(extra!.path).toBe(betaExtraPath)
     expect(readFileSync(join(betaPrimaryPath, 'base.txt'), 'utf8')).toBe('edited-by-alpha\n')
     expect(readFileSync(join(betaExtraPath, 'extra.txt'), 'utf8')).toBe('extra-by-alpha\n')
 
@@ -9474,7 +9619,13 @@ describe('host package', () => {
     const delegate = betaHandle.tools.get('swarm')!
     const addHelper = (name: string) =>
       delegate.execute(
-        { action: 'add', name, workspace: 'share', brief: 'New isolated assignment.' },
+        {
+          action: 'add',
+          name,
+          paths: ['.'],
+          workspace: 'share',
+          brief: 'New isolated assignment.',
+        },
         { ...rootExec, agent: betaHandle.agent },
       )
     expect(await addHelper('helper')).toMatchObject({ ok: true })
@@ -9596,7 +9747,9 @@ describe('host package', () => {
     }
 
     await expect(
-      rootSession.tools.get('post_message')!.execute({ text: 'hello', channel: 'main' }, rootExec),
+      rootSession.tools
+        .get('post_message')!
+        .execute({ to: [], text: 'hello', channel: 'main' }, rootExec),
     ).rejects.toThrow(/channel/i)
     await expect(
       rootSession.tools.get('read_board')!.execute({ channel: 'main' }, rootExec),
@@ -9604,7 +9757,7 @@ describe('host package', () => {
 
     const validPost = await rootSession.tools
       .get('post_message')!
-      .execute({ text: 'hello main' }, rootExec)
+      .execute({ to: [], text: 'hello main' }, rootExec)
     expect(validPost).toMatchObject({ ok: true })
 
     const noChannelsStatus = (await swarmTool.execute({ action: 'status' }, rootExec)) as Record<
@@ -9718,7 +9871,7 @@ describe('host package', () => {
     const postTool = rootSession.tools.get('post_message')!
     const readTool = rootSession.tools.get('read_board')!
     const posted = (await postTool.execute(
-      { text: '@alpha review this', channel: 'review' },
+      { to: ['@alpha'], text: '@alpha review this', channel: 'review' },
       rootExec,
     )) as Record<string, unknown>
 
@@ -10100,9 +10253,10 @@ describe('host package', () => {
     expect(alphaHandle.promptSections.get('agy-swarm:runtime')?.text).toContain(
       "in #api (post_message's default)",
     )
-    expect(betaHandle.promptSections.get('agy-swarm:runtime')?.text).not.toContain(
-      'The board is split into channels',
+    expect(alphaHandle.promptSections.get('agy-swarm:runtime')?.text).toMatch(
+      /direct requests cross channels/i,
     )
+    expect(betaHandle.promptSections.get('agy-swarm:runtime')?.text).not.toContain('Channels:')
 
     await ctx1.fiber.dispose()
 
@@ -10136,7 +10290,9 @@ describe('host package', () => {
     for (const listener of root2.statusListeners) {
       listener({ agent: root2.agent, status: 'running' })
     }
-    await root2.tools.get('post_message')!.execute({ text: '@alpha please continue' }, exec2)
+    await root2.tools
+      .get('post_message')!
+      .execute({ to: ['@alpha'], text: '@alpha please continue' }, exec2)
 
     await vi.waitFor(() => {
       expect(mock2.agents.get(alphaId)?.followups.length ?? 0).toBeGreaterThan(0)
@@ -10147,6 +10303,9 @@ describe('host package', () => {
     )
     expect(resumedAlpha.promptSections.get('agy-swarm:runtime')?.text).toContain(
       "in #api (post_message's default)",
+    )
+    expect(resumedAlpha.promptSections.get('agy-swarm:runtime')?.text).toMatch(
+      /direct requests cross channels/i,
     )
   })
 
@@ -10211,7 +10370,7 @@ describe('host package', () => {
     await expect(
       coordAttempt.rootSession.tools
         .get('post_message')!
-        .execute({ text: '[done] Fixed without workers' }, coordAttempt.rootExec),
+        .execute({ to: [], text: '[done] Fixed without workers' }, coordAttempt.rootExec),
     ).rejects.toThrow(/task worker/)
     expect(coordAttempt.orchestrator.board.finished).toBe(false)
     expect(coordAttempt.rootSession.restrictions).toHaveLength(1)
@@ -10222,7 +10381,7 @@ describe('host package', () => {
     )
     const closed = await sizingAttempt.rootSession.tools
       .get('post_message')!
-      .execute({ text: '[done] Fixed small typo directly' }, sizingAttempt.rootExec)
+      .execute({ to: [], text: '[done] Fixed small typo directly' }, sizingAttempt.rootExec)
     expect(closed).toMatchObject({ ok: true })
     expect(sizingAttempt.orchestrator.board.finished).toBe(true)
     expect(sizingAttempt.rootSession.restrictions).toHaveLength(0)
@@ -10370,7 +10529,9 @@ describe('host package', () => {
         .execute({ action: 'add', name: 'worker-1', brief: 'Finish first round' }, exec)
     })
     await runTurn(2, async () => {
-      await session.tools.get('post_message')!.execute({ text: '[done] first round done' }, exec)
+      await session.tools
+        .get('post_message')!
+        .execute({ to: [], text: '[done] first round done' }, exec)
     })
 
     const board = ctx.agySwarm.getBoard(session.agent.id)!
@@ -10545,7 +10706,7 @@ describe('host package', () => {
     expect(orchestrator.board.member('w1')?.workspace?.kind).toBe('inherit')
 
     const blockedAdd = await swarmTool.execute(
-      { action: 'add', name: 'w3', brief: 'blocked by lowered cap' },
+      { action: 'add', name: 'w3', paths: ['.'], brief: 'blocked by lowered cap' },
       exec,
     )
     expect(blockedAdd).toMatchObject({ ok: false, code: 'quota_exceeded' })
@@ -10560,7 +10721,10 @@ describe('host package', () => {
     })
 
     expect(
-      await swarmTool.execute({ action: 'add', name: 'w3', brief: 'inherits share' }, exec),
+      await swarmTool.execute(
+        { action: 'add', name: 'w3', paths: ['.'], brief: 'inherits share' },
+        exec,
+      ),
     ).toMatchObject({
       ok: true,
     })
@@ -10651,7 +10815,9 @@ describe('host package', () => {
     ).toMatchObject({ ok: true })
     expect(existsSync(join(dirB, 'sess-scope-a'))).toBe(false)
 
-    await sessionA.tools.get('post_message')!.execute({ text: '[done] swarm A done' }, execA)
+    await sessionA.tools
+      .get('post_message')!
+      .execute({ to: [], text: '[done] swarm A done' }, execA)
     expect(orchA.board.finished).toBe(true)
 
     await mock.commands.get('swarmit')!.handler({
@@ -10669,7 +10835,9 @@ describe('host package', () => {
     expect(reopenedOrchA.variant).toBe('base')
     expect(existsSync(join(dirB, 'sess-scope-a'))).toBe(false)
     await expect(
-      sessionA.tools.get('post_message')!.execute({ text: '[done] premature reopen close' }, execA),
+      sessionA.tools
+        .get('post_message')!
+        .execute({ to: [], text: '[done] premature reopen close' }, execA),
     ).rejects.toThrow(/Delegate this round to a task worker/)
 
     expect(ctx.agySwarm.getBoard('disk-only-b')?.swarmId).toBe('disk-only-b')
@@ -10703,7 +10871,7 @@ describe('host package', () => {
     expect(
       await sessionB.tools
         .get('post_message')!
-        .execute({ text: '[done] direct sizing resolution' }, execB),
+        .execute({ to: [], text: '[done] direct sizing resolution' }, execB),
     ).toMatchObject({ ok: true })
     expect(orchB.board.finished).toBe(true)
   })
@@ -10807,7 +10975,7 @@ describe('host package', () => {
     expect(workerRes.text).toContain('/swarmit settings')
     expect(workerHandle.followups).toHaveLength(0)
 
-    await goalRoot.tools.get('post_message')!.execute({ text: '[done] all finished' }, exec)
+    await goalRoot.tools.get('post_message')!.execute({ to: [], text: '[done] all finished' }, exec)
     expect(orch.board.finished).toBe(true)
     const headAtFinish = orch.board.head
     const followupsAtFinish = goalRoot.followups.length
@@ -10913,7 +11081,13 @@ describe('host package', () => {
     const coordSwarm = rootSession.tools.get('swarm')!
 
     await coordSwarm.execute(
-      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      {
+        action: 'add',
+        name: 'alpha',
+        brief: 'own share workspace',
+        paths: ['.'],
+        workspace: 'share',
+      },
       rootExec,
     )
     const alphaId = mock.activations[0]!.childId!
@@ -10945,7 +11119,14 @@ describe('host package', () => {
 
     const orchestrator = ctx.agySwarm.getSwarm('sess-symlink-fork')!
     const betaMember = orchestrator.board.member('beta')!
-    const expectedSymlinkWorkspace = join(dataDir, 'sess-symlink-fork', 'workspaces', 'beta')
+    expect(betaMember.workspace?.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(betaMember.workspace?.source_id).toBe(orchestrator.board.member('alpha')!.workspace!.id)
+    const expectedSymlinkWorkspace = join(
+      dataDir,
+      'sess-symlink-fork',
+      'workspaces',
+      betaMember.workspace!.id!,
+    )
     expect(betaMember.workspace?.path).toBe(expectedSymlinkWorkspace)
     expect(mock.workingDirCalls).toContainEqual({
       sessionId: betaMember.dsh_session_id!,
@@ -11010,6 +11191,7 @@ describe('host package', () => {
         action: 'add',
         name: 'worker-skip',
         brief: 'work in primary share workspace',
+        paths: ['.'],
         workspace: 'share',
       },
       rootExec,
@@ -11044,12 +11226,14 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-skip revive after dir removal' }, rootExec)
+      .execute({ to: ['@worker-skip'], text: '@worker-skip revive after dir removal' }, rootExec)
     await vi.waitFor(() => {
       const detail = orchestrator.board.deliveryDetail(orchestrator.board.head)
       const receipt = detail.recipients.find((entry) => entry.recipient === 'worker-skip')
       expect(receipt?.status).toBe('failed')
-      expect(receipt?.reason).toMatch(/does not exist|unreadable/i)
+      expect(receipt?.reason).toMatch(
+        /does not exist|unreadable|ENOENT: no such file or directory/i,
+      )
     })
     expect(existsSync(workerWsPath)).toBe(false)
     expect(mock.agents.has(workerId)).toBe(false)
@@ -11062,7 +11246,7 @@ describe('host package', () => {
     renameSync(savedCopy, workerWsPath)
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: '@worker-skip resume with original copy' }, rootExec)
+      .execute({ to: ['@worker-skip'], text: '@worker-skip resume with original copy' }, rootExec)
     await vi.waitFor(() => {
       expect(mock.agents.get(workerId)?.followups.length).toBeGreaterThan(0)
     })
@@ -11185,7 +11369,7 @@ describe('host package', () => {
     }
     await rootSession.tools
       .get('post_message')!
-      .execute({ text: 'status update for narrator cold revive' }, rootExec)
+      .execute({ to: [], text: 'status update for narrator cold revive' }, rootExec)
     await vi.waitFor(() => {
       expect(mock.agents.get(narratorId)?.followups.length).toBeGreaterThan(0)
     })
@@ -11248,12 +11432,16 @@ describe('host package', () => {
     wd.get = () => {
       throw new Error('simulated workingDirectory.get failure')
     }
-    const invalid = await rootSession.tools
-      .get('swarm')!
-      .execute(
-        { action: 'add', name: 'unverified', brief: 'verify directory', workspace: 'share' },
-        rootExec,
-      )
+    const invalid = await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'unverified',
+        brief: 'verify directory',
+        paths: ['.'],
+        workspace: 'share',
+      },
+      rootExec,
+    )
     expect(invalid).toMatchObject({ ok: false })
     expect(orchestrator.board.member('unverified')).toBeNull()
     expect(mock.writableRoots).toHaveLength(writableCountBeforeRollback + 1)
@@ -11292,6 +11480,7 @@ describe('host package', () => {
         action: 'add',
         name: 'worker-nowd',
         brief: 'own share workspace without workingDirectory service',
+        paths: ['.'],
         workspace: 'share',
       },
       noWdExec,
@@ -11497,7 +11686,7 @@ describe('host package', () => {
     await expect(
       workerHandle.tools
         .get('post_message')!
-        .execute({ text: 'worker attempt', suggest_prompt: 'Hijack composer' }, execWorker),
+        .execute({ to: [], text: 'worker attempt', suggest_prompt: 'Hijack composer' }, execWorker),
     ).rejects.toThrow(/coordinator/i)
     await expect(
       monitorHandle.tools
@@ -11573,6 +11762,7 @@ describe('host package', () => {
     }
     await root2.tools.get('post_message')!.execute(
       {
+        to: [],
         text: '[done] Feature ready.',
         suggest_prompt: `Verify ${'x'.repeat(260)}`,
       },
@@ -11602,7 +11792,10 @@ describe('host package', () => {
 
     await root2.tools
       .get('post_message')!
-      .execute({ text: '@worker-1 add regression test', suggest_prompt: '   \n  ' }, execRoot2)
+      .execute(
+        { to: ['@worker-1'], text: '@worker-1 add regression test', suggest_prompt: '   \n  ' },
+        execRoot2,
+      )
     expect(orch2.board.projectionSummary().prompt_suggestion).toBeUndefined()
 
     await vi.waitFor(() => {
@@ -11628,7 +11821,9 @@ describe('host package', () => {
       seq: orch2.board.head,
     })
 
-    await root2.tools.get('post_message')!.execute({ text: '[done] All tests green.' }, execRoot2)
+    await root2.tools
+      .get('post_message')!
+      .execute({ to: [], text: '[done] All tests green.' }, execRoot2)
     const doneWithoutSuggestion = orch2.board.projectionSummary()
     expect(readFoldedProjection(root2, mock2)).toBeNull()
     expect(doneWithoutSuggestion.finished).toBe(true)
@@ -11701,7 +11896,9 @@ describe('host package', () => {
     expect(root1.tools.has('stage_artifact')).toBe(true)
     expect(root1.promptSections.size).toBeGreaterThan(0)
 
-    await root1.tools.get('post_message')!.execute({ text: '[done] round 1 finished' }, execRoot1)
+    await root1.tools
+      .get('post_message')!
+      .execute({ to: [], text: '[done] round 1 finished' }, execRoot1)
 
     expect(root1.tools.has('swarm')).toBe(false)
     expect(root1.tools.has('post_message')).toBe(false)
@@ -11770,7 +11967,9 @@ describe('host package', () => {
     expect(root1.promptSections.size).toBeGreaterThan(0)
     expect(root1.restrictions).toHaveLength(1)
 
-    await root1.tools.get('post_message')!.execute({ text: '@worker-a round 2 slice' }, execRoot1)
+    await root1.tools
+      .get('post_message')!
+      .execute({ to: ['@worker-a'], text: '@worker-a round 2 slice' }, execRoot1)
     await vi.waitFor(() => {
       expect(mock1.agents.get(workerAId)?.tools.has('read_board')).toBe(true)
     })
@@ -11780,7 +11979,9 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext)
-    await root1.tools.get('post_message')!.execute({ text: '[done] round 2 finished' }, execRoot1)
+    await root1.tools
+      .get('post_message')!
+      .execute({ to: [], text: '[done] round 2 finished' }, execRoot1)
 
     const quotaPassThroughNext = vi.fn(async () => 'passed-through')
     for (const listener of root1.requestErrorListeners) {
@@ -11923,6 +12124,7 @@ describe('host package', () => {
     } as unknown as ToolRunContext
     const finish = () =>
       orch.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] close',
         suggest_prompt: 'Continue?',
       })
@@ -12061,7 +12263,10 @@ describe('host package', () => {
       finishHookCalls: 1,
     })
     await expect(
-      orch.executeTool('bob', 'post_message', { text: '@coordinator after failed stop' }),
+      orch.executeTool('bob', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator after failed stop',
+      }),
     ).rejects.toThrow(/finished/i)
   })
 
@@ -12150,7 +12355,10 @@ describe('host package', () => {
     const lateCase = await setupFinishLifecycleHarness()
     const lateResults = await Promise.allSettled([
       lateCase.finish(),
-      lateCase.orch.executeTool('alice', 'post_message', { text: '@coordinator late' }),
+      lateCase.orch.executeTool('alice', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator late',
+      }),
     ])
     expect({
       done: lateCase.orch.board.finished,
@@ -12158,14 +12366,21 @@ describe('host package', () => {
       last: lateCase.orch.board.posts().at(-1)?.text,
     }).toEqual({ done: true, results: ['fulfilled', 'rejected'], last: '[done] close' })
     await expect(
-      lateCase.orch.board.append({ agent: 'alice', text: '@coordinator direct append' }),
+      lateCase.orch.board.append({
+        agent: 'alice',
+        to: ['@coordinator'],
+        text: '@coordinator direct append',
+      }),
     ).rejects.toThrow(/finished/i)
     const systemNotice = await lateCase.orch.board.postSystem('system notice allowed')
     expect(systemNotice.seq).toBeGreaterThan(0)
 
     const earlyCase = await setupFinishLifecycleHarness()
     const earlyResults = await Promise.allSettled([
-      earlyCase.orch.executeTool('alice', 'post_message', { text: '@coordinator early' }),
+      earlyCase.orch.executeTool('alice', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator early',
+      }),
       earlyCase.finish(),
     ])
     expect(earlyResults.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled'])
@@ -12184,7 +12399,10 @@ describe('host package', () => {
     await expect(retryCase.finish()).rejects.toThrow('ENOSPC: board.jsonl')
     expect(retryCase.orch.board.finished).toBe(false)
     await expect(
-      retryCase.orch.executeTool('alice', 'post_message', { text: '@coordinator still open' }),
+      retryCase.orch.executeTool('alice', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator still open',
+      }),
     ).resolves.toMatchObject({ ok: true })
     const dupClose = await Promise.allSettled([retryCase.finish(), retryCase.finish()])
     expect(dupClose.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
@@ -12198,7 +12416,10 @@ describe('host package', () => {
     await Promise.all([retryCase.orch.reopen(), retryCase.orch.reopen()])
     expect(retryCase.orch.board.head).toBe(headBeforeReopen + 1)
     await expect(
-      retryCase.orch.executeTool('alice', 'post_message', { text: '@coordinator round 2 first' }),
+      retryCase.orch.executeTool('alice', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator round 2 first',
+      }),
     ).resolves.toMatchObject({ ok: true })
 
     const disposedCase = await setupFinishLifecycleHarness()
@@ -12283,9 +12504,15 @@ describe('host package', () => {
     } as unknown as ToolRunContext)
     expect(readOutcome).toMatchObject({ ok: true })
 
-    await orch.executeTool('coordinator', 'post_message', { text: '@alice round 2 slice' })
+    await orch.executeTool('coordinator', 'post_message', {
+      to: ['@alice'],
+      text: '@alice round 2 slice',
+    })
     await orch.executeTool('alice', 'read_board', { since: 0 })
-    await orch.executeTool('coordinator', 'post_message', { text: '[done] round 2 complete' })
+    await orch.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] round 2 complete',
+    })
     expect(orch.board.finished).toBe(true)
     expect([...root.tools.keys()]).toEqual([])
     expect(root.promptSections.has('agy-swarm:protocol')).toBe(false)
@@ -12454,7 +12681,7 @@ describe('host package', () => {
 
     const finishAResult = await rootA.tools
       .get('post_message')!
-      .execute({ text: '[done] Swarm A complete' }, execA)
+      .execute({ to: [], text: '[done] Swarm A complete' }, execA)
     expect(finishAResult).toMatchObject({ ok: true })
 
     expect([...rootA.tools.keys()]).toEqual([])
@@ -12500,7 +12727,9 @@ describe('host package', () => {
     expect(liveAliceB.restrictions).toHaveLength(1)
 
     await expect(
-      rootB.tools.get('post_message')!.execute({ text: '@alice deliver slice B' }, execB),
+      rootB.tools
+        .get('post_message')!
+        .execute({ to: ['@alice'], text: '@alice deliver slice B' }, execB),
     ).resolves.toMatchObject({ ok: true })
     const execAliceB = makeExec(liveAliceB)
     await expect(
@@ -12509,7 +12738,7 @@ describe('host package', () => {
     await expect(
       liveAliceB.tools
         .get('post_message')!
-        .execute({ text: '@coordinator Slice B ready' }, execAliceB),
+        .execute({ to: ['@coordinator'], text: '@coordinator Slice B ready' }, execAliceB),
     ).resolves.toMatchObject({ ok: true })
 
     const idsBeforeBobB = new Set(mock.agents.keys())
@@ -12522,7 +12751,7 @@ describe('host package', () => {
     expect(mock.agents.get(bobBId)?.tools.has('read_board')).toBe(true)
 
     await expect(
-      rootB.tools.get('post_message')!.execute({ text: '[done] Swarm B complete' }, execB),
+      rootB.tools.get('post_message')!.execute({ to: [], text: '[done] Swarm B complete' }, execB),
     ).resolves.toMatchObject({ ok: true })
     expect([...rootB.tools.keys()]).toEqual([])
     expect(rootB.restrictions).toHaveLength(0)

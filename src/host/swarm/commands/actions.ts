@@ -1,4 +1,5 @@
 import type { Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import {
   buildModelSwitchNotice,
   canSwitchMemberModel,
@@ -8,13 +9,19 @@ import {
   matchGroupMembers,
   memberWorkspacesOf,
   type SwarmMemberRecord,
+  type WorkspaceDescriptor,
 } from '@shared'
-import type { WorkspaceManager } from '@host/workspace'
+import { assessHandoff, type WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './schemas.ts'
 import { expandKillMemberTargets } from '../helpers.ts'
+import { assertNoWorkspaceReferences } from '../members/workspaces.ts'
 import { resolveRequestedModel } from '../members/models.ts'
-import type { SwarmChannelActionResult, SwarmModelSwitchResultItem } from './outcomes.ts'
+import type {
+  SwarmChannelActionResult,
+  SwarmKillToolOutcome,
+  SwarmModelSwitchResultItem,
+} from './outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -27,47 +34,101 @@ export function requireMemberControl(
   throw new Error(options.errorMessage)
 }
 
+function assertReleasable(
+  board: Board,
+  target: SwarmMemberRecord,
+  workspace: WorkspaceDescriptor,
+): void {
+  const current = board.member(target.name)
+  if (
+    board.isClosed ||
+    board.finished ||
+    !current?.killed ||
+    current.dsh_session_id !== target.dsh_session_id ||
+    current.conversation_id !== target.conversation_id ||
+    !memberWorkspacesOf(current).includes(workspace)
+  ) {
+    throw new Error('Workspace or writer changed during release')
+  }
+  const obligations = board.tasks.hasOpenObligationsForMember(target.name)
+  if (obligations.ownedTasks.length || obligations.pendingReviews.length)
+    throw new Error('Member has unresolved tasks or reviews')
+  assertNoWorkspaceReferences(board, workspace, current)
+}
+
 export async function executeKillMembers(
   deps: {
     readonly board: Board
     readonly workspaces: WorkspaceManager
     readonly adapter: SwarmAgentAdapter
-    readonly stopMonitorTimer: (name: string) => void
+    readonly onMemberRemoved: (name: string) => void
   },
   actor: SwarmMemberRecord,
   input: SwarmKillArgs,
-): Promise<{ readonly ok: true; readonly killed: readonly string[] }> {
-  const targets = expandKillMemberTargets(deps.board, input.name)
-  if (targets.length === 0) {
-    throw new Error(`no swarm member named ${JSON.stringify(input.name)}`)
-  }
-  const killed: string[] = []
-  for (const targetName of targets) {
-    const target = deps.board.member(targetName)
-    if (target === null) {
-      throw new Error(`no swarm member named ${JSON.stringify(targetName)}`)
-    }
-    if (!getRoleCapabilities(target).canBeKilled) {
+): Promise<Omit<SwarmKillToolOutcome, 'open_board'>> {
+  const { board, adapter, workspaces } = deps
+  const targets = expandKillMemberTargets(board, input.name).map((name) => {
+    const target = board.member(name)
+    if (!target) throw new Error(`no swarm member named ${JSON.stringify(name)}`)
+    if (!getRoleCapabilities(target).canBeKilled)
       throw new Error('the coordinator cannot be killed')
-    }
     requireMemberControl(actor, target, {
       allowSelf: false,
       errorMessage: `only the coordinator or the member that added @${target.name} can kill it`,
     })
-    if (target.killed) continue
-    const updated = deps.board.transitionMember(target.name, { type: 'kill' })
-    deps.stopMonitorTimer(target.name)
-    await deps.adapter.stopMember(updated)
+    return target
+  })
+  if (targets.length === 0) throw new Error(`no swarm member named ${JSON.stringify(input.name)}`)
+  const killed = targets
+    .filter((member) => !member.killed)
+    .map(({ name }) => {
+      const member = board.transitionMember(name, { type: 'kill' })
+      deps.onMemberRemoved(name)
+      return { ...member }
+    })
+  const retained: SwarmKillToolOutcome['retained'][number][] = []
+  const stopFailed: SwarmKillToolOutcome['stop_failed'][number][] = []
+  const stopped = await Promise.all(
+    killed.map(async (target) => {
+      try {
+        await adapter.stopMember(target)
+        return { target, failure: null }
+      } catch (error) {
+        return { target, failure: 'Stop failed: ' + errorMessage(error) }
+      }
+    }),
+  )
+  for (const { target, failure } of stopped) {
+    if (failure) stopFailed.push({ member: target.name, reason: failure })
     for (const ws of memberWorkspacesOf(target)) {
-      await deps.workspaces.remove(ws)
+      if (ws.kind === 'inherit') continue
+      try {
+        if (failure) throw new Error(failure)
+        const confirmStopped = async () => {
+          if (!(await adapter.isMemberStopped?.(target)))
+            throw new Error('Cannot confirm writer stopped')
+        }
+        await confirmStopped()
+        assertReleasable(board, target, ws)
+        const recheck = await assessHandoff(workspaces, ws)
+        await workspaces.remove(ws, async () => {
+          await confirmStopped()
+          await recheck()
+          assertReleasable(board, target, ws)
+        })
+      } catch (error) {
+        retained.push({ member: target.name, path: ws.path, reason: errorMessage(error) })
+      }
     }
-    deps.board.refreshStageReleaseState()
-    killed.push(target.name)
-    await deps.board.postSystem(
-      `${target.name} killed by ${actor.name}. The name cannot be reused.`,
-    )
+    board.refreshStageReleaseState()
+    await board.postSystem(`${target.name} killed by ${actor.name}. The name cannot be reused.`)
   }
-  return { ok: true, killed }
+  return {
+    ok: true,
+    killed: killed.map((member) => member.name),
+    retained,
+    stop_failed: stopFailed,
+  }
 }
 
 function resolveModelTargets(

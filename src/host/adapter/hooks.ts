@@ -276,10 +276,7 @@ export function wireDshAgentLifecycle(
         const wakeReason = reason ?? 'park_guard'
         agent.steer(
           makeBoardWakeMessage(note, {
-            summary:
-              wakeReason === 'unaddressed_post'
-                ? 'Unaddressed board post may require @mention before waiting'
-                : 'Unread board mention requires read_board before waiting',
+            summary: 'Unread board mention requires read_board before waiting',
             reason: wakeReason,
           }),
         )

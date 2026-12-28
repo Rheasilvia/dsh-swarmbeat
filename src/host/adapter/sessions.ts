@@ -62,7 +62,6 @@ export class DshSessionRegistry {
   #composed = new WeakSet<Agent>()
   readonly #cleanups = new Map<string, () => Promise<void> | void>()
   readonly #mDisposers = new Map<string, Array<() => void>>()
-  readonly #timers = new Map<string, ReturnType<typeof setInterval>>()
   readonly #disposers: Array<() => void> = []
 
   allocateSubagentName(swarmName: string): string {
@@ -147,23 +146,6 @@ export class DshSessionRegistry {
       : null
   }
 
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
-    const lower = name.toLowerCase()
-    if (this.#timers.has(lower)) return
-    const timer = setInterval(onTick, intervalMs)
-    timer.unref?.()
-    this.#timers.set(lower, timer)
-  }
-
-  stopMonitorTimer(name: string): void {
-    const lower = name.toLowerCase()
-    const timer = this.#timers.get(lower)
-    if (timer !== undefined) {
-      clearInterval(timer)
-      this.#timers.delete(lower)
-    }
-  }
-
   disposeMemberDisposers(memberName: string): void {
     const lower = memberName.toLowerCase()
     const disposers = this.#mDisposers.get(lower)
@@ -178,7 +160,6 @@ export class DshSessionRegistry {
     beforeDispose?: (agent: Agent) => Promise<void>,
   ): Promise<void> {
     const lower = memberName.toLowerCase()
-    this.stopMonitorTimer(lower)
     this.#clearPending(lower)
     const agent = this.resolveAgentByName(ctx, lower)
     if (agent !== null) {
@@ -220,13 +201,11 @@ export class DshSessionRegistry {
   }
 
   disposeAll(): void {
-    for (const timer of this.#timers.values()) clearInterval(timer)
     for (const disposers of this.#mDisposers.values()) drainDisposers(disposers)
     for (const cleanup of this.#cleanups.values())
       void Promise.resolve(cleanup()).catch(() => undefined)
     drainDisposers(this.#disposers)
     for (const col of [
-      this.#timers,
       this.#mDisposers,
       this.#cleanups,
       this.#pending,

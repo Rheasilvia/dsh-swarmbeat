@@ -7,13 +7,14 @@ import {
   openContainedFile,
 } from '@host/platform'
 import {
+  defaultStageArtifactTitle,
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
-  memberWorkspacesOf,
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactView,
 } from '@shared'
 import { isPlainObject, readJson, StageManifestTargetSchema } from '@host/persistence'
+import { pinLegacyStageOrigin, resolveStageOrigin } from './origin.ts'
 import type { MutableMemberRecord } from '../types.ts'
 
 export interface PersistedArtifactFingerprint {
@@ -28,7 +29,21 @@ export interface LoadedStageManifest {
   readonly fingerprints: Readonly<Record<string, PersistedArtifactFingerprint>>
 }
 
-export function normalizeStageTitle(raw: string | undefined): string {
+export function resolveStageTitle(
+  input: Pick<StageArtifactView, 'target' | 'kind'> & { readonly title?: string },
+  source: StageArtifactView['source'],
+  previous: StageArtifactView | undefined,
+): string {
+  const title = normalizeStageTitle(input.title)
+  if (previous) return source === 'publish' && title ? title : previous.title
+  return (
+    title ||
+    normalizeStageTitle(defaultStageArtifactTitle(input.target, input.kind === 'localhost')) ||
+    input.kind
+  )
+}
+
+function normalizeStageTitle(raw: string | undefined): string {
   if (raw === undefined) return ''
   const singleLine = Array.from(raw, (ch) => {
     const c = ch.codePointAt(0) ?? 0
@@ -59,44 +74,14 @@ export function loadStageManifestFromDisk(stageFile: string): LoadedStageManifes
   }
 }
 
-export function hasRegularArtifactFile(
-  target: string,
-  paths: readonly string[],
-  boardDir: string | undefined,
-): boolean {
-  return paths.some(
-    (root) =>
-      inspectWorkspaceFile(root, target, { excludeDirs: excludeDirsForRoot(root, boardDir) })
-        .kind === 'file',
-  )
-}
-
-export function liveIsolatedWorkspacePaths(
-  member: MutableMemberRecord | undefined,
-  mode: StageArtifactView['workspaceMode'],
-): readonly string[] | 'unknown' {
-  if (member === undefined || member.killed) return []
-  const isolated = memberWorkspacesOf(member).filter((ws) => ws.kind !== 'inherit')
-  if (isolated.length === 0) return 'unknown'
-  return isolated
-    .filter((ws) => ws.kind === mode)
-    .map((ws) => ws.path)
-    .filter(isExistingDirectory)
-}
-
-function liveArtifactRoots(
+function liveArtifactRoot(
   item: StageArtifactView,
   workspaceRoot: string,
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
-): readonly string[] {
-  if (item.workspaceMode === 'inherit') {
-    return isExistingDirectory(workspaceRoot) ? [workspaceRoot] : []
-  }
-  const paths = liveIsolatedWorkspacePaths(
-    membersMap.get(item.member.toLowerCase()),
-    item.workspaceMode,
+): string | null {
+  return (
+    resolveStageOrigin(item, workspaceRoot, membersMap.get(item.member.toLowerCase()))?.root ?? null
   )
-  return paths === 'unknown' ? [] : paths
 }
 
 export function hasLiveArtifactTarget(
@@ -105,8 +90,13 @@ export function hasLiveArtifactTarget(
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   boardDir: string | undefined,
 ): boolean {
-  const roots = liveArtifactRoots(item, workspaceRoot, membersMap)
-  return roots.length > 0 && hasRegularArtifactFile(item.target, roots, boardDir)
+  const root = liveArtifactRoot(item, workspaceRoot, membersMap)
+  return (
+    root !== null &&
+    inspectWorkspaceFile(root, item.target, {
+      excludeDirs: excludeDirsForRoot(root, boardDir),
+    }).kind === 'file'
+  )
 }
 
 export interface ArtifactFileFingerprint {
@@ -121,29 +111,28 @@ export function inspectArtifactFingerprint(
   boardDir: string | undefined,
 ): ArtifactFileFingerprint | null {
   if (item.kind === 'localhost') return null
-  for (const root of liveArtifactRoots(item, workspaceRoot, membersMap)) {
-    const opened = openContainedFile(root, item.target, {
-      excludeDirs: excludeDirsForRoot(root, boardDir),
-    })
-    if (opened.kind !== 'open') continue
+  const root = liveArtifactRoot(item, workspaceRoot, membersMap)
+  if (root === null) return null
+  const opened = openContainedFile(root, item.target, {
+    excludeDirs: excludeDirsForRoot(root, boardDir),
+  })
+  if (opened.kind !== 'open') return null
+  try {
+    const s = fstatSync(opened.fd, { bigint: true })
+    if (!s.isFile()) return null
+    return {
+      sha256: createHash('sha256').update(readFileSync(opened.fd)).digest('hex'),
+      identity: `${String(s.dev)}:${String(s.ino)}:${String(s.birthtimeNs)}`,
+    }
+  } catch {
+    return null
+  } finally {
     try {
-      const s = fstatSync(opened.fd, { bigint: true })
-      if (!s.isFile()) return null
-      return {
-        sha256: createHash('sha256').update(readFileSync(opened.fd)).digest('hex'),
-        identity: `${String(s.dev)}:${String(s.ino)}:${String(s.birthtimeNs)}`,
-      }
+      closeSync(opened.fd)
     } catch {
-      return null
-    } finally {
-      try {
-        closeSync(opened.fd)
-      } catch {
-        void 0
-      }
+      void 0
     }
   }
-  return null
 }
 
 export function isArtifactReleased(
@@ -153,13 +142,7 @@ export function isArtifactReleased(
   boardDir: string | undefined,
 ): boolean {
   if (artifact.kind === 'localhost' || artifact.workspaceMode === 'inherit') return false
-  const livePaths = liveIsolatedWorkspacePaths(
-    membersMap.get(artifact.member.toLowerCase()),
-    artifact.workspaceMode,
-  )
-  if (livePaths === 'unknown' || livePaths.length > 0) return false
-  if (workspaceRoot.trim().length === 0) return true
-  return !hasRegularArtifactFile(artifact.target, [workspaceRoot], boardDir)
+  return !hasLiveArtifactTarget(artifact, workspaceRoot, membersMap, boardDir)
 }
 
 export function omitArtifactFlags(
@@ -192,16 +175,6 @@ export function projectLiveArtifacts(
     .map((item) => normalizeLiveArtifact(item).artifact)
 }
 
-function reconcileArtifactPaths(
-  item: StageArtifactView,
-  paths: readonly string[],
-  boardDir: string | undefined,
-): { readonly artifact: StageArtifactView | null; readonly changed: boolean } {
-  return hasRegularArtifactFile(item.target, paths, boardDir)
-    ? normalizeLiveArtifact(item)
-    : { artifact: null, changed: true }
-}
-
 export function reconcileArtifactDiskState(
   items: readonly StageArtifactView[],
   workspaceRoot: string,
@@ -212,32 +185,19 @@ export function reconcileArtifactDiskState(
   let changed = false
   const artifacts: StageArtifactView[] = []
   for (const item of items) {
-    let res: { readonly artifact: StageArtifactView | null; readonly changed: boolean }
-    if (item.kind === 'localhost') {
-      res = normalizeLiveArtifact(item)
-    } else if (!isExplicitStageArtifact(item) && isPassiveIgnoredStageTarget(item.target)) {
-      res = { artifact: null, changed: true }
-    } else if (item.workspaceMode === 'inherit') {
-      res = canInspectRoot
-        ? reconcileArtifactPaths(item, [workspaceRoot], boardDir)
-        : normalizeLiveArtifact(item)
-    } else {
-      const livePaths = liveIsolatedWorkspacePaths(
-        membersMap.get(item.member.toLowerCase()),
-        item.workspaceMode,
-      )
-      res =
-        livePaths === 'unknown'
-          ? normalizeLiveArtifact(item)
-          : livePaths.length > 0
-            ? reconcileArtifactPaths(item, livePaths, boardDir)
-            : workspaceRoot.trim().length === 0 ||
-                !hasRegularArtifactFile(item.target, [workspaceRoot], boardDir)
-              ? { artifact: null, changed: true }
-              : normalizeLiveArtifact(item)
+    const inspect = item.workspaceMode !== 'inherit' || canInspectRoot
+    if (
+      item.kind !== 'localhost' &&
+      ((!isExplicitStageArtifact(item) && isPassiveIgnoredStageTarget(item.target)) ||
+        (inspect && !hasLiveArtifactTarget(item, workspaceRoot, membersMap, boardDir)))
+    ) {
+      changed = true
+      continue
     }
-    if (res.changed) changed = true
-    if (res.artifact !== null) artifacts.push(res.artifact)
+    const pinned = pinLegacyStageOrigin(item, membersMap.get(item.member.toLowerCase()))
+    const normalized = normalizeLiveArtifact(pinned)
+    if (pinned !== item || normalized.changed) changed = true
+    artifacts.push(normalized.artifact)
   }
   return { artifacts, changed }
 }

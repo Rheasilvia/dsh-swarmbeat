@@ -1,3 +1,4 @@
+import { assessReview, projectReview } from './review.ts'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@host/platform'
 import type {
@@ -53,11 +54,16 @@ export class BoardTaskStore {
     this.#opts = options
     this.filePath = join(options.dir, 'tasks.json')
     const loaded = readJsonStrict(this.filePath, 'tasks', parsePersistedTaskSnapshot)
-    this.#state = validateTaskSnapshotAgainstEvents(options.swarmId, loaded, options.events, {
+    const snapshot = validateTaskSnapshotAgainstEvents(options.swarmId, loaded, options.events, {
       readOnly: options.readOnly === true,
       ...(options.getCheckpoint !== undefined ? { getCheckpoint: options.getCheckpoint } : {}),
     })
+    this.#state = { ...snapshot, tasks: snapshot.tasks.map((t) => projectReview(snapshot, t)) }
     this.#baseState = this.#state
+  }
+
+  reviewStatus(task: TaskRecord) {
+    return assessReview(this.#state, task)
   }
 
   get version(): number {
@@ -97,7 +103,7 @@ export class BoardTaskStore {
     readonly ownedTasks: readonly string[]
     readonly pendingReviews: readonly string[]
   } {
-    return findMemberOpenObligations(this.#state.tasks, name)
+    return findMemberOpenObligations(this.#state, name)
   }
 
   #commit(
@@ -215,7 +221,7 @@ export class BoardTaskStore {
     return task
   }
 
-  #reqTask(taskId: string, expectedRevision?: number): TaskRecord {
+  requireTask(taskId: string, expectedRevision?: number): TaskRecord {
     const existing = this.getTask(taskId)
     if (existing === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
     assertExpectedRevision(taskId, existing.revision, expectedRevision)
@@ -245,8 +251,13 @@ export class BoardTaskStore {
   }
 
   updateTask(actor: string, input: TaskUpdateInput, eventType = 'task_updated'): TaskRecord {
-    const existing = this.#reqTask(input.task_id, input.expected_revision)
-    const updated = applyValidatedTaskUpdate(existing, this.#state.threads, input)
+    const existing = this.requireTask(input.task_id, input.expected_revision)
+    const updated = applyValidatedTaskUpdate(
+      existing,
+      this.#state.threads,
+      input,
+      eventType === 'task_reopened',
+    )
     this.#commitTask(actor, eventType, { before: existing, task: updated }, updated)
     return updated
   }
@@ -261,7 +272,7 @@ export class BoardTaskStore {
       readonly brief_seq: number | null
     },
   ): TaskRecord {
-    const existing = this.#reqTask(input.task_id, input.expected_revision)
+    const existing = this.requireTask(input.task_id, input.expected_revision)
     const updated = applyValidatedTaskUpdate(existing, this.#state.threads, input)
     const nextRequests =
       assignRequest !== undefined
@@ -342,7 +353,7 @@ export class BoardTaskStore {
       readonly expected_revision?: number | undefined
     },
   ): { readonly submission: TaskSubmission; readonly task: TaskRecord } {
-    const existing = this.#reqTask(input.task_id, input.expected_revision)
+    const existing = this.requireTask(input.task_id, input.expected_revision)
     const { submission, task: nextTask } = buildTaskSubmission(existing, actor, input)
     this.#commitTask(actor, 'task_submitted', { submission, task: nextTask }, nextTask, {
       submissions: [...this.#state.submissions, submission],
@@ -361,7 +372,7 @@ export class BoardTaskStore {
     if (prior !== null) {
       return { verdict: prior, task: this.getTask(input.task_id)!, duplicate: true }
     }
-    const existing = this.#reqTask(input.task_id, input.expected_revision)
+    const existing = this.requireTask(input.task_id, input.expected_revision)
     const { verdict, task: nextTask } = buildTaskVerdict(
       existing,
       actor,

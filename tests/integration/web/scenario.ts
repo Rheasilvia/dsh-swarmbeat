@@ -96,12 +96,18 @@ export function view(page: Page) {
     if (body.length > 0) await page.keyboard.insertText(' ' + body)
     await input.press('Enter')
   }
+  const idleComposer = page.getByRole('button', {
+    name: 'Send message',
+    exact: true,
+    disabled: true,
+  })
   const enabled = page.getByRole('switch', { name: 'Enable SwarmBeat', checked: true })
   const bar = page.getByRole('region', { name: 'Swarm (Running)' })
   const board = page.getByRole('region', { name: 'Swarm Board', exact: true })
   return {
     button,
     input,
+    idleComposer,
     text,
     tab,
     send,
@@ -192,7 +198,7 @@ export async function startReview(
 }
 
 const progress = 'The default workspace mode is inherit.'
-const mention = '@commands Confirm the activation command.'
+const request = 'Confirm the activation command.'
 const verified = '@coordinator [done] Both checks agree with README.'
 const summary =
   'Both checks passed. Use /swarmit in a root session. The default workspace mode is inherit.'
@@ -277,7 +283,10 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await waitingElapsed.waitFor()
   assert.equal(await waitingElapsed.getAttribute('aria-hidden'), 'true')
   assert.match((await waitingElapsed.innerText()).trim(), /^(?:\d+h )?(?:\d+m )?\d+s$/)
-  defaults.call('post_message', { text: '[checkpoint] ' + progress })
+  defaults.call('post_message', {
+    to: [],
+    text: '[checkpoint] For @commands reference. ' + progress,
+  })
   const update = await model.next('defaults')
   assert.match(update.result, /"seq":4/)
   await bar.getByText(/Latest #4/).waitFor()
@@ -296,7 +305,7 @@ export async function review(page: Page, model: Provider, record: Evidence) {
     'panel-waiting',
   )
   await record('waiting')
-  update.call('post_message', { text: mention })
+  update.call('post_message', { to: ['@commands'], text: request })
   const wake = await model.next('commands')
   assert(wake.tools.includes('read'), 'Cold-resumed worker lost preset read tool')
   assert(!wake.tools.includes('subagent'))
@@ -312,11 +321,11 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   assert(
     notice[0]?.includes('trigger: #5') &&
       notice[0].includes(progress) &&
-      notice[0].includes(mention),
+      notice[0].includes(request),
   )
   const sent = await model.next('defaults')
   model.idle()
-  await post(5).getByText(mention).waitFor()
+  await post(5).getByText(request).waitFor()
   await button('@commands working').waitFor()
   await expectActivity(page)
   await checkPanel(
@@ -393,22 +402,23 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   sent.say('Defaults checked.')
   wake.call('read_board', { since: 1 })
   const unread = await model.next('commands')
-  assert(unread.result.includes(mention))
+  assert(unread.result.includes(request))
   unread.call('post_message', {
+    to: ['@verifier'],
     text: '@verifier [done] /swarmit activates coordination in a root session.',
   })
   ;(await model.next('commands')).say('Command checked.')
   verifier.call('read_board', { since: 0 })
   const checks = await model.next('verifier')
   assert(checks.result.includes(progress) && checks.result.includes('/swarmit activates'))
-  checks.call('post_message', { text: verified })
+  checks.call('post_message', { to: ['@coordinator'], text: verified })
   ;(await model.next('verifier')).say('Review complete.')
   const follow = await model.next('coordinator')
   assert(follow.text.some((t) => t.includes(verified)))
   follow.call('read_board', { since: 3 })
   const findings = await model.next('coordinator')
   assert(findings.result.includes(verified))
-  findings.call('post_message', { text: '[done] ' + summary })
+  findings.call('post_message', { to: [], text: '[done] ' + summary })
   const finish = await model.next('coordinator')
   assert.match(finish.result, /"seq":8/)
   finish.say(summary)
@@ -546,7 +556,7 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   reopened.call('read_board', { since: 8 })
   const second = await model.next('coordinator')
   assert.match(second.result, /reopened/)
-  second.call('post_message', { text: '@verifier Recheck the previous review.' })
+  second.call('post_message', { to: ['@verifier'], text: '@verifier Recheck the previous review.' })
   const delegated = await model.next('coordinator')
   assert.match(delegated.result, /"seq":10/)
   delegated.say('Verifier is rechecking the previous review.')
@@ -556,17 +566,23 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   recheck.call('read_board', { since: 8 })
   const recheckBoard = await model.next('verifier')
   assert(recheckBoard.result.includes('Recheck the previous review.'))
-  recheckBoard.call('post_message', { text: '@coordinator [done] Recheck confirmed.' })
+  recheckBoard.call('post_message', {
+    to: ['@coordinator'],
+    text: '@coordinator [done] Recheck confirmed.',
+  })
   ;(await model.next('verifier')).say('Recheck complete.')
   const confirmed = await model.next('coordinator')
   assert(confirmed.text.some((t) => t.includes('Recheck confirmed.')))
   confirmed.call('read_board', { since: 10 })
   const rechecked = await model.next('coordinator')
   assert(rechecked.result.includes('Recheck confirmed.'))
-  rechecked.call('post_message', { text: '[done] Verifier only attempt.' })
+  rechecked.call('post_message', { to: [], text: '[done] Verifier only attempt.' })
   const verifierOnlyRejected = await model.next('coordinator', true)
   assert.match(verifierOnlyRejected.result, /Delegate this round to a task worker/i)
-  verifierOnlyRejected.call('post_message', { text: '@defaults Complete the recheck.' })
+  verifierOnlyRejected.call('post_message', {
+    to: ['@defaults'],
+    text: '@defaults Complete the recheck.',
+  })
   const workerDelegated = await model.next('coordinator')
   assert.match(workerDelegated.result, /"seq":12/)
   workerDelegated.say('Defaults worker is completing the recheck.')
@@ -574,14 +590,17 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   workerRecheck.call('read_board', { since: 8 })
   const workerBoard = await model.next('defaults')
   assert(workerBoard.result.includes('Complete the recheck.'))
-  workerBoard.call('post_message', { text: '@coordinator [done] Worker recheck confirmed.' })
+  workerBoard.call('post_message', {
+    to: ['@coordinator'],
+    text: '@coordinator [done] Worker recheck confirmed.',
+  })
   ;(await model.next('defaults')).say('Worker recheck complete.')
   const workerConfirmed = await model.next('coordinator')
   assert(workerConfirmed.text.some((t) => t.includes('Worker recheck confirmed.')))
   workerConfirmed.call('read_board', { since: 12 })
   const readyToClose = await model.next('coordinator')
   assert(readyToClose.result.includes('Worker recheck confirmed.'))
-  readyToClose.call('post_message', { text: '[done] Review confirmed.' })
+  readyToClose.call('post_message', { to: [], text: '[done] Review confirmed.' })
   const closed = await model.next('coordinator')
   assert.match(closed.result, /"seq":14/)
   closed.say('The second review is complete.')
@@ -592,7 +611,7 @@ export async function history(page: Page, model: Provider, record: Evidence) {
 }
 
 export async function uninstalled(page: Page, model: Provider, record: Evidence) {
-  const { button, input, text } = view(page)
+  const { button, input, text, idleComposer } = view(page)
   await button('Plugins').click()
   const pluginNav = page.getByRole('navigation', { name: 'Plugin navigation' })
   await button('View Voice input')
@@ -603,7 +622,7 @@ export async function uninstalled(page: Page, model: Provider, record: Evidence)
   assert.equal(await pluginNav.getByRole('button', { name: 'SwarmBeat', exact: true }).count(), 0)
   await button('New session').filter({ hasText: 'New Session' }).click()
   await noCommand(page)
-  await page.getByRole('button', { name: 'Send message', exact: true, disabled: true }).waitFor()
+  await idleComposer.waitFor()
   await input.click()
   await page.keyboard.insertText('Ready for a new task?')
   await button('Send message').click()
@@ -612,6 +631,7 @@ export async function uninstalled(page: Page, model: Provider, record: Evidence)
   assert(normal.tools.includes('subagent') && !normal.tools.includes('swarm'))
   normal.say('Ready for a new task.')
   await text('Ready for a new task.').waitFor()
+  await idleComposer.waitFor()
   model.idle()
   await record('uninstalled')
 }

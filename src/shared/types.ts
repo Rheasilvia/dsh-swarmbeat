@@ -21,6 +21,7 @@ import type {
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
 } from './constants.ts'
+import type { PostRoute } from './delivery.ts'
 
 export type SwarmMemberRole = (typeof SWARM_MEMBER_ROLES)[number]
 export type SwarmPublicRole = (typeof SWARM_PUBLIC_ROLES)[number]
@@ -55,6 +56,9 @@ export type SwarmRegisteredCommand = (typeof SWARM_REGISTERED_COMMANDS)[number]
 export type SwarmDisplayCommand = (typeof SWARM_DISPLAY_COMMANDS)[number]
 
 export interface WorkspaceDescriptor {
+  readonly id?: string
+  readonly source_id?: string
+  readonly baseline_id?: string
   readonly kind: SwarmWorkspaceMode
   readonly path: string
   readonly owned: boolean
@@ -132,6 +136,7 @@ export interface RuntimeStateFile {
     readonly done_seq?: number
   }
   readonly format_version?: number
+  readonly legacy_through_seq?: number
   readonly swarm_id: string
   readonly workspace_root?: string
   readonly created_at: string
@@ -140,6 +145,7 @@ export interface RuntimeStateFile {
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
   readonly monitor_mode?: SwarmMonitorMode
   readonly monitor_mode_explicit?: boolean
+  readonly monitor_tick_key?: string
   readonly monitor_threshold_ms?: number
   readonly stall_alert?: SwarmStallAlert | null
 }
@@ -150,6 +156,7 @@ export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberReco
 }
 
 export interface BoardPostRecord {
+  readonly route?: PostRoute
   readonly seq: number
   readonly agent: string
   readonly text: string
@@ -358,6 +365,8 @@ export interface StageArtifactView {
   readonly dedupeKey: string
   readonly member: string
   readonly workspaceMode: SwarmWorkspaceMode
+  readonly workspaceId?: string | undefined
+  readonly workspaceIdentity?: string | undefined
   readonly target: string
   readonly title: string
   readonly kind: StageArtifactKind

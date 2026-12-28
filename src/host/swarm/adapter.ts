@@ -150,7 +150,11 @@ export interface SwarmAgentAdapter {
   prepareForkSnapshot?(
     cursor: CapturedForkCursor,
   ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> | ForkBoundaryResult<PreparedForkSnapshot>
-  deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> | void
+  deliverTurn(
+    member: SwarmMemberRecord,
+    delivery: SwarmTurnDelivery,
+    refresh?: () => SwarmTurnDelivery | null,
+  ): Promise<void> | void
   injectNotice?(
     member: SwarmMemberRecord,
     notice: string,
@@ -174,8 +178,6 @@ export interface SwarmAgentAdapter {
     | undefined
   >
   validateModel?(selection: SwarmModelSelection): Promise<void> | void
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
-  stopMonitorTimer(name: string): void
   snapshotLiveMemberStates?(): ReadonlyMap<string, 'idle' | 'running'>
   onBoardToolsUnlocked?(member: SwarmMemberRecord): void
   onStateChanged?(snapshot: SwarmProjectionSnapshot): void

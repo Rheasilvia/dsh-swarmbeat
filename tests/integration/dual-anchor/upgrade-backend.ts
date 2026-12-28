@@ -304,6 +304,7 @@ async function runInPlaceBackendUpgrade(options: {
               name: 'repaired-u',
               fork: 'src-w',
               workspace: 'share',
+              paths: ['.'],
               brief: 'Upgrade repaired worker.',
             },
             'call-upg-repaired',
@@ -372,7 +373,7 @@ async function runInPlaceBackendUpgrade(options: {
         (call) => extractTextBlocks(call).some((t) => t.includes('@fin-w Finish round 1 on 0.3.')),
         toolCallTurn(
           'post_message',
-          { text: '@coordinator [done] Fin worker complete.' },
+          { to: ['@coordinator'], text: '@coordinator [done] Fin worker complete.' },
           'call-fin-w-done',
         ),
       )
@@ -401,7 +402,7 @@ async function runInPlaceBackendUpgrade(options: {
         finRoot.id,
         toolCallTurn(
           'post_message',
-          { text: '[done] Closed on 0.3 before upgrade.' },
+          { to: [], text: '[done] Closed on 0.3 before upgrade.' },
           'call-fin-close',
         ),
       )
@@ -511,7 +512,7 @@ async function runInPlaceBackendUpgrade(options: {
           ),
         toolCallTurn(
           'post_message',
-          { text: '@coordinator [done] Reopened 0.4 round done.' },
+          { to: ['@coordinator'], text: '@coordinator [done] Reopened 0.4 round done.' },
           'call-fin-w2-done',
         ),
       )
@@ -551,7 +552,7 @@ async function runInPlaceBackendUpgrade(options: {
         resumedFinRoot.id,
         toolCallTurn(
           'post_message',
-          { text: '[done] Reopened round closed on 0.4.' },
+          { to: [], text: '[done] Reopened round closed on 0.4.' },
           'call-fin-r2-close',
         ),
       )
@@ -598,7 +599,7 @@ async function runInPlaceBackendUpgrade(options: {
           resumedOpenRoot.id,
           toolCallTurn(
             'post_message',
-            { text: '@repaired-u Resume after 0.3->0.4 upgrade.' },
+            { to: ['@repaired-u'], text: '@repaired-u Resume after 0.3->0.4 upgrade.' },
             'call-wake-repaired-04',
           ),
         )
@@ -849,7 +850,7 @@ async function runLegacyV032Upgrade(options: {
           extractTextBlocks(call).some((t) => t.includes('@leg-w2 Reopened legacy v0.3.2 worker.')),
         toolCallTurn(
           'post_message',
-          { text: '@coordinator [done] Legacy reopen complete.' },
+          { to: ['@coordinator'], text: '@coordinator [done] Legacy reopen complete.' },
           'call-leg-w2-done',
         ),
       )

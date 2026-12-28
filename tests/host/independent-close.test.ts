@@ -29,8 +29,9 @@ async function market() {
         task_op: op,
         payload: JSON.stringify(payload),
       })
-    const post = (text: string, request_id?: string) =>
+    const post = (text: string, request_id?: string, to: string[] = []) =>
       swarm.executeTool('coordinator', 'post_message', {
+        to,
         text,
         ...(request_id ? { request_id } : {}),
       })
@@ -131,7 +132,10 @@ it('blocks closure of an orphaned independent task despite other done tasks and 
   await task('create', { id: 'page', thread_id: 'report', title: 'Build page', owner: 'builder' })
   await task('update', { task_id: 'page', state: 'done' }, 'builder')
   const stop = vi.spyOn(adapter, 'stopMember')
-  await swarm.executeTool('inspector', 'post_message', { text: '@coordinator ACCEPT' })
+  await swarm.executeTool('inspector', 'post_message', {
+    to: ['@coordinator'],
+    text: '@coordinator ACCEPT',
+  })
   const head = board.head
   await expect(finish()).rejects.toThrow(/qa.*assign.*worker/i)
   expect(board.head).toBe(head)
@@ -256,10 +260,7 @@ it('distinguishes dispatch recipients from contacts without rewriting a brief or
     task_id: 'qa',
     thread_id: 'report',
   })
-  expect(board.deliveryDetail(seq).recipients.map((r) => r.recipient)).toEqual([
-    'accountant',
-    'builder',
-  ])
+  expect(board.deliveryDetail(seq).recipients.map((r) => r.recipient)).toEqual(['accountant'])
   expect(
     board.read('coordinator', { member: 'inspector', direction: 'addressed', since: seq - 1 })
       .messages,
@@ -275,6 +276,7 @@ it('distinguishes dispatch recipients from contacts without rewriting a brief or
   expect(board.deliveryDetail(assigned).recipients.map((r) => r.recipient)).toEqual(['builder'])
   const authored = await swarm.executeTool('coordinator', 'post_message', {
     kind: 'brief',
+    to: ['@builder', '@inspector'],
     text: 'Question for @builder and also @inspector',
     task_id: 'qa',
   })
@@ -308,7 +310,9 @@ it('does not let one approval sign another task or count addressed done as a clo
   const proof = await publish('one')
   await submit([proof])
   await decide()
-  await expect(post('[done] @inspector one item remains')).resolves.toMatchObject({ ok: true })
+  await expect(
+    post('[done] @inspector one item remains', undefined, ['@inspector']),
+  ).resolves.toMatchObject({ ok: true })
   expect(board.finished).toBe(false)
   await expect(finish()).rejects.toThrow(/data:.*submit/i)
   await submit([proof], 'data')
@@ -332,7 +336,7 @@ it.each([false, true])(
     writeFileSync(join(workspaceRoot, 'report.html'), 'external change')
     if (retasked) await task('reopen', { task_id: 'qa' })
     board.transitionMember('builder', { type: 'resume_working' })
-    const work = await post('@builder second round')
+    const work = await post('@builder second round', undefined, ['@builder'])
     expect(board.member('builder')!.last_nudged_seq).toBeLessThan(work.seq)
     await swarm.executeTool('builder', 'read_board', { seqs: [work.seq] })
     expect(board.member('builder')!.last_read_seq).toBeLessThan(work.seq)
@@ -469,7 +473,7 @@ it('treats assigning the same owner in a new round as fresh work needing approva
   await assign()
   expect(get()).toMatchObject({ state: 'in_progress', accepted_submission_id: null })
   await expect(assign()).resolves.toMatchObject({ duplicate: true })
-  const work = await post('@builder Check the revised data')
+  const work = await post('@builder Check the revised data', undefined, ['@builder'])
   await swarm.executeTool('builder', 'read_board', { seqs: [work.seq] })
   await expect(post('[done] next round')).rejects.toThrow(/qa:.*submit/i)
 })
@@ -539,4 +543,31 @@ it('tells both participants how to handle a request for a verifier to write file
   expect(actual).toContain(brief)
   expect(actual).toMatch(/read.only.*permissions.*worker/i)
   expect(board.posts().at(-1)?.text).toBe('@numbers-check ' + brief)
+})
+
+it('only delegates recovery to the current owner and reviewer on an open assignment', async () => {
+  const { board, swarm, assign, get, decide, submit, publish } = await market()
+  await assign()
+  board.transitionMember('inspector', { type: 'stop', waitSince: board.head })
+  const post = (taskId?: string) =>
+    swarm.executeTool('builder', 'post_message', {
+      text: 'Review requested',
+      to: ['@inspector'],
+      ...(taskId ? { task_id: taskId } : {}),
+    })
+  expect((await post()).suppressed).toEqual(['inspector'])
+  const version = get().assignment_version
+  const result = await post('qa')
+  expect(result.suppressed).toBeUndefined()
+  const message = board.posts().find((p) => p.seq === result.seq)
+  expect(message?.route?.targets).toEqual([
+    { member: 'inspector', authority: 'review', assignment_version: version },
+  ])
+  board.transitionMember('inspector', { type: 'start_turn' })
+  await submit([await publish('ready')])
+  await decide()
+  expect(get().state).toBe('done')
+  board.transitionMember('inspector', { type: 'stop', waitSince: board.head })
+  expect(board.concerns(board.member('inspector'), message)).toBe(false)
+  expect((await post('qa')).suppressed).toEqual(['inspector'])
 })

@@ -60,15 +60,15 @@
   <text x="532" y="145" font-size="11" fill="#E3E8FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">* 全频道</text>
 
   <line x1="350" y1="168" x2="582" y2="168" stroke="#253152" stroke-width="1"/>
-  <text x="350" y="187" font-size="10.5" font-weight="600" fill="#8590A8">唤醒规则</text>
+  <text x="350" y="187" font-size="10.5" font-weight="600" fill="#8590A8">收件人字段 post_message.to</text>
 
   <rect x="350" y="198" width="104" height="24" rx="6" fill="#13261C" stroke="#24593B" stroke-width="1"/>
   <text x="402" y="214" font-size="10.5" fill="#4ADE80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">@name / @all</text>
-  <text x="464" y="214" font-size="11" fill="#D7F5E3">跨频道唤醒</text>
+  <text x="464" y="214" font-size="11" fill="#D7F5E3">跨频道投递</text>
 
   <rect x="350" y="230" width="104" height="24" rx="6" fill="#1D2740" stroke="#354880" stroke-width="1"/>
   <text x="402" y="246" font-size="10.5" fill="#9BB0FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">@#channel</text>
-  <text x="464" y="246" font-size="11" fill="#B8C0D4">仅唤醒订阅者</text>
+  <text x="464" y="246" font-size="11" fill="#B8C0D4">仅投递给订阅者</text>
 
   <rect x="350" y="262" width="104" height="24" rx="6" fill="#2A1619" stroke="#6B2830" stroke-width="1"/>
   <text x="402" y="278" font-size="10.5" fill="#F87171" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">@#main</text>
@@ -110,7 +110,7 @@
   <rect x="640" y="320" width="292" height="72" rx="12" fill="#1D1A15" stroke="#6E541C" stroke-width="1.2" stroke-dasharray="5 3"/>
   <text x="656" y="346" font-size="12" font-weight="700" fill="#FFB81F" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">stopped</text>
   <text x="916" y="346" font-size="10.5" fill="#B8A274" text-anchor="end">宿主重启 / 重开后</text>
-  <text x="656" y="370" font-size="11.5" fill="#B8C0D4">未终止成员在消息板 @name 唤醒恢复</text>
+  <text x="656" y="370" font-size="11.5" fill="#B8C0D4">只有获得授权的请求才能恢复成员</text>
 
   <rect x="28" y="408" width="904" height="48" rx="10" fill="#181B24" stroke="#4D352B" stroke-width="1.2" stroke-dasharray="5 4"/>
   <rect x="42" y="420" width="110" height="24" rx="6" fill="#2A1C16" stroke="#663924" stroke-width="1"/>

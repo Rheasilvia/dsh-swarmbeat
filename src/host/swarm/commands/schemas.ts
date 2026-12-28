@@ -24,15 +24,21 @@ const nullableChannel = z.preprocess(
 
 const postKindOpt = z.enum(SWARM_POST_KINDS).optional()
 
-export const PostMessageArgsSchema = z.object({
-  text: str,
-  channel: nullableChannel,
-  suggest_prompt: str.nullable().optional(),
-  request_id: optionalNonEmptyString,
-  kind: postKindOpt,
-  task_id: optionalNonEmptyString,
-  thread_id: optionalNonEmptyString,
-})
+export const PostMessageArgsSchema = z
+  .object({
+    to: z.array(str).optional(),
+    text: str,
+    channel: nullableChannel,
+    suggest_prompt: str.nullable().optional(),
+    request_id: optionalNonEmptyString,
+    kind: postKindOpt,
+    task_id: optionalNonEmptyString,
+    thread_id: optionalNonEmptyString,
+  })
+  .refine((input) => input.to !== undefined || input.request_id !== undefined, {
+    path: ['to'],
+    message: 'to is required. Use [] for a board-only post or ["@name"] for direct delivery.',
+  })
 
 export const ReadBoardArgsSchema = z.object({
   status: optBool,
@@ -137,6 +143,7 @@ export const SwarmAddArgsSchema = z
       (value) => (value == null || value === '' ? undefined : value),
       z.enum(SWARM_WORKSPACE_MODES).optional(),
     ),
+    paths: z.array(str.min(1)).min(1).optional(),
     fork: optStr,
     channels: z.array(z.coerce.string()).optional(),
     provider: z.unknown().optional(),
@@ -150,6 +157,17 @@ export const SwarmAddArgsSchema = z
           'add does not accept provider or model; configure Executor model in /swarmit settings or switch later with swarm model',
       })
     }
+    if (value.workspace === 'share' && value.paths === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'share requires nonempty relative input paths; use ["."] for the whole eligible tree',
+      })
+    if (value.workspace !== undefined && value.workspace !== 'share' && value.paths !== undefined)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'paths are only valid when creating a new share workspace',
+      })
     const error = validateBatchAddArgs(value.n, value.tasks)
     if (error !== null) ctx.addIssue({ code: 'custom', message: error })
   })

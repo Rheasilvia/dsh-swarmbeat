@@ -15,7 +15,8 @@ import {
   type SessionEvent,
   type SessionId,
 } from '@deepseek-ai/dsh-session'
-import type { CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent'
+import type { ResumeAgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import { describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberRecord } from '@shared'
 import {
@@ -24,7 +25,7 @@ import {
   type DshMemberSeedInput,
   type DshRuntimeProvider,
 } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@host/providers'
+import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmAddCodedError, type PreparedForkSnapshot } from '@host/swarm'
 
 function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {

@@ -1,0 +1,70 @@
+{
+  "dataset": "harborframework/terminal-bench-2.0",
+  "revision": "f2e8c75e23add71613117eecc9498f53bcd7e04e",
+  "license": "Apache-2.0",
+  "tasks": {
+    "fix-git": {
+      "horizon": "short",
+      "expertMinutes": 5,
+      "dockerImage": "alexgshaw/fix-git:20251031",
+      "imageDigest": "sha256:61e431c00c58df652287aadce5457634d9f9330cfdd153ebdf2802df0d540119",
+      "treeSha256": "27f4ad0689ba4a0e5e9ed6f0f09ac7ce54256be7975324c99c96ecc500ef15ea"
+    },
+    "constraints-scheduling": {
+      "horizon": "short",
+      "expertMinutes": 15,
+      "dockerImage": "alexgshaw/constraints-scheduling:20251031",
+      "imageDigest": "sha256:567ce5a189f8d11ac461790876e934cc7af38391baf89a78f95f4dafc1fec3b0",
+      "treeSha256": "b93e758544e82367b82e7379415a8f6c29e0a01ff59637d0967d53355fb207c9"
+    },
+    "cobol-modernization": {
+      "horizon": "short",
+      "expertMinutes": 20,
+      "dockerImage": "alexgshaw/cobol-modernization:20251031",
+      "imageDigest": "sha256:593ab9df3d83f771e927888b2d9436b380cdf7ec4d0af2a9f0802d541edebba0",
+      "treeSha256": "1893e08434eee08424b2264c8e9598b9934528d7af64e6b0904a8ba74b336a5c"
+    },
+    "multi-source-data-merger": {
+      "horizon": "medium",
+      "expertMinutes": 30,
+      "dockerImage": "alexgshaw/multi-source-data-merger:20251031",
+      "imageDigest": "sha256:8b32782078ff7383a1b4e5d3cecca8ce287e30f50bb4c0e5db009a18064e666e",
+      "treeSha256": "fd407099e5fa16245156bc72876595a053cf0fa73ed366abf6c647018bea1113"
+    },
+    "regex-log": {
+      "horizon": "medium",
+      "expertMinutes": 45,
+      "dockerImage": "alexgshaw/regex-log:20251031",
+      "imageDigest": "sha256:90101b2e815323a8da20528a1439bebc407eb9761c9c68a3d557730856c878e9",
+      "treeSha256": "3f7d7bdc51f1ba8f7ffbe47c9da452720ccda63a8e5cb5b6fde860f4f7799f75"
+    },
+    "log-summary-date-ranges": {
+      "horizon": "medium",
+      "expertMinutes": 75,
+      "dockerImage": "alexgshaw/log-summary-date-ranges:20251031",
+      "imageDigest": "sha256:cbeb6ba905c2fec294f16cd5e16e3ea7f2e04d38ac2484d51a11de262aa7dc51",
+      "treeSha256": "90006cbe459b41687f99697e934c993d3b8efe5317f860cd1fa2f50ca11f3470"
+    },
+    "cancel-async-tasks": {
+      "horizon": "long",
+      "expertMinutes": 120,
+      "dockerImage": "alexgshaw/cancel-async-tasks:20251031",
+      "imageDigest": "sha256:84c7fae6b256dcc56a350790e2a9715eefc7dad662a9d8e8a472363aa71ef18d",
+      "treeSha256": "b4fb0b189da0e3bcb3c443d76b8be379b8888f12d5cfeb28db90e6bc1335fa88"
+    },
+    "headless-terminal": {
+      "horizon": "long",
+      "expertMinutes": 120,
+      "dockerImage": "alexgshaw/headless-terminal:20251031",
+      "imageDigest": "sha256:eb7e209672bf6cef2785fafd9e13509b10626c327bcc2b37f5bf40ca83eaf3aa",
+      "treeSha256": "54514314ed9c8437cffb01dfd2edc95a09edb056fcbfdcf3260f330c395aef24"
+    },
+    "schemelike-metacircular-eval": {
+      "horizon": "long",
+      "expertMinutes": 300,
+      "dockerImage": "alexgshaw/schemelike-metacircular-eval:20251031",
+      "imageDigest": "sha256:b485be38bf80d56c1a4cd9da95bbf7ec129dc03f6786b86c0525518a96f6d1db",
+      "treeSha256": "9004096cd7a27fe186702edfbb8e029ae878bfa04129da17d54f713e9bfc4ad5"
+    }
+  }
+}

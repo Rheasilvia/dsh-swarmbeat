@@ -1,10 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import type {
-  Agent,
-  AgentOptions,
-  CreateAgentOptions,
-  ModelSelection,
-} from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import {
   CommandId,
   type CommandDefinition,

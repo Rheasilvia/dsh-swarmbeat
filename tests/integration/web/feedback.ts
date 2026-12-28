@@ -31,7 +31,7 @@ export async function verifyFeedback(
   await button('Collapse right sidebar').click()
   await activate('/swarmit Check how a revised specification reaches the defaults worker.')
   const reopened = await root()
-  reopened.call('post_message', { text: '@defaults Review the draft.' })
+  reopened.call('post_message', { to: ['@defaults'], text: '@defaults Review the draft.' })
   const active = await worker()
   const postedStart = await root()
   const startSeq = extractSeq(postedStart.result)
@@ -40,10 +40,10 @@ export async function verifyFeedback(
   await bar.getByText(/Coordinator waiting/).waitFor()
   await send('Use the corrected dimensions and updated finish.')
   const update = await root()
-  update.call('post_message', { text: '@defaults measurement-F41' })
+  update.call('post_message', { to: ['@defaults'], text: '@defaults measurement-F41' })
   const first = await root()
   const f41Seq = extractSeq(first.result)
-  first.call('post_message', { text: '@defaults finish-F42' })
+  first.call('post_message', { to: ['@defaults'], text: '@defaults finish-F42' })
   const second = await root()
   const f42Seq = extractSeq(second.result)
   second.say('The corrections were forwarded.')
@@ -71,7 +71,10 @@ export async function verifyFeedback(
   stop.call('swarm', { action: 'interrupt', name: 'defaults', instruction })
   const stopped = await root()
   assert.match(stopped.result, /"state":"paused"/u)
-  stopped.call('post_message', { text: '@defaults keep-F43 for the next review' })
+  stopped.call('post_message', {
+    to: ['@defaults'],
+    text: '@defaults keep-F43 for the next review',
+  })
   const queued = await root()
   const f43Seq = extractSeq(queued.result)
   queued.say('The defaults worker is paused.')
@@ -143,7 +146,10 @@ export async function verifyFeedback(
   if (await restore.isVisible()) await restore.click()
   await pip.getByRole('button', { name: /^(Maximize PiP|最大化画中画)$/ }).click()
   await meta.getByText('@defaults', { exact: true }).waitFor()
-  staged.call('post_message', { text: '@coordinator [done] Applied the corrections.' })
+  staged.call('post_message', {
+    to: ['@coordinator'],
+    text: '@coordinator [done] Applied the corrections.',
+  })
   ;(await worker()).say('Verification complete.')
   ;(await root()).call('read_board', { since: startSeq - 2 })
   ;(await root()).call('stage_artifact', { path, title: 'HEAD v7' })
@@ -204,7 +210,7 @@ export async function verifyFeedback(
   const restored = await observe('republish')
   assert(restored.version > removed.version && restored.remaining === 1)
   rmSync(join(workspace, path))
-  published.call('post_message', { text: '[done] Feedback verified.' })
+  published.call('post_message', { to: [], text: '[done] Feedback verified.' })
   ;(await root()).say('The feedback check is complete.')
   await text('The feedback check is complete.').waitFor()
   await bar.waitFor({ state: 'hidden' })

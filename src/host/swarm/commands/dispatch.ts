@@ -27,7 +27,7 @@ import {
   SwarmStatusArgsSchema,
   SwarmTitleArgsSchema,
 } from './schemas.ts'
-import { buildBoardToolCommands } from './tools.ts'
+import { buildBoardToolCommands, runTaskCommand } from './tools.ts'
 import { assertSwarmToolAllowedWhenFinished, DISPATCH_TURN_NOTE } from '../helpers.ts'
 import {
   SwarmRetireArgsSchema,
@@ -43,8 +43,7 @@ import {
   type StallController,
   type SwarmMonitorToolOutcome,
 } from '../stall.ts'
-import { reviewAction } from '../tasks/review.ts'
-import { executeTaskAction, SwarmTaskArgsSchema } from '../tasks/actions.ts'
+import { SwarmTaskArgsSchema } from '../tasks/actions.ts'
 import type {
   SwarmActionToolOutcome,
   SwarmAddToolOutcome,
@@ -73,7 +72,7 @@ export interface CommandContext {
   readonly turnState: TurnStateTracker
   readonly channelsEnabled: boolean
   readonly openBoard: () => string
-  readonly stopMonitorTimer: (name: string) => void
+  readonly onMemberRemoved: (name: string) => void
   readonly emitStateChanged: () => void
 }
 
@@ -230,8 +229,8 @@ const SWARM_ACTION_COMMANDS: {
         throw new Error(`${resolvePublicRole(actor)} members cannot kill swarm members`)
     },
     execute: (ctx, actor, input) => {
-      const { board, workspaces, adapter, stopMonitorTimer } = ctx
-      return executeKillMembers({ board, workspaces, adapter, stopMonitorTimer }, actor, input)
+      const { board, workspaces, adapter, onMemberRemoved } = ctx
+      return executeKillMembers({ board, workspaces, adapter, onMemberRemoved }, actor, input)
     },
   }) satisfies AnyCommandSpec<SwarmKillToolOutcome>,
 
@@ -260,18 +259,7 @@ const SWARM_ACTION_COMMANDS: {
   task: defineOpenBoardCommand({
     schema: SwarmTaskArgsSchema,
     mutatesState: false,
-    execute: async (ctx, actor, input) => {
-      const deps = {
-        board: ctx.board,
-        emitStateChanged: ctx.emitStateChanged,
-        isRetiring: (n: string) => ctx.retireCoordinator.isRetiring(n),
-      }
-      const res = await executeTaskAction(deps, actor, input)
-      const taskOp = input.task_op.trim().toLowerCase()
-      if (taskOp !== 'list' && taskOp !== 'get') ctx.stallController.recordProgress()
-      const action = res.task && reviewAction(ctx.board, res.task)
-      return action ? { ...res, next_action: action } : res
-    },
+    execute: runTaskCommand,
   }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
 
   monitor: defineOpenBoardCommand({
@@ -292,13 +280,11 @@ const SWARM_ACTION_COMMANDS: {
       ctx.retireCoordinator.execute(
         {
           board: ctx.board,
+          workspaces: ctx.workspaces,
           adapter: ctx.adapter,
           isClosed: () => ctx.lifecycle.isClosingOrFinished(),
-          stopMonitorTimer: ctx.stopMonitorTimer,
-          onRetired: () => {
-            ctx.stallController.syncRuntimeState()
-            ctx.emitStateChanged()
-          },
+          onMemberRemoved: ctx.onMemberRemoved,
+          onRetired: ctx.emitStateChanged,
         },
         actor,
         input,

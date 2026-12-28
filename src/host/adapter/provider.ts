@@ -34,6 +34,7 @@ export interface DshMemberSeedInput {
 }
 
 export interface DshCreateMemberSessionInput {
+  readonly workspaceAuthority?: isolation.WorkspaceAuthority | undefined
   readonly ctx: Context
   readonly rootAgent: Agent
   readonly parentAgent: Agent
@@ -52,6 +53,7 @@ export interface DshCreatedMemberSession {
 }
 
 export interface DshResumeMemberSessionInput {
+  readonly workspaceAuthority?: isolation.WorkspaceAuthority | undefined
   readonly ctx: Context
   readonly rootAgent: Agent
   readonly referenceParent: Agent
@@ -66,6 +68,7 @@ export interface DshResumedMemberSession {
 }
 
 export interface DshMemberWorkspaceBindingInput {
+  readonly workspaceAuthority?: isolation.WorkspaceAuthority | undefined
   readonly ctx: Context
   readonly agent: Agent
   readonly memberName: string

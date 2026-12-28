@@ -1,6 +1,7 @@
 import { dirname } from 'node:path'
 import {
   applyMemberLifecycleTransition,
+  isMonitorMember,
   SWARM_TITLE_MAX_CHARS,
   SwarmPromptSuggestionViewSchema,
   type MemberLifecycleTransition,
@@ -44,10 +45,11 @@ export class BoardRoster {
   #transition: RuntimeStateFile['lifecycle']
   #suggestion: SwarmPromptSuggestionView | null
   #monMode: SwarmMonitorMode | undefined
-  #monExplicit: boolean
   #monMs: number | undefined
   #stall: SwarmStallAlert | null
+  #tick: string | undefined
   #monNote: string | null
+  readonly #format: Pick<RuntimeStateFile, 'format_version' | 'legacy_through_seq'>
   readonly #opts: BoardRosterOptions
 
   constructor(options: BoardRosterOptions) {
@@ -63,11 +65,20 @@ export class BoardRoster {
       runtimeFile: options.runtimeFile,
       swarmId: options.swarmId,
       defaultCreatedAt: nowIso(),
+      records: options.records,
       ...(options.formatPolicy !== undefined ? { policy: options.formatPolicy } : {}),
     })
     const diskRoster = metadata.roster
     const diskRuntime = metadata.runtime
 
+    this.#format = metadata.existed
+      ? {
+          format_version: diskRuntime.format_version ?? 1,
+          ...(diskRuntime.legacy_through_seq !== undefined
+            ? { legacy_through_seq: diskRuntime.legacy_through_seq }
+            : {}),
+        }
+      : { format_version: 3, legacy_through_seq: 0 }
     this.#titleVal = diskRoster.title
     this.createdAt = diskRuntime.created_at
     this.#done = Boolean(diskRuntime.finished)
@@ -78,10 +89,9 @@ export class BoardRoster {
         : null
     this.#suggestion = parsedSuggestion?.success ? parsedSuggestion.data : null
     this.#monMode = diskRuntime.monitor_mode
-    this.#monExplicit =
-      diskRuntime.monitor_mode_explicit === true || diskRuntime.monitor_mode !== undefined
     this.#monMs = diskRuntime.monitor_threshold_ms
-    this.#stall = diskRuntime.stall_alert ?? null
+    this.#stall = null
+    this.#tick = diskRuntime.monitor_tick_key
     this.#monNote = null
     hydrateMembersMap(
       this.membersMap,
@@ -96,7 +106,7 @@ export class BoardRoster {
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
     })
-    if (this.mountRecovery.mutated) {
+    if (this.mountRecovery.mutated || (!metadata.existed && !options.readOnly)) {
       this.#saveMembers()
       this.#saveRuntime()
     }
@@ -111,11 +121,11 @@ export class BoardRoster {
   get promptSuggestion() {
     return this.#suggestion
   }
+  monitorInactive(member: SwarmMemberRecord) {
+    return this.#monMode !== undefined && this.#monMode !== 'active' && isMonitorMember(member)
+  }
   get monitorMode() {
     return this.#monMode
-  }
-  get monitorModeExplicit() {
-    return this.#monExplicit
   }
   get monitorThresholdMs() {
     return this.#monMs
@@ -136,18 +146,24 @@ export class BoardRoster {
   setMonitorConfig(mode: SwarmMonitorMode, thresholdMs?: number): void {
     this.#opts.assertWritable?.()
     this.#monMode = mode
-    this.#monExplicit = true
     if (thresholdMs !== undefined) this.#monMs = thresholdMs
     this.#save(false, true)
   }
 
-  setStallAlert(alert: SwarmStallAlert | null, options: { readonly persist?: boolean } = {}): void {
-    const prevKey = this.#stall?.incident_key ?? null
-    const nextKey = alert?.incident_key ?? null
-    if (prevKey === nextKey && this.#stall?.reason === alert?.reason) return
-    if (options.persist !== false) this.#opts.assertWritable?.()
+  get monitorTickKey() {
+    return this.#tick
+  }
+
+  set monitorTickKey(key: string | undefined) {
+    this.#opts.assertWritable?.()
+    this.#tick = key
+    this.#saveRuntime()
+  }
+
+  setStallAlert(alert: SwarmStallAlert | null): void {
+    if (this.#stall === alert) return
     this.#stall = alert
-    this.#save(false, options.persist !== false)
+    this.#opts.onChange()
   }
 
   setMonitorStatusNote(note: string | null): void {
@@ -203,6 +219,7 @@ export class BoardRoster {
     writeJsonAtomic(this.runtimeFile, {
       lifecycle: this.#transition,
       ...buildRuntimeStatePayload({
+        format: this.#format,
         swarmId: this.swarmId,
         workspaceRoot: this.workspaceRoot,
         createdAt: this.createdAt,
@@ -210,9 +227,8 @@ export class BoardRoster {
         membersMap: this.membersMap,
         promptSuggestion: this.#suggestion,
         monitorMode: this.#monMode,
-        monitorModeExplicit: this.#monExplicit,
         monitorThresholdMs: this.#monMs,
-        stallAlert: this.#stall,
+        monitorTickKey: this.#tick,
       }),
     })
   }

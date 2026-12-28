@@ -9,6 +9,7 @@ import type { ForkCompat } from '../fork/capture.ts'
 import { resolveValidatedForkSeed } from '../fork/seed.ts'
 import { isForkBoundaryRejection } from '../fork/validation.ts'
 import type { DshRuntimeProvider } from '../provider.ts'
+import type { WorkspaceAuthority } from '../isolation.ts'
 import type { DshSessionRegistry } from '../sessions.ts'
 
 export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
@@ -25,6 +26,7 @@ export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat 
 }
 
 export interface DshSpawnContext {
+  readonly workspaceAuthority?: WorkspaceAuthority | undefined
   readonly ctx: Context
   readonly rootAgent: Agent
   readonly provider: DshRuntimeProvider
@@ -61,6 +63,7 @@ export async function spawnDshMember(
         : resolveValidatedForkSeed(spec.forkFrom)
     const created = await spawnCtx.provider.createMemberSession({
       ctx: spawnCtx.ctx,
+      workspaceAuthority: spawnCtx.workspaceAuthority,
       rootAgent: spawnCtx.rootAgent,
       parentAgent,
       childId,

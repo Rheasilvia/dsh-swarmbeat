@@ -13,7 +13,7 @@ import * as snapshots from './snapshots.ts'
 import type { UpsertStageArtifactInput } from './stage/store.ts'
 import { postsFromMessages } from './types.ts'
 import type * as T from './types.ts'
-import { validatePostPreflight } from './roster/validation.ts'
+import { validatePostInput } from './roster/validation.ts'
 
 export class Board {
   readonly dir: string
@@ -91,17 +91,17 @@ export class Board {
   get monitorMode(): S.SwarmMonitorMode | undefined {
     return this.#p.roster.monitorMode
   }
-  get monitorModeExplicit(): boolean {
-    return this.#p.roster.monitorModeExplicit
-  }
   get monitorThresholdMs(): number | undefined {
     return this.#p.roster.monitorThresholdMs
   }
+  get monitorTickKey() {
+    return this.#p.roster.monitorTickKey
+  }
+  set monitorTickKey(key: string | undefined) {
+    this.#p.roster.monitorTickKey = key
+  }
   get stallAlert(): S.SwarmStallAlert | null {
     return this.#p.roster.stallAlert
-  }
-  get monitorStatusNote(): string | null {
-    return this.#p.roster.monitorStatusNote
   }
   setMonitorConfig(mode: S.SwarmMonitorMode, thresholdMs?: number): void {
     this.#p.roster.setMonitorConfig(mode, thresholdMs)
@@ -209,7 +209,7 @@ export class Board {
   }
 
   validatePost(input: T.ValidatePostInput): T.ValidatedPostOutput {
-    return validatePostPreflight(
+    return validatePostInput(
       this.#p.roster.membersMap,
       this.#p.ch.channelsMap,
       (member) => this.homeChannelOf(member),
@@ -261,7 +261,10 @@ export class Board {
     return this.#p.receipts.hasDeferredRead(seq, name)
   }
   deliveryDetail(seq: number) {
-    return this.#p.receipts.getDetail(seq, this.#p.roster.membersMap)
+    const { log, events, receipts, roster } = this.#p
+    const post = log.postAt(seq)
+    const route = post && events.isPublished(post) ? post.route : undefined
+    return receipts.getDetail(seq, roster.membersMap, route, this.#p.canDeliverMonitorAlert)
   }
   deliveryDetails(seqs: readonly number[]): Readonly<Record<string, S.PostDeliveryDetail>> {
     return Object.fromEntries(seqs.map((s) => [String(s), this.deliveryDetail(s)]))
@@ -272,8 +275,8 @@ export class Board {
   append(input: T.AppendPostInput) {
     return posting.executeAppendPost(this.#postCtx, input)
   }
-  postSystem(text: string, channel = 'main') {
-    return this.append({ agent: 'system', text, channel, system: true })
+  postSystem(text: string, channel = 'main', to: readonly string[] = []) {
+    return this.append({ agent: 'system', text, channel, system: true, to })
   }
   visibleTo(
     memberOrName: S.SwarmMemberRecord | string,

@@ -249,9 +249,9 @@ describe('host SSE stream', () => {
     cleanups.push(() => harness.dispose())
     const board = createTempBoard(dirs, 'single-resume')
     cleanups.push(() => board.close())
-    await board.append({ agent: 'coordinator', text: 'msg-1' })
-    await board.append({ agent: 'alpha', text: 'msg-2' })
-    await board.append({ agent: 'coordinator', text: 'msg-3' })
+    await board.append({ agent: 'coordinator', to: [], text: 'msg-1' })
+    await board.append({ agent: 'alpha', to: [], text: 'msg-2' })
+    await board.append({ agent: 'coordinator', to: [], text: 'msg-3' })
     harness.registerLiveBoard(board)
 
     const route = harness.routes.get('/api/agy-swarm/events')!
@@ -268,7 +268,7 @@ describe('host SSE stream', () => {
     expect(firstSnapshot).toContain('event: snapshot')
     expect(firstSnapshot).not.toContain('event: message')
     expect(firstSnapshot).not.toContain('"swarmId":"single-resume","data"')
-    await board.append({ agent: 'alpha', text: 'msg-4' })
+    await board.append({ agent: 'alpha', to: [], text: 'msg-4' })
     const liveMsg = decoder.decode((await queryReader.read()).value)
     expect(liveMsg).toContain('event: message\n')
     expect(liveMsg).toContain('id: 4\n')
@@ -312,10 +312,10 @@ describe('host SSE stream', () => {
       boardOne.close()
       boardTwo.close()
     })
-    await boardOne.append({ agent: 'coordinator', text: 'one-1' })
-    await boardOne.append({ agent: 'alpha', text: 'one-2' })
-    await boardTwo.append({ agent: 'coordinator', text: 'two-1' })
-    await boardTwo.append({ agent: 'alpha', text: 'two-2' })
+    await boardOne.append({ agent: 'coordinator', to: [], text: 'one-1' })
+    await boardOne.append({ agent: 'alpha', to: [], text: 'one-2' })
+    await boardTwo.append({ agent: 'coordinator', to: [], text: 'two-1' })
+    await boardTwo.append({ agent: 'alpha', to: [], text: 'two-2' })
     harness.registerLiveBoard(boardOne)
     harness.registerLiveBoard(boardTwo)
 
@@ -410,7 +410,7 @@ describe('host SSE stream', () => {
     })
 
     for (let i = 1; i <= 201; i += 1) {
-      await countBoard.append({ agent: 'alpha', text: `entry-${String(i)}` })
+      await countBoard.append({ agent: 'alpha', to: [], text: `entry-${String(i)}` })
     }
     countBoard.upsertStageArtifact({
       member: 'alpha',
@@ -422,7 +422,7 @@ describe('host SSE stream', () => {
 
     const largeText = 'x'.repeat(24_000)
     for (let i = 1; i <= 48; i += 1) {
-      await byteBoard.append({ agent: 'alpha', text: largeText })
+      await byteBoard.append({ agent: 'alpha', to: [], text: largeText })
     }
     byteBoard.upsertStageArtifact({
       member: 'alpha',
@@ -533,10 +533,10 @@ describe('host SSE stream', () => {
     })
 
     for (let i = 1; i <= 205; i += 1) {
-      await slowBoard.append({ agent: 'alpha', text: `slow-${String(i)}` })
+      await slowBoard.append({ agent: 'alpha', to: [], text: `slow-${String(i)}` })
     }
-    await fastBoard.append({ agent: 'alpha', text: 'fast-1' })
-    await fastBoard.append({ agent: 'alpha', text: 'fast-2' })
+    await fastBoard.append({ agent: 'alpha', to: [], text: 'fast-1' })
+    await fastBoard.append({ agent: 'alpha', to: [], text: 'fast-2' })
     await Promise.resolve()
 
     expect(harness.warnings).toHaveLength(1)
@@ -564,7 +564,7 @@ describe('host SSE stream', () => {
     expect(combined).toContain('"text":"fast-1"')
     expect(combined).toContain('"text":"fast-2"')
 
-    await slowBoard.append({ agent: 'alpha', text: 'slow-206' })
+    await slowBoard.append({ agent: 'alpha', to: [], text: 'slow-206' })
     const resumed = decoder.decode((await reader.read()).value)
     expect(resumed).toContain('bp-slow:206')
     expect(resumed).toContain('"text":"slow-206"')
@@ -653,7 +653,7 @@ describe('host SSE stream', () => {
       expect((await reader.read()).done).toBe(true)
     }
 
-    await boardTwo.append({ agent: 'alpha', text: 'still-alive' })
+    await boardTwo.append({ agent: 'alpha', to: [], text: 'still-alive' })
     const aliveChunk = decoder.decode((await muxReader.read()).value)
     expect(aliveChunk).toContain('still-alive')
     expect(decoder.decode((await muxReader.read()).value)).toContain('event: snapshot')
@@ -692,14 +692,14 @@ describe('host SSE stream', () => {
     expect(decoder.decode((await reader.read()).value)).toContain('cold-upgrade')
 
     coldBoard.close()
-    await liveBoard.append({ agent: 'alpha', text: 'reopened-msg' })
+    await liveBoard.append({ agent: 'alpha', to: [], text: 'reopened-msg' })
     harness.activateBoard(liveBoard)
 
     const upgraded = decoder.decode((await reader.read()).value)
     expect(upgraded).toContain('event: snapshot')
     expect(upgraded).toContain('"head":1')
 
-    await liveBoard.append({ agent: 'alpha', text: 'after-upgrade' })
+    await liveBoard.append({ agent: 'alpha', to: [], text: 'after-upgrade' })
     const liveChunk = decoder.decode((await reader.read()).value)
     expect(liveChunk).toContain('after-upgrade')
     const snapshotAfterMsg = decoder.decode((await reader.read()).value)
@@ -734,7 +734,7 @@ describe('host SSE stream', () => {
         throw new TypeError('controller exploded')
       })
     try {
-      await board.append({ agent: 'alpha', text: 'boom' })
+      await board.append({ agent: 'alpha', to: [], text: 'boom' })
     } finally {
       enqueueSpy.mockRestore()
     }

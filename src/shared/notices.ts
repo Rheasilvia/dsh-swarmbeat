@@ -203,7 +203,7 @@ export function buildRestartRecoveryNotice(options: RestartRecoveryNoticeOptions
     options.hasStoppedWorkers === true
   ) {
     parts.push(
-      'Stopped workers will not resume automatically; inspect read_board or swarm status as needed and @mention specific workers to revive them.',
+      'Stopped workers stay offline until needed. Address a worker directly via post_message to revive them.',
     )
   }
   return parts.join(' ')

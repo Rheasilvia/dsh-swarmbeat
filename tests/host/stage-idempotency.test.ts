@@ -35,6 +35,7 @@ function setupBoard() {
       }>
     const finish = (key = 'close-t03') =>
       swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] Complete',
         request_id: key,
       })

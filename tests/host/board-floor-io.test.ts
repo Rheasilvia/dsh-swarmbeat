@@ -107,6 +107,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha'],
           text: '@alpha once only',
           request_id: 'req-c09',
         }),
@@ -115,6 +116,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       failCommitTarget = null
       const retry = (await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha once only',
         request_id: 'req-c09',
       })) as { seq: number; duplicate?: boolean }
@@ -122,6 +124,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
       expect(retry.duplicate).toBe(true)
 
       const secondRetry = (await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha once only',
         request_id: 'req-c09',
       })) as { seq: number; duplicate?: boolean }
@@ -151,6 +154,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
     })
     try {
       const afterRestart = (await reopened.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha once only',
         request_id: 'req-c09',
       })) as { seq: number; duplicate?: boolean }
@@ -193,7 +197,12 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
     const reopened = new Board({ dir, swarmId: 'c10-test', workspaceRoot: dir })
     try {
       await expect(
-        reopened.append({ agent: 'coordinator', channel: 'backend', text: '@alpha blocked' }),
+        reopened.append({
+          agent: 'coordinator',
+          channel: 'backend',
+          to: ['@alpha'],
+          text: '@alpha blocked',
+        }),
       ).rejects.toThrow(/archived|channel/i)
     } finally {
       reopened.close()
@@ -227,11 +236,15 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
       })
       swarm.onTurnStart('coordinator')
       await swarm.executeTool('alpha', 'read_board', { since: 0 })
-      await swarm.executeTool('alpha', 'post_message', { text: '@coordinator done' })
+      await swarm.executeTool('alpha', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator done',
+      })
 
       failCommitTarget = swarm.board.head + 1
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: [],
           text: '[done] round 1 complete',
           request_id: 'done-d06',
         }),
@@ -241,6 +254,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       failCommitTarget = null
       const retry = (await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] round 1 complete',
         request_id: 'done-d06',
       })) as { ok: true; duplicate?: boolean; seq: number }
@@ -255,6 +269,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
       await swarm.reopen()
       expect(swarm.board.finished).toBe(false)
       const oldRetry = (await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] round 1 complete',
         request_id: 'done-d06',
       })) as { ok: true; duplicate?: boolean }
@@ -490,7 +505,8 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
       failCommitTarget = staleSeq
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
-          text: '@alpha round 1 delayed note',
+          to: ['@author'],
+          text: 'Round 1 delayed note about @alpha',
           request_id: 'r1-d13',
         }),
       ).rejects.toThrow(/EIO/i)
@@ -499,12 +515,19 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       failCommitTarget = null
       await swarm.executeTool('author', 'read_board', { since: 0 })
-      await swarm.executeTool('author', 'post_message', { text: '@coordinator ready' })
-      await swarm.executeTool('coordinator', 'post_message', { text: '[done] round 1 closed' })
+      await swarm.executeTool('author', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator ready',
+      })
+      await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: '[done] round 1 closed',
+      })
       await swarm.reopen()
 
       const lateRetry = (await swarm.executeTool('coordinator', 'post_message', {
-        text: '@alpha round 1 delayed note',
+        to: ['@author'],
+        text: 'Round 1 delayed note about @alpha',
         request_id: 'r1-d13',
       })) as { ok: true; duplicate?: boolean; seq: number }
       expect(lateRetry.duplicate).toBe(true)
@@ -594,6 +617,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
         } else {
           await expect(
             first.swarm.executeTool('coordinator', 'post_message', {
+              to: ['@beta'],
               text: '@beta check this',
               request_id: 'req-e20',
             }),
@@ -622,6 +646,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
                   }),
                 })
               : second.swarm.executeTool('coordinator', 'post_message', {
+                  to: ['@beta'],
                   text: '@beta check this',
                   request_id: 'req-e20',
                 })
@@ -726,13 +751,14 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: ['@beta'],
           text: '@beta take over',
           kind: 'brief',
           task_id: 't1',
           thread_id: 'th',
           request_id: 'req-uncommitted',
         }),
-      ).rejects.toThrow(/assignment brief not committed; retry via swarm task assign/i)
+      ).rejects.toMatchObject({ diagnostic: { code: 'request_conflict', file: 'board' } })
       expect(briefOwners).toEqual([])
 
       const readRes = (await swarm.executeTool('beta', 'read_board', { since: 0 })) as {
@@ -742,6 +768,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
 
       betaDeliveries.length = 0
       const ping = (await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@beta'],
         text: '@beta unrelated ping',
       })) as { seq: number }
       for (let i = 0; i < 6; i += 1) await Promise.resolve()
@@ -828,8 +855,14 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
       failCommitTarget = null
 
       await swarm.executeTool('author', 'read_board', { since: 0 })
-      await swarm.executeTool('author', 'post_message', { text: '@coordinator done' })
-      await swarm.executeTool('coordinator', 'post_message', { text: '[done] close round 1' })
+      await swarm.executeTool('author', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator done',
+      })
+      await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: '[done] close round 1',
+      })
       await swarm.reopen()
 
       await expect(
@@ -914,11 +947,15 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
         })
         swarm.onTurnStart('coordinator')
         await swarm.executeTool('alpha', 'read_board', { since: 0 })
-        await swarm.executeTool('alpha', 'post_message', { text: '@coordinator done' })
+        await swarm.executeTool('alpha', 'post_message', {
+          to: ['@coordinator'],
+          text: '@coordinator done',
+        })
 
         failFinishedRuntimeOnce = true
         await expect(
           swarm.executeTool('coordinator', 'post_message', {
+            to: [],
             text: '[done] complete',
             request_id: 'done-e10',
           }),
@@ -938,6 +975,7 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
         }
         try {
           const retry = (await active.executeTool('coordinator', 'post_message', {
+            to: [],
             text: '[done] complete',
             request_id: 'done-e10',
           })) as { ok: true; duplicate?: boolean }

@@ -54,8 +54,6 @@ export interface SwarmLifecycleDeps {
   readonly adapter: SwarmAgentAdapter
   readonly variant?: SwarmPromptVariant
   readonly isClosed: () => boolean
-  readonly resumeLiveMonitorTimers: () => void
-  readonly stopAllMonitorTimers: () => void
   readonly onActivated?: () => void
   readonly onMemberActivated?: (memberName: string) => void
   readonly onSwarmFinished?: () => void
@@ -108,7 +106,6 @@ export class SwarmLifecycle {
         adapter.onBoardToolsUnlocked?.(updated)
       }
       if (!board.finished) {
-        this.#deps.resumeLiveMonitorTimers()
         this.#deps.onActivated?.()
         this.#deps.emitStateChanged()
       }
@@ -123,7 +120,6 @@ export class SwarmLifecycle {
         created,
       }),
     )
-    this.#deps.resumeLiveMonitorTimers()
     if (!board.finished) {
       this.#deps.onActivated?.()
     }
@@ -310,7 +306,11 @@ export class SwarmLifecycle {
     const recovery = isCoordinator
       ? ' Send a new message or mention the coordinator to continue.'
       : ''
-    await board.postSystem(`${prefix}[error] ${member.name} failed its turn: ${detail}${recovery}`)
+    await board.postSystem(
+      `${prefix}[error] ${member.name} failed its turn: ${detail}${recovery}`,
+      'main',
+      isCoordinator ? [] : ['@coordinator'],
+    )
     this.markFirstTurnUnlockPending(member.name)
     this.#deps.emitStateChanged()
   }

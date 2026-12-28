@@ -24,7 +24,7 @@ export type WorkspaceGitRunner = (
   options: WorkspaceGitSpawnOptions,
 ) => WorkspaceGitSpawnResult | Promise<WorkspaceGitSpawnResult>
 
-export type BranchFallbackReason = 'not-git-repo' | 'git-missing' | 'no-commit' | 'git-error'
+export type BranchFailureReason = 'not-git-repo' | 'git-missing' | 'no-commit' | 'git-error'
 
 type GitAvailability = 'unknown' | 'available' | 'git-missing'
 
@@ -190,7 +190,7 @@ export function normalizeSingleLineDetail(raw: string, fallback: string): string
 export function classifyBranchGitFailure(
   result: WorkspaceGitSpawnResult,
   stage: 'head' | 'worktree',
-): { readonly reason: Exclude<BranchFallbackReason, 'not-git-repo'>; readonly detail: string } {
+): { readonly reason: Exclude<BranchFailureReason, 'not-git-repo'>; readonly detail: string } {
   if (isGitMissingError(result)) {
     const raw = result.error?.message ?? ''
     return {
@@ -215,10 +215,6 @@ export function classifyBranchGitFailure(
     reason: 'git-error',
     detail: normalizeSingleLineDetail(rawDetail, fallback),
   }
-}
-
-export function formatBranchFallbackNote(reason: BranchFallbackReason, detail: string): string {
-  return `branch workspace fell back to a private copy (${reason}: ${detail})`
 }
 
 export class WorkspaceGitClient {

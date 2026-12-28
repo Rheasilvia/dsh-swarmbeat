@@ -15,7 +15,8 @@ import type * as nodeFsPromises from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { StageSnapshot, SwarmProjectionSnapshot } from '@shared'
+import { memberWorkspacesOf, type StageSnapshot, type SwarmProjectionSnapshot } from '@shared'
+import { stageWorkspaceOrigin } from '@host/board'
 import {
   SwarmOrchestrator,
   type SwarmAgentAdapter,
@@ -41,6 +42,13 @@ function runCleanGit(args: readonly string[], cwd: string): number | null {
   return spawnSync('git', [...args], { cwd, env, encoding: 'utf8' }).status
 }
 
+function privateKey(orch: SwarmOrchestrator, name: string, target: string, rootIndex = 0): string {
+  const descriptor = memberWorkspacesOf(orch.board.member(name)!)[rootIndex]!
+  const id =
+    descriptor.id ?? stageWorkspaceOrigin(descriptor, orch.board.workspaceRoot)!.workspaceId
+  return `${id}:${target}`
+}
+
 function createMockAdapter() {
   const deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }> = []
   const stateChanges: SwarmProjectionSnapshot[] = []
@@ -58,8 +66,6 @@ function createMockAdapter() {
     stopMember: () => undefined,
     currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
     listModels: () => ({ models: [] }),
-    startMonitorTimer: () => undefined,
-    stopMonitorTimer: () => undefined,
     onStateChanged: (snapshot) => {
       stateChanges.push(snapshot)
     },
@@ -143,6 +149,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'webgl',
       brief: 'Draw in share',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -234,8 +241,12 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     await vi.waitFor(() => {
       const items = orch.board.stageSnapshot().artifacts
-      expect(items.some((item) => item.dedupeKey === 'share:@webgl:shots/frame.png')).toBe(true)
-      expect(items.some((item) => item.dedupeKey === 'branch:@shader:models/mesh.glb')).toBe(true)
+      expect(
+        items.some((item) => item.dedupeKey === privateKey(orch, 'webgl', 'shots/frame.png')),
+      ).toBe(true)
+      expect(
+        items.some((item) => item.dedupeKey === privateKey(orch, 'shader', 'models/mesh.glb')),
+      ).toBe(true)
     })
 
     appendFileSync(heroHtml, '<!-- v2 -->', 'utf8')
@@ -343,6 +354,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'webgl',
       brief: 'Build in share',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.settleAfterTurn('coordinator')
 
@@ -359,7 +371,10 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     orch.onTurnStart('coordinator')
     writeFileSync(join(ws, 'pending-before-done.png'), 'bytes', 'utf8')
-    await orch.executeTool('coordinator', 'post_message', { text: '[done] Round 1 complete.' })
+    await orch.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] Round 1 complete.',
+    })
     await sleep(90)
     expect(
       orch.board
@@ -567,6 +582,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'webgl',
       brief: 'Render scene',
       workspace: 'share',
+      paths: ['shots/step2.svg'],
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -581,6 +597,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     mkdirSync(join(webglWs, 'renders'), { recursive: true })
     writeFileSync(join(webglWs, 'renders/webgl-shot.png'), 'webgl-shot-bytes', 'utf8')
     const webglDone = await orch.executeTool('webgl', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator [checkpoint] captured frame',
     })
 
@@ -617,13 +634,17 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const afterFirstWrite = orch.board.stageSnapshot().artifacts
     expect(afterFirstWrite).toHaveLength(4)
     expect(afterFirstWrite.find((a) => a.dedupeKey === 'inherit:shots/boot.png')?.revision).toBe(1)
-    expect(afterFirstWrite.find((a) => a.dedupeKey === 'inherit:shots/step2.svg')).toMatchObject({
+    expect(
+      afterFirstWrite.find((a) => a.dedupeKey === privateKey(orch, 'webgl', 'shots/step2.svg')),
+    ).toMatchObject({
       kind: 'svg',
       title: 'Step 2 Vector',
       revision: 1,
     })
     expect(
-      afterFirstWrite.find((a) => a.dedupeKey === 'share:@webgl:renders/webgl-shot.png'),
+      afterFirstWrite.find(
+        (a) => a.dedupeKey === privateKey(orch, 'webgl', 'renders/webgl-shot.png'),
+      ),
     ).toMatchObject({
       member: 'webgl',
       workspaceMode: 'share',
@@ -697,6 +718,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'artist',
       brief: 'Create renders/brief-only.png and post @coordinator [done] when ready.',
       workspace: 'share',
+      paths: ['renders/brief-only.png'],
     })
     await orch.settleAfterTurn('coordinator')
     orch.onTurnStart('coordinator')
@@ -727,6 +749,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const headBeforePost = orch.board.head
 
     await orch.executeTool('artist', 'post_message', {
+      to: [],
       text: [
         '[done] Built dist/already.html, `renders/cited.png`, and [Live App](http://127.0.0.1:4173/demo).',
         'Repeated renders/cited.png and ignored dist/ignored-done.png node_modules/pkg/ignored.png, rejected ../secret.html, /etc/passwd.png, renders/escape.html, renders/missing.png, https://evil.com/x.png, javascript:alert(1), data:text/html,hi, renders/other-root-only.png.',
@@ -736,13 +759,13 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const afterArtistDone = orch.board.stageSnapshot().artifacts
     expect(afterArtistDone).toHaveLength(3)
     expect(
-      afterArtistDone.find((a) => a.dedupeKey === 'share:@artist:dist/already.html'),
+      afterArtistDone.find((a) => a.dedupeKey === privateKey(orch, 'artist', 'dist/already.html')),
     ).toMatchObject({
       revision: 1,
       title: 'Already Staged',
     })
     expect(
-      afterArtistDone.find((a) => a.dedupeKey === 'share:@artist:renders/cited.png'),
+      afterArtistDone.find((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/cited.png')),
     ).toMatchObject({
       member: 'artist',
       workspaceMode: 'share',
@@ -764,6 +787,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const headBeforeCoordDone = orch.board.head
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] Final delivery at renders/coord-final.svg, reports/summary.md, reports/metrics.csv, reports/spec.pdf, dist/ignored-done.png and http://127.0.0.1:4173/demo.',
     })
 
@@ -793,6 +817,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'audio',
       brief: 'Produce audio clip',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -806,10 +831,13 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const audioWs = orch.board.member('audio')!.workspace!.path
     writeFileSync(join(audioWs, 'theme.mp3'), 'mp3-bytes', 'utf8')
     await orch.executeTool('audio', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator [done] Exported theme.mp3',
     })
     expect(
-      orch.board.stageSnapshot().artifacts.find((a) => a.dedupeKey === 'share:@audio:theme.mp3'),
+      orch.board
+        .stageSnapshot()
+        .artifacts.find((a) => a.dedupeKey === privateKey(orch, 'audio', 'theme.mp3')),
     ).toMatchObject({
       member: 'audio',
       kind: 'audio',
@@ -839,7 +867,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
         reel: {
           frames: [
             { path: 'theme.mp3', seq: orch.board.head, caption: 'Theme Audio' },
-            { path: 'reel/summary.webp', seq: orch.board.head, caption: 'Summary WebP' },
+            { path: 'reel/summary.webp', seq: 1, caption: 'Summary WebP' },
           ],
         },
         now: {},
@@ -850,7 +878,9 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     const artifacts = orch.board.stageSnapshot().artifacts
     expect(artifacts).toHaveLength(2)
-    expect(artifacts.find((a) => a.dedupeKey === 'share:@audio:theme.mp3')?.revision).toBe(1)
+    expect(
+      artifacts.find((a) => a.dedupeKey === privateKey(orch, 'audio', 'theme.mp3'))?.revision,
+    ).toBe(1)
     expect(artifacts.find((a) => a.dedupeKey === 'inherit:reel/summary.webp')).toMatchObject({
       kind: 'image',
       title: 'Summary WebP',
@@ -952,6 +982,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'artist',
       brief: 'Render outputs',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -972,6 +1003,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     symlinkSync(outsideSecret, join(artistWs, 'renders/escape-diff.png'))
 
     await orch.executeTool('artist', 'post_message', {
+      to: [],
       text: [
         '[done]：已生成**renders/a.png**、_renders/b.svg_，（renders/c.html）。',
         '```ts',
@@ -993,6 +1025,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done]：重复检查 http://127.0.0.1:4199/app 以及 http://127.0.0.1:4199/app。',
     })
     const localhostMatches = orch.board
@@ -1430,7 +1463,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     ).toBeUndefined()
   })
 
-  it('promotes a share-workspace passive discovery artifact when Narrator reel.frames cites a coordinator post across dedupeKeys', async () => {
+  it('promotes only unambiguous live private artifacts when reel frames cite a coordinator post', async () => {
     const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
     mkdirSync(join(ws, 'renders'), { recursive: true })
     writeFileSync(join(ws, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
@@ -1441,6 +1474,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'artist',
       brief: 'Render in share workspace',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -1450,6 +1484,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     await orch.settleAfterTurn('coordinator')
     orch.onTurnStart('coordinator')
     const coordPost = await orch.executeTool('coordinator', 'post_message', {
+      to: ['@artist'],
       text: '@artist Start rendering renders/hero.png and renders/moved.png.',
     })
     await orch.settleAfterTurn('coordinator')
@@ -1458,19 +1493,31 @@ describe('stage discovery (watcher and reconciliation)', () => {
     mkdirSync(join(artistWs, 'renders'), { recursive: true })
     writeFileSync(join(artistWs, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
     writeFileSync(join(artistWs, 'renders/moved.png'), 'moved-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'renders/solo.png'), 'solo-bytes', 'utf8')
 
     await vi.waitFor(() => {
       const items = orch.board.stageSnapshot().artifacts
-      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/hero.png')).toBe(true)
-      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/moved.png')).toBe(true)
+      expect(
+        items.some((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/hero.png')),
+      ).toBe(true)
+      expect(
+        items.some((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/moved.png')),
+      ).toBe(true)
+      expect(
+        items.some((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/solo.png')),
+      ).toBe(true)
     })
 
     const heroBefore = orch.board
       .stageSnapshot()
-      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/hero.png')!
+      .artifacts.find((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/hero.png'))!
     const movedBefore = orch.board
       .stageSnapshot()
-      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/moved.png')!
+      .artifacts.find((a) => a.dedupeKey === privateKey(orch, 'artist', 'renders/moved.png'))!
+    const soloBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.target === 'renders/solo.png')!
+    expect(soloBefore.explicit).toBeUndefined()
     expect(heroBefore.explicit).toBeUndefined()
     expect(movedBefore.explicit).toBeUndefined()
 
@@ -1493,6 +1540,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
         frames: [
           { path: 'renders/hero.png', seq: coordPost.seq, caption: 'Hero Pick' },
           { path: 'renders/moved.png', seq: coordPost.seq, caption: 'Moved Pick' },
+          { path: 'renders/solo.png', seq: coordPost.seq, caption: 'Solo Pick' },
         ],
       },
       now: {},
@@ -1502,10 +1550,14 @@ describe('stage discovery (watcher and reconciliation)', () => {
     expect(after.filter((a) => a.target === 'renders/hero.png')).toHaveLength(1)
     expect(after.find((a) => a.target === 'renders/hero.png')).toMatchObject({
       id: heroBefore.id,
-      dedupeKey: 'share:@artist:renders/hero.png',
+      dedupeKey: privateKey(orch, 'artist', 'renders/hero.png'),
       member: 'artist',
       workspaceMode: 'share',
       revision: heroBefore.revision,
+    })
+    expect(after.find((a) => a.id === heroBefore.id)?.explicit).toBeUndefined()
+    expect(after.find((a) => a.id === soloBefore.id)).toMatchObject({
+      revision: soloBefore.revision,
       explicit: true,
     })
     expect(after.find((a) => a.target === 'renders/moved.png')?.explicit).toBeUndefined()
@@ -1525,6 +1577,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'artist',
       brief: 'Stage file in share workspace',
       workspace: 'share',
+      paths: ['.'],
     })
     await orch.settleAfterTurn('coordinator')
     orch.onTurnStart('artist')
@@ -1546,13 +1599,17 @@ describe('stage discovery (watcher and reconciliation)', () => {
   })
 
   async function setupStageScenario(workspace: 'inherit' | 'share' | 'branch' = 'inherit') {
-    const { orch, ws, dir } = setupOrch({ stageWatchDebounceMs: 120 })
+    const { orch, ws, dir } = setupOrch({
+      stageWatchDebounceMs: 120,
+      initGit: workspace !== 'inherit',
+    })
     orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'artist',
       brief: 'draw',
       workspace,
+      ...(workspace === 'share' ? { paths: ['.'] } : {}),
     })
     orch.onTurnEnd('coordinator')
     orch.onTurnStart('coordinator')
@@ -1560,7 +1617,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
     writeFileSync(file, 'hero', 'utf8')
     await orch.executeTool('artist', 'stage_artifact', { path: 'hero.png', title: 'Hero Title' })
     expect(orch.board.stageSnapshot().artifacts).toHaveLength(1)
-    const finish = () => orch.executeTool('coordinator', 'post_message', { text: '[done] close' })
+    const finish = () =>
+      orch.executeTool('coordinator', 'post_message', { to: [], text: '[done] close' })
     return { orch, ws, dir, file, finish }
   }
 
@@ -1637,8 +1695,14 @@ describe('stage discovery (watcher and reconciliation)', () => {
       })
 
       orch.onTurnStart('coordinator')
-      await orch.executeTool('coordinator', 'post_message', { text: '@artist Final sign-off.' })
-      await orch.executeTool('coordinator', 'post_message', { text: '[done] unchanged close' })
+      await orch.executeTool('coordinator', 'post_message', {
+        to: ['@artist'],
+        text: '@artist Final sign-off.',
+      })
+      await orch.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: '[done] unchanged close',
+      })
       expect(orch.board.stageSnapshot().stageVersion).toBe(reopened.stageVersion)
       expect(events).toHaveLength(1)
     } finally {
@@ -1649,7 +1713,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
   it('retains the primary artifact when deleting a duplicate copy in a same-kind workspace via flush and directory scan and isolates members and modes', async () => {
     const { orch, file } = await setupStageScenario('share')
     const primary = orch.board.member('artist')!.workspace!
-    const second = await orch.workspaces.create({ memberName: 'artist-extra', kind: 'share' })
+    const copy = { memberName: 'artist-extra', kind: 'share' as const, paths: ['.'] }
+    const second = await orch.workspaces.create(copy)
     const branchCopy = await orch.workspaces.create({
       memberName: 'artist-branch',
       kind: 'branch',
@@ -1661,6 +1726,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'baker',
       brief: 'bake',
       workspace: 'share',
+      paths: ['.'],
     })
     const bakerWs = orch.board.member('baker')!.workspace!
 
@@ -1684,7 +1750,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     writeFileSync(bakerShot, 'baker-shot', 'utf8')
 
     await orch.executeTool('artist', 'stage_artifact', {
-      path: 'renders/shot.png',
+      path: primaryShot,
       title: 'Artist Shot',
     })
     await orch.executeTool('baker', 'stage_artifact', {
@@ -1698,19 +1764,19 @@ describe('stage discovery (watcher and reconciliation)', () => {
       expect(
         orch.board
           .stageSnapshot()
-          .artifacts.some((item) => item.dedupeKey === 'share:@artist:probe.png'),
+          .artifacts.some((item) => item.dedupeKey === privateKey(orch, 'artist', 'probe.png', 1)),
       ).toBe(true)
     })
 
     const heroBefore = orch.board
       .stageSnapshot()
-      .artifacts.find((item) => item.dedupeKey === 'share:@artist:hero.png')!
+      .artifacts.find((item) => item.dedupeKey === privateKey(orch, 'artist', 'hero.png'))!
     const shotBefore = orch.board
       .stageSnapshot()
-      .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png')!
+      .artifacts.find((item) => item.dedupeKey === privateKey(orch, 'artist', 'renders/shot.png'))!
     const bakerBefore = orch.board
       .stageSnapshot()
-      .artifacts.find((item) => item.dedupeKey === 'share:@baker:renders/shot.png')!
+      .artifacts.find((item) => item.dedupeKey === privateKey(orch, 'baker', 'renders/shot.png'))!
     const versionBeforeDeletes = orch.board.stageSnapshot().stageVersion ?? 0
 
     rmSync(duplicateHero)
@@ -1720,14 +1786,16 @@ describe('stage discovery (watcher and reconciliation)', () => {
       expect(
         orch.board
           .stageSnapshot()
-          .artifacts.some((item) => item.dedupeKey === 'share:@artist:after-hero.png'),
+          .artifacts.some(
+            (item) => item.dedupeKey === privateKey(orch, 'artist', 'after-hero.png', 1),
+          ),
       ).toBe(true)
     })
     expect(existsSync(file)).toBe(true)
     expect(
       orch.board
         .stageSnapshot()
-        .artifacts.find((item) => item.dedupeKey === 'share:@artist:hero.png'),
+        .artifacts.find((item) => item.dedupeKey === privateKey(orch, 'artist', 'hero.png')),
     ).toMatchObject({
       id: heroBefore.id,
       explicit: true,
@@ -1741,14 +1809,18 @@ describe('stage discovery (watcher and reconciliation)', () => {
       expect(
         orch.board
           .stageSnapshot()
-          .artifacts.some((item) => item.dedupeKey === 'share:@artist:after-scan.png'),
+          .artifacts.some(
+            (item) => item.dedupeKey === privateKey(orch, 'artist', 'after-scan.png', 1),
+          ),
       ).toBe(true)
     })
     expect(existsSync(primaryShot)).toBe(true)
     expect(
       orch.board
         .stageSnapshot()
-        .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png'),
+        .artifacts.find(
+          (item) => item.dedupeKey === privateKey(orch, 'artist', 'renders/shot.png'),
+        ),
     ).toMatchObject({
       id: shotBefore.id,
       explicit: true,
@@ -1761,15 +1833,18 @@ describe('stage discovery (watcher and reconciliation)', () => {
       expect(
         orch.board
           .stageSnapshot()
-          .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png'),
+          .artifacts.find(
+            (item) => item.dedupeKey === privateKey(orch, 'artist', 'renders/shot.png'),
+          ),
       ).toBeUndefined()
+      expect(orch.board.stageSnapshot().stageVersion).toBe(versionBeforeFinal + 1)
     })
-    expect(orch.board.stageSnapshot().stageVersion).toBe(versionBeforeFinal + 1)
     expect(versionBeforeFinal).toBeGreaterThan(versionBeforeDeletes)
     expect(
       orch.board
         .stageSnapshot()
-        .artifacts.find((item) => item.dedupeKey === 'share:@baker:renders/shot.png')?.id,
+        .artifacts.find((item) => item.dedupeKey === privateKey(orch, 'baker', 'renders/shot.png'))
+        ?.id,
     ).toBe(bakerBefore.id)
 
     orch.board.updateMemberMetadata('artist', { workspaces: [primary] })
@@ -1836,6 +1911,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       name: 'merger',
       brief: 'merged work',
       workspace: 'share',
+      paths: ['.'],
     })
     const mergerWs = orch.board.member('merger')!.workspace!.path
     writeFileSync(join(mergerWs, 'merged.png'), 'merged-bytes', 'utf8')
@@ -1877,17 +1953,17 @@ describe('stage discovery (watcher and reconciliation)', () => {
         .stageSnapshot()
         .artifacts.map((artifact) => artifact.dedupeKey)
         .sort()
-      expect(initialTargets).toEqual([
-        'branch:@brancher:branch-kept.png',
-        'share:@artist:hero.png',
-        'share:@legacy:legacy.png',
-        'share:@merger:merged.png',
-      ])
+      expect(initialTargets).toEqual(
+        [
+          privateKey(orch, 'brancher', 'branch-kept.png'),
+          privateKey(orch, 'artist', 'hero.png'),
+        ].sort(),
+      )
       expect(cold.stageArtifact(shareDeletedStaged.artifactId!)).toBeNull()
       expect(cold.stageArtifact(branchDeletedStaged.artifactId!)).toBeNull()
       expect(cold.stageArtifact(branchKeptStaged.artifactId!)?.target).toBe('branch-kept.png')
-      expect(cold.stageArtifact(mergedStaged.artifactId!)?.target).toBe('merged.png')
-      expect(cold.stageArtifact(legacyStaged.artifact.id)?.target).toBe('legacy.png')
+      expect(cold.stageArtifact(mergedStaged.artifactId!)).toBeNull()
+      expect(cold.stageArtifact(legacyStaged.artifact.id)).toBeNull()
 
       rmSync(shareKept)
       rmSync(branchKept)
@@ -1896,7 +1972,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
           .stageSnapshot()
           .artifacts.map((artifact) => artifact.dedupeKey)
           .sort(),
-      ).toEqual(['share:@legacy:legacy.png', 'share:@merger:merged.png'])
+      ).toEqual([])
       expect(cold.stageArtifact(branchKeptStaged.artifactId!)).toBeNull()
       expect(readFileSync(join(dir, 'stage.json'), 'utf8')).toBe(stageBytes)
       expect(readFileSync(join(dir, 'members.json'), 'utf8')).toBe(membersBytes)

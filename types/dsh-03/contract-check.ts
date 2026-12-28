@@ -1,0 +1,35 @@
+import type { Events } from '@deepseek-ai/cordis'
+import type { AgentRegistry, CreateAgentOptions, RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
+import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
+import type { DshSandboxPolicyService, DshWorkingDirectoryService } from '@host/compat'
+import type * as dsh03ProviderModule from '@host/adapter/dsh-03'
+import type {
+  Dsh03AgentRegistry,
+  Dsh03CreateAgentOptions,
+  Dsh03RequestErrorAction,
+  Dsh03RequestErrorPayload,
+} from '@host/adapter/dsh-03'
+
+type Assert<T extends true> = T
+type IsAssignable<From, To> = [From] extends [To] ? true : false
+
+export type Dsh03SdkContractAssertions = readonly [
+  Assert<IsAssignable<typeof dsh03ProviderModule, HostProviderModule>>,
+  Assert<IsAssignable<AgentRegistry, Dsh03AgentRegistry>>,
+  Assert<IsAssignable<Dsh03CreateAgentOptions, CreateAgentOptions>>,
+  Assert<IsAssignable<CreateAgentOptions, Dsh03CreateAgentOptions>>,
+  Assert<IsAssignable<'seed' | 'inheritedEventCount' | 'parentSource', keyof CreateAgentOptions>>,
+  Assert<IsAssignable<'isSeeded', keyof NonNullable<CreateAgentOptions['meta']>>>,
+  Assert<IsAssignable<Parameters<Events['agent/request-error']>[0], Dsh03RequestErrorPayload>>,
+  Assert<IsAssignable<Dsh03RequestErrorAction, RequestErrorAction>>,
+  Assert<IsAssignable<RequestErrorAction, Dsh03RequestErrorAction>>,
+  Assert<
+    IsAssignable<Parameters<Events['working-directory/access']>[0], WorkingDirectoryAccessRequest>
+  >,
+  Assert<'agent/request-finish' extends keyof Events ? false : true>,
+  Assert<IsAssignable<SandboxPolicyService, DshSandboxPolicyService>>,
+  Assert<IsAssignable<WorkingDirectoryService, DshWorkingDirectoryService>>,
+  Assert<'host' extends keyof Parameters<Events['working-directory/access']>[0] ? false : true>,
+]
