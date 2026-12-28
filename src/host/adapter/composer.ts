@@ -205,6 +205,8 @@ export class DshAgentComposer {
             ? VERIFIER_WRITE_DENIED_TOOLS
             : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
       } else if (monitor) {
+        if (typeof agent.ctx.tools.guard !== 'function')
+          throw new Error('Monitor requires DSH tools.guard')
         extraDenied = MONITOR_DENIED_TOOLS
       } else if (narrator) {
         extraDenied = NARRATOR_EXTRA_DENIED_TOOLS

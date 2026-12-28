@@ -31,6 +31,12 @@ A report needs a current Tick, one actionable recipient, a stall marker and a re
 
 Recheck each wake before dispatch and after asynchronous restoration. Exclude expired alerts independently from coalesced messages. An expired queued alert with no recorded handoff appears suppressed. A confirmed admission or an unconfirmed Host attempt keeps its delivery evidence. Preserve recorded recipients and other roles' explicit subscriptions. A Monitor report never assigns work, submits evidence, accepts a verdict or closes a round.
 
+## Tool access
+
+Both supported DSH lines filter inherited tools with `tools.restrict`. A computer-use provider can register tools directly on an Agent, so a request may still list `cua_run_code`. Require the scoped `tools.guard` before composing a Monitor and deny both `cua_run_code` and the raw `cua` entry at dispatch. Preserve the host's program registry and execution host selection.
+
 ## Acceptance
 
 Run the Monitor incident, mode, attachment, explicit delivery, recovery, independent acceptance and scripted stall tests. Compare Board bytes, emitted Turns, receipts and task state on original and copied snapshots. Report historical usage separately from simulated dispatch counts. A real model trial needs its own approval.
+
+In isolated Web and Desktop runs, record whether the Monitor receives the program entry. When it does, require a SwarmBeat denial for a harmless arithmetic expression followed by a successful Board read. Record an absent entry separately from an exercised denial.

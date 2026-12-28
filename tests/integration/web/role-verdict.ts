@@ -661,6 +661,31 @@ export async function verifyRolesAndVerdicts(
     filteredRead: filtered,
   }
 
+  const observer = 'audit-watch'
+  const brief = 'Observe the review handoff.'
+  provider.registerPrompt(observer, brief)
+  lead.call('swarm', { action: 'add', name: observer, role: 'monitor', brief })
+  lead = await provider.next('coordinator')
+  let monitor = await provider.next(observer)
+  const advertised = monitor.tools.includes('cua_run_code')
+  for (const name of ['write', 'edit', 'bash', 'pwsh', 'stage_artifact']) {
+    assert(!monitor.tools.includes(name), 'Unexpected Monitor tool ' + name)
+  }
+  if (advertised) {
+    monitor.call('cua_run_code', {
+      code: '1 + 1',
+      description: 'Check the Monitor execution guard',
+    })
+    monitor = await provider.next(observer, true)
+    assert.match(monitor.result, /SwarmBeat duty restriction: tool "cua_run_code" is denied/)
+  }
+  monitor.call('read_board', { since: 0, limit: 100 })
+  monitor = await provider.next(observer)
+  const { head } = JSON.parse(monitor.result) as { head: number }
+  assert(head > filtered)
+  monitor.call('swarm_wait', { since: head, mentions_only: false })
+  report['monitorProbe'] = { cuaRunCode: advertised ? 'denied' : 'absent', readThrough: head }
+
   lead.interruptMeter()
   const deadline = Date.now() + 10000
   while (true) {

@@ -81,6 +81,7 @@ async function captureRoleTools(spec: {
           return () => tools.delete(def.name)
         },
         restrict: () => () => undefined,
+        guard: () => () => undefined,
       },
       systemPrompt: {
         getSectionOrder: () => 600,

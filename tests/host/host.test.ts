@@ -355,6 +355,7 @@ function createMockHarness(
             tools.delete(tool.name)
           }
         },
+        guard: vi.fn(() => () => undefined),
         restrict(filter: ToolRestriction) {
           restrictions.push(filter)
           return () => {
