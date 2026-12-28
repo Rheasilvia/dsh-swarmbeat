@@ -16,7 +16,7 @@ import {
 } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { verifyFeedback } from './feedback.ts'
-import { listen } from './provider.ts'
+import { assertPostFinishIsolation, listen } from './provider.ts'
 import { verifyRolesAndVerdicts } from './role-verdict.ts'
 import {
   handlePreviewNotice,
@@ -211,18 +211,7 @@ async function run() {
   provider.idle()
   await uninstalled(tab, provider, record)
   report['postFinishIsolation'] = provider.blocked
-  assert.deepEqual(
-    provider.blocked.map((item) => item.phase),
-    ['live', 'restart'],
-  )
-  assert(
-    provider.blocked.every((item) => item.guidance),
-    'Missing /swarmit guidance in blocked send_message result',
-  )
-  assert(
-    provider.blocked.every((item) => !item.unavailable),
-    'Blocked send_message result lost guidance behind generic unavailable error',
-  )
+  assertPostFinishIsolation(provider.blocked)
   assert(!interrupted, 'Run interrupted')
 }
 try {

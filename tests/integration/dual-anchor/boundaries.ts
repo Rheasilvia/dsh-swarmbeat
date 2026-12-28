@@ -588,6 +588,7 @@ async function runDsh04EnvironmentAndRemoteHostBoundaries(
               action: 'add',
               name: 'env-iso',
               workspace: 'share',
+              paths: ['.'],
               brief: 'Must fail closed when session-environment grants sibling dir.',
             },
             'call-add-env-iso',
@@ -736,6 +737,7 @@ async function runDsh04EnvironmentAndRemoteHostBoundaries(
             action: 'add',
             name: 'danger-iso',
             workspace: 'share',
+            paths: ['.'],
             brief: 'Isolated worker must reject danger-full-access.',
           },
           'call-danger-iso',
@@ -874,7 +876,7 @@ async function runQuotaCancelAndFinishReopenBoundaries(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '[done] Lifecycle round 1 complete.' },
+          { to: [], text: '[done] Lifecycle round 1 complete.' },
           'call-finish-1',
         ),
       )
@@ -892,7 +894,7 @@ async function runQuotaCancelAndFinishReopenBoundaries(
         (call) => extractTextBlocks(call).some((t) => t.includes('@lc-r2 Complete round 2.')),
         toolCallTurn(
           'post_message',
-          { text: '@coordinator [done] Round 2 worker finished.' },
+          { to: ['@coordinator'], text: '@coordinator [done] Round 2 worker finished.' },
           'call-lcr2-done',
         ),
       )
@@ -930,7 +932,7 @@ async function runQuotaCancelAndFinishReopenBoundaries(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '[done] Lifecycle round 2 complete.' },
+          { to: [], text: '[done] Lifecycle round 2 complete.' },
           'call-finish-2',
         ),
       )

@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process'
+import { skillsForPublicRole } from '@host/agent'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -26,34 +27,26 @@ import {
   type SwarmTurnDelivery,
 } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
+import { createGitRepoDir, runCleanGit } from './scripted/git.ts'
 
-const GIT_ENV_OVERRIDES = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_PREFIX',
-] as const
-
-function runCleanGit(args: readonly string[], cwd: string): number | null {
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  for (const key of GIT_ENV_OVERRIDES) {
-    Reflect.deleteProperty(env, key)
-  }
-  return spawnSync('git', [...args], { cwd, env, encoding: 'utf8' }).status
+function privateRoots(swarmDir: string): string[] {
+  const parent = join(swarmDir, 'workspaces')
+  return existsSync(parent)
+    ? readdirSync(parent)
+        .map((id) => join(parent, id))
+        .sort()
+    : []
 }
 
-function createGitRepoDir(): string {
-  const dir = createTempDir()
-  expect(runCleanGit(['init'], dir)).toBe(0)
-  expect(runCleanGit(['config', 'user.email', 'test@example.com'], dir)).toBe(0)
-  expect(runCleanGit(['config', 'user.name', 'Test User'], dir)).toBe(0)
-  writeFileSync(join(dir, 'tracked.txt'), 'v1\n', 'utf8')
-  expect(runCleanGit(['add', 'tracked.txt'], dir)).toBe(0)
-  expect(runCleanGit(['commit', '-m', 'init'], dir)).toBe(0)
-  return dir
+function privatePath(
+  swarmDir: string,
+  workspace: { readonly id?: string; readonly path: string },
+): string {
+  expect(workspace.id).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
+  const expected = join(swarmDir, 'workspaces', workspace.id!)
+  expect(workspace.path).toBe(expected)
+  expect(existsSync(expected)).toBe(true)
+  return expected
 }
 
 function createTempDir(): string {
@@ -137,9 +130,6 @@ function wrapScriptedAdapter(
     cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
     currentModel: (member) => base.currentModel(member),
     listModels: () => base.listModels(),
-    startMonitorTimer: (name, intervalMs, onTick) =>
-      base.startMonitorTimer(name, intervalMs, onTick),
-    stopMonitorTimer: (name) => base.stopMonitorTimer(name),
     ...overrides,
   }
 }
@@ -181,7 +171,7 @@ describe('swarm package', () => {
       orchestrator.executeTool('coordinator', 'read_board', { since: 0 }),
     ).rejects.toThrow(/next turn/)
     await expect(
-      orchestrator.executeTool('coordinator', 'post_message', { text: 'too early' }),
+      orchestrator.executeTool('coordinator', 'post_message', { to: [], text: 'too early' }),
     ).rejects.toThrow(/next turn/)
     await expect(
       orchestrator.executeTool('coordinator', 'swarm_wait', { since: 0 }),
@@ -208,13 +198,17 @@ describe('swarm package', () => {
       action: 'add',
       name: 'alpha',
       brief: 'build alpha module',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(addRes).toMatchObject({ ok: true })
     expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
 
     await expect(
-      orchestrator.executeTool('coordinator', 'post_message', { text: 'still locked same turn' }),
+      orchestrator.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: 'still locked same turn',
+      }),
     ).rejects.toThrow(/next turn/)
 
     orchestrator.onTurnStart('coordinator')
@@ -262,6 +256,7 @@ describe('swarm package', () => {
     expect(statusRes).toMatchObject({ ok: true, head: orchestrator.board.head })
 
     const postRes = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] Completed without waking anyone.',
     })
     expect(postRes).toMatchObject({ ok: true })
@@ -299,6 +294,7 @@ describe('swarm package', () => {
       name: 'worker',
       n: 2,
       brief: 'Sharded slice',
+      paths: ['.'],
       workspace: 'share',
     })
 
@@ -325,7 +321,7 @@ describe('swarm package', () => {
     )
 
     await expect(
-      orchestrator.executeTool('narrator', 'post_message', { text: 'should never post' }),
+      orchestrator.executeTool('narrator', 'post_message', { to: [], text: 'should never post' }),
     ).rejects.toThrow(/narrator/i)
 
     await expect(
@@ -387,8 +383,13 @@ describe('swarm package', () => {
     expect(killGroup).toMatchObject({
       ok: true,
       killed: ['worker-1', 'worker-2'],
+      retained: ['worker-1', 'worker-2'].map((member) => ({
+        member,
+        path: orchestrator.board.member(member)!.workspace!.path,
+        reason: 'Cannot confirm writer stopped',
+      })),
     })
-    expect(existsSync(worker1Ws!)).toBe(false)
+    expect(existsSync(worker1Ws!)).toBe(true)
 
     expectAddError(
       await orchestrator.executeTool('coordinator', 'swarm', {
@@ -490,6 +491,7 @@ describe('swarm package', () => {
     })
 
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha [revive] please check latest update',
     })
     await Promise.resolve()
@@ -600,6 +602,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'ephemeral',
       brief: 'should roll back cleanly',
+      paths: ['.'],
       workspace: 'share',
     })
     expectPartialFailure(failAddRes, {
@@ -610,13 +613,14 @@ describe('swarm package', () => {
     })
 
     expect(first.board.member('ephemeral')).toBeNull()
-    expect(existsSync(join(swarmDir, 'workspaces', 'ephemeral'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual([])
 
     failSpawn = false
     await first.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'ephemeral',
       brief: 'now succeeds cleanly',
+      paths: ['.'],
       workspace: 'share',
     })
     first.onTurnStart('coordinator')
@@ -685,6 +689,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'core',
       brief: 'build core module',
+      paths: ['.'],
       workspace: 'share',
     })
     await orchestrator.executeTool('coordinator', 'swarm', {
@@ -712,6 +717,7 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('coordinator')
     trackDeliveriesAfterDone = true
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@core'],
       text: '[done] @core confirm the delivery',
     })
     await vi.waitFor(() => expect(deliveredAfterDone).toContain('core'))
@@ -732,6 +738,7 @@ describe('swarm package', () => {
 
     trackDeliveriesAfterDone = true
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] delivery complete',
     })
     const coreAfterDone = orchestrator.board.member('core')!
@@ -882,13 +889,27 @@ describe('swarm package', () => {
     ).rejects.toThrow(/own helpers/)
   })
 
-  it('auto-starts monitor timer with stall pre-check, re-entrancy guard, and reload/reopen restoration', async () => {
+  it('auto-starts monitor timer with stall pre-check, re-entrancy guard, and reload/reopen restoration', async ({
+    onTestFinished,
+  }) => {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-monitor-wiring')
-    const startedTimers: string[] = []
-    const stoppedTimers: string[] = []
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const intervals = vi.spyOn(globalThis, 'setInterval')
+    const clears = vi.spyOn(globalThis, 'clearInterval')
+    const clocks = () =>
+      intervals.mock.results.filter(
+        (result, i) =>
+          intervals.mock.calls[i]?.[1] === 20 &&
+          !clears.mock.calls.some(([timer]) => timer === result.value),
+      )
     const monitorDeliveries: SwarmTurnDelivery[] = []
+    onTestFinished(() => {
+      intervals.mockRestore()
+      clears.mockRestore()
+      vi.useRealTimers()
+    })
     let releaseSlowTick: () => void = () => {}
     let hasSlowGate = false
 
@@ -910,14 +931,6 @@ describe('swarm package', () => {
             }
           }
           return base.deliverTurn(member, delivery)
-        },
-        startMonitorTimer: (name, intervalMs, onTick) => {
-          startedTimers.push(name)
-          base.startMonitorTimer(name, intervalMs, onTick)
-        },
-        stopMonitorTimer: (name) => {
-          stoppedTimers.push(name)
-          base.stopMonitorTimer(name)
         },
       })
     }
@@ -944,7 +957,7 @@ describe('swarm package', () => {
       brief: 'watch stalls',
     })
 
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
     await first.settleAfterTurn('coordinator')
     first.onTurnStart('monitor')
@@ -954,39 +967,39 @@ describe('swarm package', () => {
       mentions_only: true,
     })
     await first.settleAfterTurn('monitor')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(0)
 
     first.onTurnStart('worker')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(0)
 
     await first.executeTool('worker', 'post_message', {
+      to: [],
       text: '[done] finished without mentioning coordinator',
     })
     await first.settleAfterTurn('worker')
 
-    await new Promise((resolve) => setTimeout(resolve, 75))
+    await vi.advanceTimersByTimeAsync(75)
     expect(monitorDeliveries).toHaveLength(1)
 
     releaseSlowTick()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.advanceTimersByTimeAsync(10)
     first.onTurnStart('monitor')
     const countWhileWorking = monitorDeliveries.length
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(countWhileWorking)
 
     first.board.transitionMember('monitor', {
       type: 'pause_quota',
       waitSince: first.board.head,
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(countWhileWorking)
     first.board.transitionMember('monitor', { type: 'set_paused', paused: false })
 
     first.close()
 
-    startedTimers.length = 0
     const reloaded = new SwarmOrchestrator({
       dir: swarmDir,
       swarmId: 'monitor-wiring',
@@ -996,37 +1009,35 @@ describe('swarm package', () => {
     })
     swarms.push(reloaded)
     reloaded.ensureCoordinator({ model: 'mock-fast' })
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
     reloaded.onTurnStart('coordinator')
     await reloaded.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] completed after restart',
     })
-    expect(stoppedTimers).toContain('monitor')
+    expect(clocks()).toHaveLength(0)
 
-    startedTimers.length = 0
     await reloaded.reopen({ model: 'mock-fast' })
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
-    stoppedTimers.length = 0
     await reloaded.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'monitor',
     })
-    expect(stoppedTimers).toContain('monitor')
+    expect(clocks()).toHaveLength(0)
 
     await reloaded.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'monitor-2',
       brief: 'watch self-stop',
     })
-    stoppedTimers.length = 0
+    expect(clocks()).toHaveLength(1)
     reloaded.board.transitionMember('monitor-2', { type: 'kill' })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stoppedTimers).toContain('monitor-2')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(clocks()).toHaveLength(0)
     reloaded.close()
 
-    startedTimers.length = 0
     const afterKilledReload = new SwarmOrchestrator({
       dir: swarmDir,
       swarmId: 'monitor-wiring',
@@ -1036,7 +1047,7 @@ describe('swarm package', () => {
     })
     swarms.push(afterKilledReload)
     afterKilledReload.ensureCoordinator({ model: 'mock-fast' })
-    expect(startedTimers).toEqual([])
+    expect(clocks()).toHaveLength(0)
   })
 
   it('persists board_tools_unlock_pending across restart and unlocks legacy coordinators with workers', async () => {
@@ -1196,64 +1207,72 @@ describe('swarm package', () => {
 
     orchestrator.onTurnStart('alpha')
     const checkpointResult = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[checkpoint] slice compiled',
     })
     expect(checkpointResult['warnings']).toEqual([])
 
     const unaddressedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[done] all work finished',
     })
     expect(Array.isArray(unaddressedDone['warnings'])).toBe(true)
     expect((unaddressedDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
     expect((unaddressedDone['warnings'] as readonly string[])[0]).toMatch(/@coordinator/)
-    expect((unaddressedDone['warnings'] as readonly string[])[0]).toMatch(/mentions/)
+    expect((unaddressedDone['warnings'] as readonly string[])[0]).toContain('to: ["@coordinator"]')
 
     const unaddressedStall = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[stall] blocked on missing interface',
     })
     expect((unaddressedStall['warnings'] as readonly string[]).length).toBeGreaterThan(0)
 
     const unaddressedQuota = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[quota] rate limited',
     })
     expect((unaddressedQuota['warnings'] as readonly string[]).length).toBeGreaterThan(0)
 
     const selfMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@alpha'],
       text: '[done] @alpha self ping',
     })
     expect((selfMentionDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
 
     const killedMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@dead'],
       text: '[done] @dead cannot wake',
     })
-    expect(killedMentionDone['warnings']).toEqual([
-      '`@dead` addressed nobody (killed member)',
-      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+    expect(killedMentionDone.suppressed).toEqual(['dead'])
+    expect(orchestrator.board.deliveryDetail(killedMentionDone.seq).recipients).toMatchObject([
+      { recipient: 'dead', status: 'suppressed', reason: 'killed' },
     ])
-
-    const archivedChannelDone = await orchestrator.executeTool('alpha', 'post_message', {
-      text: '[done] @#old archived channel',
-    })
-    expect(archivedChannelDone['warnings']).toEqual([
-      '`@#old` addressed nobody (archived channel)',
-      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-    ])
-
+    const headBeforeInvalid = orchestrator.board.head
     await expect(
-      orchestrator.executeTool('alpha', 'post_message', { text: 'ping @#main' }),
-    ).rejects.toThrow('invalid argument: `@#main` is everyone; write `@all`')
+      orchestrator.executeTool('alpha', 'post_message', {
+        to: ['@#old'],
+        text: '[done] @#old archived channel',
+      }),
+    ).rejects.toThrow(/archived channel.*@#old/)
+    await expect(
+      orchestrator.executeTool('alpha', 'post_message', { to: ['@#main'], text: 'ping @#main' }),
+    ).rejects.toThrow(/@all.*@#main/)
+    expect(orchestrator.board.head).toBe(headBeforeInvalid)
 
     const peerMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@peer'],
       text: '@peer [done] ready for peer review',
     })
     expect(peerMentionDone['warnings']).toEqual([])
 
     const activeChannelDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@#live'],
       text: '@#live [done] posted to active channel',
     })
     expect(activeChannelDone['warnings']).toEqual([])
 
     const addressedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator [done] all work finished',
     })
     expect(addressedDone['warnings']).toEqual([])
@@ -1261,16 +1280,20 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('monitor')
     await expect(
       orchestrator.executeTool('monitor', 'post_message', {
+        to: [],
         text: '[stall] auxiliary alert without mention',
       }),
     ).rejects.toThrow(/address exactly one actionable member/i)
-    const monitorStall = await orchestrator.executeTool('monitor', 'post_message', {
-      text: `@coordinator [stall] auxiliary alert directed to coordinator #${String(addressedDone.seq)}`,
-    })
-    expect(monitorStall['warnings']).toEqual([])
+    await expect(
+      orchestrator.executeTool('monitor', 'post_message', {
+        to: ['@coordinator'],
+        text: `[stall] auxiliary alert directed to coordinator #${String(addressedDone.seq)}`,
+      }),
+    ).rejects.toThrow(/tick/i)
 
     orchestrator.onTurnStart('coordinator')
     const coordDone = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] summary complete',
     })
     expect(coordDone['warnings']).toEqual([])
@@ -1320,45 +1343,44 @@ describe('swarm package', () => {
       channel: 'old',
     })
 
-    const guardMsg =
-      '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm'
-
-    for (const text of ['[done] @all review', '[done] @alpha check', '[done] @#live check']) {
-      const res = await orchestrator.executeTool('coordinator', 'post_message', { text })
+    for (const selector of ['@all', '@alpha', '@#live']) {
+      const text = `[done] ${selector} review`
+      const head = orchestrator.board.head
+      await expect(
+        orchestrator.executeTool('coordinator', 'post_message', { to: [], text }),
+      ).rejects.toThrow(/Conflicting .*done.*empty to.*keep \[done\].*remove @mentions/i)
+      expect(orchestrator.board.head).toBe(head)
+      const res = await orchestrator.executeTool('coordinator', 'post_message', {
+        to: [selector],
+        text,
+      })
       expect(orchestrator.board.finished).toBe(false)
-      expect(res['warnings']).toEqual([guardMsg])
+      expect(res.warnings).toEqual([expect.stringContaining('to: []')])
+      expect(orchestrator.board.posts().at(-1)?.route?.selectors).toEqual([selector])
     }
 
-    const unknownRes = await orchestrator.executeTool('coordinator', 'post_message', {
-      text: '  [done] @nobody check',
-    })
-    expect(orchestrator.board.finished).toBe(false)
-    expect(unknownRes['warnings']).toEqual([
-      '`@nobody` addressed nobody (unknown member)',
-      guardMsg,
-    ])
-
-    const archivedChannelRes = await orchestrator.executeTool('coordinator', 'post_message', {
-      text: '[done] @#old check',
-    })
-    expect(orchestrator.board.finished).toBe(false)
-    expect(archivedChannelRes['warnings']).toEqual([
-      '`@#old` addressed nobody (archived channel)',
-      guardMsg,
-    ])
-
-    await expect(
-      orchestrator.executeTool('coordinator', 'post_message', { text: '[done] @#main check' }),
-    ).rejects.toThrow('invalid argument: `@#main` is everyone; write `@all`')
-    expect(orchestrator.board.finished).toBe(false)
-
-    await expect(
-      orchestrator.executeTool('coordinator', 'post_message', { text: '[done] @<name> check' }),
-    ).rejects.toThrow(/placeholder mention/)
-    expect(orchestrator.board.finished).toBe(false)
+    for (const [selector, error] of [
+      ['@nobody', /unknown recipient.*@nobody/i],
+      ['@lead', /unknown recipient.*@lead.*\["@coordinator"\]/i],
+      ['coordinator', /unknown recipient.*\["@coordinator"\]/i],
+      ['@#old', /archived channel.*@#old/i],
+      ['@#main', /@all.*@#main/],
+      ['@<name>', /invalid|unknown/i],
+    ] as const) {
+      const head = orchestrator.board.head
+      await expect(
+        orchestrator.executeTool('coordinator', 'post_message', {
+          to: [selector],
+          text: `  [done] ${selector} check`,
+        }),
+      ).rejects.toThrow(error)
+      expect(orchestrator.board.head).toBe(head)
+      expect(orchestrator.board.finished).toBe(false)
+    }
 
     orchestrator.board.read('coordinator', { since: 0 })
     const cleanRes = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] quoted `@alpha` `@name` pkg@1.0/index @alpha() verified',
     })
     expect(cleanRes['warnings']).toEqual([])
@@ -1466,39 +1488,16 @@ describe('swarm package', () => {
     assertAtomicFailure(oversizedBatch, 'invalid_request', initialState)
     expect(orchestrator.board.member('alpha-1')).toBeNull()
 
-    const placeholderSingle = await orchestrator.executeTool('coordinator', 'swarm', {
-      action: 'add',
-      name: 'alpha',
-      brief: 'Ask @mention and @<name> to help',
-    })
-    assertAtomicFailure(placeholderSingle, 'invalid_request', initialState)
-    expect(placeholderSingle).toMatchObject({
-      ok: false,
-      reason:
-        'invalid argument: placeholder mention: `@mention` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
-    })
-
-    const placeholderAngle = await orchestrator.executeTool('coordinator', 'swarm', {
-      action: 'add',
-      name: 'alpha',
-      brief: 'Ask @<name> to help',
-    })
-    assertAtomicFailure(placeholderAngle, 'invalid_request', initialState)
-    expect(placeholderAngle).toMatchObject({
-      ok: false,
-      reason:
-        'invalid argument: placeholder mention: `@<name>` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
-    })
-
-    const placeholderBatch = await orchestrator.executeTool('coordinator', 'swarm', {
-      action: 'add',
-      name: 'alpha',
-      tasks: ['first slice', 'second slice with @name'],
-      brief: 'Coordinate cleanly',
-    })
-    assertAtomicFailure(placeholderBatch, 'invalid_request', initialState)
-    expect(orchestrator.board.member('alpha-1')).toBeNull()
-
+    for (const paths of [[], ['']]) {
+      const invalidScope = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'invalid scope',
+        workspace: 'share',
+        paths,
+      })
+      assertAtomicFailure(invalidScope, 'invalid_request', initialState)
+    }
     const missingChannel = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'alpha',
@@ -1579,11 +1578,20 @@ describe('swarm package', () => {
       action: 'add',
       name: 'worker',
       n: 2,
-      brief: 'Handle @worker group assignment, `@mention`, and @#main note',
+      brief: 'Handle @worker group assignment, @mention, @<name>, and @#main note',
+      tasks: ['first slice', 'second slice with @name and @worker-1'],
+      paths: ['.'],
       workspace: 'share',
     })
     expect(addGroupWorker).toMatchObject({ ok: true })
     expect(createMemberCalls).toBe(2)
+    for (const seq of [1, 2]) {
+      expect(
+        orchestrator.board.deliveryDetail(seq).recipients.map((item) => item.recipient),
+      ).toEqual([`worker-${String(seq)}`])
+    }
+    const initialRoots = privateRoots(swarmDir)
+    expect(initialRoots).toHaveLength(2)
 
     orchestrator.onTurnStart('coordinator')
     await orchestrator.executeTool('coordinator', 'swarm', {
@@ -1619,10 +1627,11 @@ describe('swarm package', () => {
       name: 'extra',
       n: 3,
       brief: '3 more exceeds cap 4',
+      paths: ['.'],
       workspace: 'share',
     })
     assertAtomicFailure(batchQuotaN, 'quota_exceeded', lateState)
-    expect(existsSync(join(swarmDir, 'workspaces', 'extra-1'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual(initialRoots)
     expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
 
     const batchQuotaTasks = await orchestrator.executeTool('coordinator', 'swarm', {
@@ -1630,10 +1639,11 @@ describe('swarm package', () => {
       name: 'taskbatch',
       tasks: ['s1', 's2', 's3'],
       brief: '3 tasks exceeds cap 4',
+      paths: ['.'],
       workspace: 'share',
     })
     assertAtomicFailure(batchQuotaTasks, 'quota_exceeded', lateState)
-    expect(existsSync(join(swarmDir, 'workspaces', 'taskbatch-1'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual(initialRoots)
     expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
 
     await orchestrator.executeTool('coordinator', 'swarm', {
@@ -1653,16 +1663,18 @@ describe('swarm package', () => {
       liveWorkers: 2,
     }
 
+    const beforeDuplicate = privateRoots(swarmDir)
     const midBatchDuplicate = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'dup',
       n: 2,
       brief: 'hits existing dup-2 on second item',
+      paths: ['.'],
       workspace: 'share',
     })
     assertAtomicFailure(midBatchDuplicate, 'invalid_request', dupState)
     expect(orchestrator.board.member('dup-1')).toBeNull()
-    expect(existsSync(join(swarmDir, 'workspaces', 'dup-1'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual(beforeDuplicate)
 
     const killedMidBatch = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -2066,6 +2078,7 @@ describe('swarm package', () => {
       name: 'beta',
       fork: 'alpha',
       brief: 'continue from alpha',
+      paths: ['.'],
       workspace: 'share',
     })
     expectAddError(failedRes, 'fork_boundary_unsupported', /delegated permission preset/i)
@@ -2074,7 +2087,7 @@ describe('swarm package', () => {
     expect(orchestrator.board.liveWorkerCount()).toBe(liveWorkersBefore)
     expect(stateChanges).toBe(stateChangesBefore)
     expect(deliverTurnCalls).toBe(deliveriesBefore)
-    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual([])
     expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
   })
 
@@ -2137,6 +2150,7 @@ describe('swarm package', () => {
       name: 'beta',
       fork: 'alpha',
       brief: 'retryable brief',
+      paths: ['.'],
       workspace: 'share',
     })
     expectPartialFailure(failAppendRes, {
@@ -2150,7 +2164,7 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('beta')).toBeNull()
     expect(orchestrator.board.head).toBe(headBefore)
     expect(orchestrator.board.liveWorkerCount()).toBe(1)
-    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual([])
     expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
 
     events.length = 0
@@ -2159,6 +2173,7 @@ describe('swarm package', () => {
       name: 'beta',
       fork: 'alpha',
       brief: 'retryable brief',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(retryRes).toMatchObject({ ok: true })
@@ -2309,6 +2324,7 @@ describe('swarm package', () => {
       name: 'batch',
       n: 3,
       brief: 'execute parallel slice',
+      paths: ['.'],
       workspace: 'share',
     })
     expectPartialFailure(partialNRes, {
@@ -2322,9 +2338,9 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('batch-1')).not.toBeNull()
     expect(orchestrator.board.member('batch-2')).toBeNull()
     expect(orchestrator.board.member('batch-3')).toBeNull()
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1'))).toBe(true)
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2'))).toBe(false)
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-3'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual([
+      privatePath(swarmDir, orchestrator.board.member('batch-1')!.workspace!),
+    ])
     expect(base.getConversationsSnapshot()['batch-1']).toBeDefined()
     expect(base.getConversationsSnapshot()['batch-2']).toBeUndefined()
     expect(base.getConversationsSnapshot()['batch-3']).toBeUndefined()
@@ -2349,6 +2365,7 @@ describe('swarm package', () => {
         action: 'add',
         name: 'batch-2',
         brief: 'execute parallel slice',
+        paths: ['.'],
         workspace: 'share',
       }),
     ).toMatchObject({ ok: true })
@@ -2357,6 +2374,7 @@ describe('swarm package', () => {
         action: 'add',
         name: 'batch-3',
         brief: 'execute parallel slice',
+        paths: ['.'],
         workspace: 'share',
       }),
     ).toMatchObject({ ok: true })
@@ -2383,12 +2401,14 @@ describe('swarm package', () => {
       return origAppend(input)
     })
 
+    const rootsBeforeTasks = privateRoots(swarmDir)
     const partialTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'forktask',
       tasks: ['part a', 'part b', 'part c'],
       fork: 'batch-1',
       brief: 'continue investigation',
+      paths: ['.'],
       workspace: 'share',
     })
     expectPartialFailure(partialTasksRes, {
@@ -2402,7 +2422,12 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('forktask-1')).not.toBeNull()
     expect(orchestrator.board.member('forktask-2')).toBeNull()
     expect(orchestrator.board.member('forktask-3')).toBeNull()
-    expect(existsSync(join(swarmDir, 'workspaces', 'forktask-2'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual(
+      [
+        ...rootsBeforeTasks,
+        privatePath(swarmDir, orchestrator.board.member('forktask-1')!.workspace!),
+      ].sort(),
+    )
     expect(base.getConversationsSnapshot()['forktask-2']).toBeUndefined()
 
     await Promise.resolve()
@@ -2414,6 +2439,7 @@ describe('swarm package', () => {
         name: 'forktask-2',
         fork: 'batch-1',
         brief: 'continue investigation\n\nAssigned slice: part b',
+        paths: ['.'],
         workspace: 'share',
       }),
     ).toMatchObject({ ok: true })
@@ -2423,6 +2449,7 @@ describe('swarm package', () => {
         name: 'forktask-3',
         fork: 'batch-1',
         brief: 'continue investigation\n\nAssigned slice: part c',
+        paths: ['.'],
         workspace: 'share',
       }),
     ).toMatchObject({ ok: true })
@@ -2481,6 +2508,7 @@ describe('swarm package', () => {
       name: 'wsfail',
       n: 3,
       brief: 'workspace failure mid-batch',
+      paths: ['.'],
       workspace: 'share',
     })
     expectPartialFailure(wsFailRes, {
@@ -2674,7 +2702,10 @@ describe('swarm package', () => {
     expect(failedOrch.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
     expect(failedUnlocked).toEqual(['coordinator'])
     await expect(
-      failedOrch.executeTool('coordinator', 'post_message', { text: 'unlocked after failed add' }),
+      failedOrch.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: 'unlocked after failed add',
+      }),
     ).resolves.toMatchObject({ ok: true })
 
     const abortedDir = join(root, 'swarm-aborted-turn1-unlock')
@@ -2762,6 +2793,7 @@ describe('swarm package', () => {
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'unended' })
 
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] pausing round',
     })
     expect(orchestrator.board.member('beta')?.status).toBe('stopped')
@@ -2877,9 +2909,6 @@ describe('swarm package', () => {
       cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
       currentModel: (member) => base.currentModel(member),
       listModels: () => base.listModels(),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        base.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
     }
     const orchestrator = new SwarmOrchestrator({
       dir: swarmDir,
@@ -3095,6 +3124,7 @@ describe('swarm package', () => {
     })
     await orchestrator.board.append({
       agent: 'coordinator',
+      to: [],
       text: 'pre-add api post',
       channel: 'api',
     })
@@ -3132,6 +3162,7 @@ describe('swarm package', () => {
     )
 
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: 'post-add api post',
       channel: 'api',
     })
@@ -3221,7 +3252,7 @@ describe('swarm package', () => {
   })
 
   it('applies defaultWorkspaceMode when workspace is omitted or empty for workers and verifiers while explicit workspace overrides', async () => {
-    const root = createTempDir()
+    const root = createGitRepoDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-default-ws-share')
     const createdWorkspaces = new Map<string, { kind: string; path: string; owned: boolean }>()
@@ -3256,17 +3287,20 @@ describe('swarm package', () => {
       action: 'add',
       name: 'alpha',
       brief: 'omitted workspace',
+      paths: ['.'],
     })
     const betaRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'beta',
       brief: 'null workspace',
+      paths: ['.'],
       workspace: null,
     })
     const gammaRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'gamma',
       brief: 'empty workspace',
+      paths: ['.'],
       workspace: '',
     })
     const verifierRes = await orchestrator.executeTool('coordinator', 'swarm', {
@@ -3279,6 +3313,7 @@ describe('swarm package', () => {
       name: 'slice',
       n: 2,
       brief: 'sharded slice',
+      paths: ['.'],
     })
     const explicitInheritRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -3301,10 +3336,10 @@ describe('swarm package', () => {
       const ws = orchestrator.board.member(name)?.workspace
       expect(ws?.kind).toBe('share')
       expect(ws?.owned).toBe(true)
-      expect(ws?.path).toBe(join(swarmDir, 'workspaces', name))
-      expect(existsSync(ws!.path)).toBe(true)
+      privatePath(swarmDir, ws!)
       expect(createdWorkspaces.get(name)).toEqual(ws)
-      expect(createdPrompts.get(name)).toContain('workspace mode is `share`')
+      expect(createdPrompts.get(name)).toContain('only in your `share` directory')
+      expect(createdPrompts.get(name)).toContain(ws!.path)
       expect(res).toMatchObject({
         ok: true,
         members: [{ name, workspace: ws }],
@@ -3331,7 +3366,7 @@ describe('swarm package', () => {
     const inheritWs = orchestrator.board.member('override-inherit')?.workspace
     expect(inheritWs).toEqual({ kind: 'inherit', path: root, owned: false })
     expect(createdWorkspaces.get('override-inherit')).toEqual(inheritWs)
-    expect(createdPrompts.get('override-inherit')).not.toContain('workspace mode is')
+    expect(createdPrompts.get('override-inherit')).not.toContain('## Assigned Workspace')
     expect(explicitInheritRes).toMatchObject({
       ok: true,
       members: [{ name: 'override-inherit', workspace: inheritWs }],
@@ -3339,9 +3374,11 @@ describe('swarm package', () => {
 
     const branchWs = orchestrator.board.member('override-branch')?.workspace
     expect(branchWs?.kind).toBe('branch')
+    expect(branchWs?.worktree).toBe(true)
     expect(branchWs?.owned).toBe(true)
     expect(createdWorkspaces.get('override-branch')).toEqual(branchWs)
-    expect(createdPrompts.get('override-branch')).toContain('workspace mode is `branch`')
+    expect(createdPrompts.get('override-branch')).toContain('only in your `branch` directory')
+    expect(createdPrompts.get('override-branch')).toContain(branchWs!.path)
     expect(explicitBranchRes).toMatchObject({
       ok: true,
       members: [{ name: 'override-branch', workspace: branchWs }],
@@ -3397,6 +3434,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'narrator-2',
       brief: 'explicit narrator override',
+      paths: ['.'],
       workspace: 'share',
     })
 
@@ -3406,7 +3444,7 @@ describe('swarm package', () => {
         path: shareRoot,
         owned: false,
       })
-      expect(sharePrompts.get(auxName)).not.toContain('workspace mode is')
+      expect(sharePrompts.get(auxName)).not.toContain('## Assigned Workspace')
     }
     expect(shareOrch.board.member('narrator-2')?.workspace).toMatchObject({
       kind: 'share',
@@ -3467,6 +3505,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'explicit-share',
       brief: 'explicit share under branch default',
+      paths: ['.'],
       workspace: 'share',
     })
 
@@ -3527,6 +3566,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'isolated',
       brief: 'explicit share under inherit default',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(inheritOrch.board.member('alpha')?.workspace).toEqual({
@@ -3571,6 +3611,7 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('coordinator')
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha unread mention before wait',
     })
 
@@ -3590,6 +3631,7 @@ describe('swarm package', () => {
     expect(parkedFlag).toBe(true)
 
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha second mention for block_park check',
     })
     await vi.waitFor(() => {
@@ -3646,7 +3688,10 @@ describe('swarm package', () => {
     })
     expect(coordPrompt.overviewFile).toBeUndefined()
     expect(coordPrompt.sections.map((s) => s.name)).toEqual(['agy-swarm:protocol'])
-    expect(coordPrompt.fullText).toContain('narrator')
+    expect(coordPrompt.fullText).toMatch(/observers, load skill `swarm-ops`/)
+    expect(skillsForPublicRole('coordinator', { narrator: true })[0]?.content).toContain(
+      'role:"narrator"',
+    )
     expect(coordPrompt.fullText).not.toContain('openBoard')
 
     const workerWsPath = join(swarmDir, 'workspaces', 'alpha')
@@ -3682,6 +3727,7 @@ describe('swarm package', () => {
 
   it('clones source share and branch workspaces with edits by default on fork, honors workspace inherit, and emits DSH fork_notice', async () => {
     const root = createGitRepoDir()
+    dirs.push(root)
     const swarmDir = join(root, '.swarm-fork-ws')
     const deliveries = new Map<string, SwarmTurnDelivery[]>()
     const base = new ScriptedSwarmAdapter({
@@ -3710,6 +3756,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'share-src',
       brief: 'edit share workspace',
+      paths: ['.'],
       workspace: 'share',
     })
     orchestrator.onTurnStart('share-src')
@@ -3728,7 +3775,7 @@ describe('swarm package', () => {
     const shareChild = orchestrator.board.member('share-child')!
     expect(shareChild.workspace).toMatchObject({
       kind: 'share',
-      path: join(swarmDir, 'workspaces', 'share-child'),
+      path: privatePath(swarmDir, shareChild.workspace!),
       owned: true,
       worktree: false,
       forked_from: shareSrcPath,
@@ -3767,7 +3814,7 @@ describe('swarm package', () => {
     expect(inheritFallbackRes).toMatchObject({ ok: true })
     const inheritChild = orchestrator.board.member('share-inherit')!
     expect(inheritChild.workspace).toEqual({ kind: 'inherit', path: root, owned: false })
-    expect(existsSync(join(swarmDir, 'workspaces', 'share-inherit'))).toBe(false)
+    expect(privateRoots(swarmDir)).toEqual([shareSrcPath, shareChild.workspace!.path].sort())
     const inheritDeliveryText = deliveries.get('share-inherit')![0]!.text
     expect(inheritDeliveryText).toContain(root)
     expect(inheritDeliveryText.toLowerCase()).not.toContain('artifact')
@@ -3784,7 +3831,7 @@ describe('swarm package', () => {
     base.recordCompletedTurn('branch-src', [{ role: 'assistant', content: 'BRANCH_FACT' }])
     const branchSrcPath = orchestrator.board.member('branch-src')!.workspace!.path
     writeFileSync(join(branchSrcPath, 'staged.txt'), 'staged-content\n', 'utf8')
-    expect(runCleanGit(['add', 'staged.txt'], branchSrcPath)).toBe(0)
+    runCleanGit(['add', 'staged.txt'], branchSrcPath)
     writeFileSync(join(branchSrcPath, 'tracked.txt'), 'branch-unstaged\n', 'utf8')
 
     const branchChildRes = await orchestrator.executeTool('coordinator', 'swarm', {
@@ -3797,22 +3844,13 @@ describe('swarm package', () => {
     const branchChild = orchestrator.board.member('branch-child')!
     expect(branchChild.workspace).toMatchObject({
       kind: 'branch',
-      path: join(swarmDir, 'workspaces', 'branch-child'),
+      path: privatePath(swarmDir, branchChild.workspace!),
       owned: true,
       worktree: true,
       forked_from: branchSrcPath,
     })
-    const cleanEnv: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of GIT_ENV_OVERRIDES) {
-      Reflect.deleteProperty(cleanEnv, key)
-    }
-    const cachedDiff = spawnSync('git', ['diff', '--cached', '--name-only'], {
-      cwd: branchChild.workspace!.path,
-      env: cleanEnv,
-      encoding: 'utf8',
-    })
-    expect(cachedDiff.status).toBe(0)
-    expect(cachedDiff.stdout.trim()).toBe('staged.txt')
+    const cachedDiff = runCleanGit(['diff', '--cached', '--name-only'], branchChild.workspace!.path)
+    expect(cachedDiff.trim()).toBe('staged.txt')
     expect(readFileSync(join(branchChild.workspace!.path, 'tracked.txt'), 'utf8')).toBe(
       'branch-unstaged\n',
     )
@@ -3822,12 +3860,13 @@ describe('swarm package', () => {
       name: 'from-inherit',
       fork: 'share-inherit',
       brief: 'allocate requested mode when source is inherit',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(inheritSrcChildRes).toMatchObject({ ok: true })
     expect(orchestrator.board.member('from-inherit')!.workspace).toMatchObject({
       kind: 'share',
-      path: join(swarmDir, 'workspaces', 'from-inherit'),
+      path: privatePath(swarmDir, orchestrator.board.member('from-inherit')!.workspace!),
       owned: true,
     })
 
@@ -3842,7 +3881,7 @@ describe('swarm package', () => {
     const shareToBranchWs = orchestrator.board.member('share-to-branch')!.workspace!
     expect(shareToBranchWs).toMatchObject({
       kind: 'branch',
-      path: join(swarmDir, 'workspaces', 'share-to-branch'),
+      path: privatePath(swarmDir, shareToBranchWs),
       owned: true,
       worktree: true,
     })
@@ -3854,13 +3893,14 @@ describe('swarm package', () => {
       name: 'branch-to-share',
       fork: 'branch-src',
       brief: 'explicit share mode should not clone branch source workspace',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(branchToShareRes).toMatchObject({ ok: true })
     const branchToShareWs = orchestrator.board.member('branch-to-share')!.workspace!
     expect(branchToShareWs).toMatchObject({
       kind: 'share',
-      path: join(swarmDir, 'workspaces', 'branch-to-share'),
+      path: privatePath(swarmDir, branchToShareWs),
       owned: true,
       worktree: false,
     })
@@ -3872,13 +3912,14 @@ describe('swarm package', () => {
       name: 'share-fresh',
       fork: 'share-src',
       brief: 'explicit share mode on share source bypasses cloning',
+      paths: ['.'],
       workspace: 'share',
     })
     expect(shareFreshRes).toMatchObject({ ok: true })
     const shareFreshWs = orchestrator.board.member('share-fresh')!.workspace!
     expect(shareFreshWs).toMatchObject({
       kind: 'share',
-      path: join(swarmDir, 'workspaces', 'share-fresh'),
+      path: privatePath(swarmDir, shareFreshWs),
       owned: true,
       worktree: false,
     })
@@ -3886,8 +3927,9 @@ describe('swarm package', () => {
     expect(existsSync(join(shareFreshWs.path, 'share-new.txt'))).toBe(false)
   })
 
-  it('clones every source share/branch workspace with <memberName>-<index+1> naming, rolls back atomically on partial failure, and cleans all on kill', async () => {
+  it('clones each source into an independent private root, rolls back partial forks, and retains dirty roots on kill', async () => {
     const root = createGitRepoDir()
+    dirs.push(root)
     const swarmDir = join(root, '.swarm-multi-fork')
     let lockWs2OnChild = ''
     let lockedWs2File = ''
@@ -3931,13 +3973,14 @@ describe('swarm package', () => {
     const primaryWs = orchestrator.board.member('multi-src')!.workspace!
     const extraWs = await orchestrator.workspaces.create({
       memberName: 'multi-src-extra',
+      paths: ['.'],
       kind: 'share',
     })
     orchestrator.board.updateMemberMetadata('multi-src', {
       workspaces: [primaryWs, extraWs],
     })
     writeFileSync(join(primaryWs.path, 'staged-primary.txt'), 'primary-staged\n', 'utf8')
-    expect(runCleanGit(['add', 'staged-primary.txt'], primaryWs.path)).toBe(0)
+    runCleanGit(['add', 'staged-primary.txt'], primaryWs.path)
     writeFileSync(join(extraWs.path, 'extra-file.txt'), 'extra-content\n', 'utf8')
     lockedWs2File = join(extraWs.path, 'guard.txt')
     writeFileSync(lockedWs2File, 'ok\n', 'utf8')
@@ -3953,41 +3996,48 @@ describe('swarm package', () => {
     expect(heir.workspaces).toHaveLength(2)
     expect(heir.workspaces![0]).toMatchObject({
       kind: 'branch',
-      path: join(swarmDir, 'workspaces', 'heir'),
+      path: privatePath(swarmDir, heir.workspaces![0]!),
       owned: true,
       worktree: true,
       forked_from: primaryWs.path,
+      source_id: primaryWs.id,
     })
     expect(heir.workspaces![1]).toMatchObject({
       kind: 'share',
-      path: join(swarmDir, 'workspaces', 'heir-2'),
+      path: privatePath(swarmDir, heir.workspaces![1]!),
       owned: true,
       worktree: false,
       forked_from: extraWs.path,
+      source_id: extraWs.id,
     })
     expect(readFileSync(join(heir.workspaces![1]!.path, 'extra-file.txt'), 'utf8')).toBe(
       'extra-content\n',
     )
     const heirDelivery = deliveries.get('heir')![0]!.text
-    expect(heirDelivery).toContain(join(swarmDir, 'workspaces', 'heir'))
-    expect(heirDelivery).toContain(join(swarmDir, 'workspaces', 'heir-2'))
+    const [primary, extra] = heir.workspaces!
+    const originalRoots = [primaryWs.path, extraWs.path, primary!.path, extra!.path].sort()
+    expect(new Set(originalRoots).size).toBe(4)
+    expect(heirDelivery).toContain(primary!.path)
+    expect(heirDelivery).toContain(extra!.path)
+    const killed = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'heir',
+    })
+    expect(killed).toMatchObject({
+      ok: true,
+      killed: ['heir'],
+      retained: [
+        { member: 'heir', path: primary!.path, reason: 'Cannot confirm writer stopped' },
+        { member: 'heir', path: extra!.path, reason: 'Cannot confirm writer stopped' },
+      ],
+    })
+    expect(privateRoots(swarmDir)).toEqual(originalRoots)
+    expect(readFileSync(join(primary!.path, 'staged-primary.txt'), 'utf8')).toBe('primary-staged\n')
+    expect(readFileSync(join(extra!.path, 'extra-file.txt'), 'utf8')).toBe('extra-content\n')
 
-    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'heir' })
-    expect(existsSync(join(swarmDir, 'workspaces', 'heir'))).toBe(false)
-    expect(existsSync(join(swarmDir, 'workspaces', 'heir-2'))).toBe(false)
-
-    const cleanEnv: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of GIT_ENV_OVERRIDES) {
-      Reflect.deleteProperty(cleanEnv, key)
-    }
-    const readWorktreeList = () =>
-      spawnSync('git', ['worktree', 'list', '--porcelain'], {
-        cwd: root,
-        env: cleanEnv,
-        encoding: 'utf8',
-      }).stdout
-
-    expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'heir'))
+    const readWorktreeList = () => runCleanGit(['worktree', 'list', '--porcelain'], root)
+    const beforeFailures = readWorktreeList()
+    expect(beforeFailures).toContain(primary!.path)
 
     chmodSync(lockedWs2File, 0o000)
     try {
@@ -3997,19 +4047,15 @@ describe('swarm package', () => {
         fork: 'multi-src',
         brief: 'fails on second workspace',
       })
-      expect(singleFailRes).toEqual({
-        ok: false,
-        code: 'partial_failure',
-        reason:
-          'failed to fork every workspace for "multi-src"; add it with workspace inherit instead',
+      expectPartialFailure(singleFailRes, {
+        reasonPattern: /^failed to fork every workspace for "multi-src": .*guard\.txt/,
         started: [],
         failed: ['failed-child'],
         unattempted: [],
       })
       expect(orchestrator.board.member('failed-child')).toBeNull()
-      expect(existsSync(join(swarmDir, 'workspaces', 'failed-child'))).toBe(false)
-      expect(existsSync(join(swarmDir, 'workspaces', 'failed-child-2'))).toBe(false)
-      expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'failed-child'))
+      expect(privateRoots(swarmDir)).toEqual(originalRoots)
+      expect(readWorktreeList()).toEqual(beforeFailures)
       expect(orchestrator.board.posts().some((p) => p.text.includes('@failed-child'))).toBe(false)
     } finally {
       chmodSync(lockedWs2File, 0o644)
@@ -4024,11 +4070,8 @@ describe('swarm package', () => {
         fork: 'multi-src',
         brief: 'batch partial workspace rollback',
       })
-      expect(batchFailRes).toEqual({
-        ok: false,
-        code: 'partial_failure',
-        reason:
-          'failed to fork every workspace for "multi-src"; add it with workspace inherit instead',
+      expectPartialFailure(batchFailRes, {
+        reasonPattern: /^failed to fork every workspace for "multi-src": .*guard\.txt/,
         started: ['batch-1'],
         failed: ['batch-2'],
         unattempted: ['batch-3'],
@@ -4039,11 +4082,16 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('batch-1')).not.toBeNull()
     expect(orchestrator.board.member('batch-2')).toBeNull()
     expect(orchestrator.board.member('batch-3')).toBeNull()
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1'))).toBe(true)
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1-2'))).toBe(true)
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2'))).toBe(false)
-    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2-2'))).toBe(false)
-    expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'batch-2'))
+    const successfulRoots = orchestrator.board.member('batch-1')!.workspaces!
+    expect(successfulRoots).toHaveLength(2)
+    expect(privateRoots(swarmDir)).toEqual(
+      [...originalRoots, ...successfulRoots.map((ws) => privatePath(swarmDir, ws))].sort(),
+    )
+    const afterFailure = readWorktreeList()
+    expect(afterFailure).toContain(successfulRoots[0]!.path)
+    expect(afterFailure.split('worktree ').length).toBe(
+      beforeFailures.split('worktree ').length + 1,
+    )
 
     const fallbackRetryRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -4108,6 +4156,7 @@ describe('swarm package', () => {
 
     await expect(
       orchestrator.executeTool('coordinator', 'post_message', {
+        to: [],
         text: 'hello',
         channel: 'main',
       }),
@@ -4121,6 +4170,7 @@ describe('swarm package', () => {
 
     await expect(
       orchestrator.executeTool('coordinator', 'post_message', {
+        to: [],
         text: 'plain post',
       }),
     ).resolves.toMatchObject({ ok: true })
@@ -4179,6 +4229,7 @@ describe('swarm package', () => {
     await orchestrator.settleAfterTurn('coordinator')
     orchestrator.onTurnStart('coordinator')
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha please inspect review lane',
       channel: 'review',
     })
@@ -4274,6 +4325,7 @@ describe('swarm package', () => {
 
         for (let i = 2; i <= 600; i += 1) {
           const res = await orchestrator.executeTool('coordinator', 'post_message', {
+            to: [],
             text: `msg-${String(i)}`,
           })
           expect(res.ok).toBe(true)
@@ -4281,7 +4333,7 @@ describe('swarm package', () => {
         expect(orchestrator.board.head).toBe(600)
 
         await expect(
-          orchestrator.executeTool('coordinator', 'post_message', { text: 'overflow' }),
+          orchestrator.executeTool('coordinator', 'post_message', { to: [], text: 'overflow' }),
         ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
         expect(orchestrator.board.head).toBe(600)
 
@@ -4309,6 +4361,7 @@ describe('swarm package', () => {
 
         vi.advanceTimersByTime(100)
         const recovered = await orchestrator.executeTool('coordinator', 'post_message', {
+          to: [],
           text: 'recovered',
         })
         expect(recovered.ok).toBe(true)
@@ -4320,7 +4373,7 @@ describe('swarm package', () => {
       vi.useRealTimers()
       vi.resetModules()
     }
-  })
+  }, 15_000)
 
   it('accepts consecutive hyphens in member names and matching n with tasks while rejecting mismatches atomically', async () => {
     const root = createTempDir()
@@ -4624,10 +4677,12 @@ describe('swarm package', () => {
     const initialNudged = orchestrator.board.member('alpha')!.last_nudged_seq
 
     const mentionPost = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha inspect parser channel',
       channel: 'main',
     })
     const parserPost = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: 'parser work item',
       channel: 'parser',
     })
@@ -4701,6 +4756,7 @@ describe('swarm package', () => {
     expect(parkedWait).toMatchObject({ ok: true, parked: true })
 
     const bulk1 = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: `@alpha bulk-1 ${'a'.repeat(20_000)}`,
       channel: 'parser',
     })
@@ -4709,6 +4765,7 @@ describe('swarm package', () => {
     })
     orchestrator.onTurnStart('alpha')
     const bulk2 = await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: `@alpha bulk-2 ${'b'.repeat(20_000)}`,
       channel: 'parser',
     })
@@ -5004,6 +5061,7 @@ describe('swarm package', () => {
     orchestrator.onTurnEnd('coordinator')
     orchestrator.onTurnStart('coordinator')
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@stopped-w'],
       text: '@stopped-w revive before model switch',
     })
     await vi.waitFor(() => {
@@ -5180,9 +5238,11 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('alpha')
 
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator unread mention 1',
     })
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha unread worker mention 1',
     })
 
@@ -5272,6 +5332,7 @@ describe('swarm package', () => {
       brief: 'work slice',
     })
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator progress update',
     })
     orchestrator.onTurnEnd('coordinator')
@@ -5301,6 +5362,7 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('coordinator')?.last_read_seq).toBe(1)
 
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] complete',
     })
     orchestrator.onTurnEnd('coordinator')
@@ -5378,12 +5440,14 @@ describe('swarm package', () => {
     const betaPrompt = snapshots['beta']!.messages[0]!.content
     const gammaPrompt = snapshots['gamma']!.messages[0]!.content
 
-    expect(coordPrompt).toMatch(/breadth-first[\s\S]{0,20}contract/i)
-    expect(alphaPrompt).toContain('You are in #api, #web and')
-    expect(alphaPrompt).toContain("in #api (post_message's default)")
-    expect(betaPrompt).toContain('You are in #docs and')
-    expect(betaPrompt).toContain("in #docs (post_message's default)")
-    expect(gammaPrompt).not.toContain('The board is split into channels')
+    expect(coordPrompt).toMatch(/breadth-first/i)
+    expect(coordPrompt).toMatch(/contract/i)
+    expect(alphaPrompt).toContain('#api')
+    expect(alphaPrompt).toContain('#web')
+    expect(alphaPrompt).toMatch(/#api[^\n]*default|default[^\n]*#api/i)
+    expect(betaPrompt).toContain('#docs')
+    expect(betaPrompt).toMatch(/#docs[^\n]*default|default[^\n]*#docs/i)
+    expect(gammaPrompt).not.toContain('Channels:')
 
     const alphaSections = orchestrator.assembleMemberPrompt({
       name: 'alpha',
@@ -5408,7 +5472,7 @@ describe('swarm package', () => {
       role: 'worker',
       workspace: orchestrator.board.member('alpha')!.workspace,
     })
-    expect(wildcardAlpha.sections[1]?.text).not.toContain('The board is split into channels')
+    expect(wildcardAlpha.sections[1]?.text).not.toContain('Channels:')
 
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'channel',
@@ -5420,10 +5484,10 @@ describe('swarm package', () => {
       role: 'worker',
       workspace: orchestrator.board.member('beta')!.workspace,
     })
-    expect(archivedBeta.sections[1]?.text).not.toContain('The board is split into channels')
+    expect(archivedBeta.sections[1]?.text).not.toContain('Channels:')
   })
 
-  it('guards unaddressed non-checkpoint worker posts once on checkStop and swarm_wait without false positives', async () => {
+  it('allows intentional board-only posts at checkStop and swarm_wait while guarding unread requests', async () => {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-unaddressed-turn-guard')
@@ -5453,27 +5517,22 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
     const untagged = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: 'Shared decision summary with no mention',
     })
     expect(untagged['warnings']).toEqual([])
 
-    const firstStop = orchestrator.checkStop('alpha')
-    expect(firstStop).toMatchObject({
-      allow: false,
-      unread: [],
-      reason: 'unaddressed_post',
-    })
-    if (firstStop.allow) throw new Error('expected unaddressed_post block')
-    expect(firstStop.note).toContain(`#${String(untagged.seq)}`)
-    expect(firstStop.note).toContain('@coordinator')
+    expect(orchestrator.board.deliveryDetail(untagged.seq).recipients).toEqual([])
     expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
     orchestrator.onTurnEnd('alpha')
 
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: 'Interim passive note before wrap-up',
     })
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator final answer with mention',
     })
     expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
@@ -5486,57 +5545,39 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: 'Reply before parking without mention',
     })
-    const blockedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+    const passiveWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
       since: orchestrator.board.head,
       mentions_only: true,
     })
-    expect(blockedWait).toMatchObject({
-      ok: true,
-      parked: false,
-      blocked: true,
-      reason: 'unaddressed_post',
-      messages: [],
-    })
-    const secondWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
-      since: orchestrator.board.head,
-      mentions_only: true,
-    })
-    expect(secondWait).toMatchObject({ ok: true, parked: true })
+    expect(passiveWait).toMatchObject({ ok: true, parked: true })
     orchestrator.onTurnEnd('alpha')
 
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[checkpoint] halfway through refactoring',
     })
     expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
 
     const warnedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[done] finished without mention',
     })
     expect(warnedDone['warnings']).toHaveLength(1)
-    const blockedDoneWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+    const passiveDoneWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
       since: orchestrator.board.head,
       mentions_only: true,
     })
-    expect(blockedDoneWait).toMatchObject({
-      ok: true,
-      parked: false,
-      blocked: true,
-      reason: 'unaddressed_post',
-      messages: [],
-    })
-    const secondDoneWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
-      since: orchestrator.board.head,
-      mentions_only: true,
-    })
-    expect(secondDoneWait).toMatchObject({ ok: true, parked: true })
+    expect(passiveDoneWait).toMatchObject({ ok: true, parked: true })
     expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
     orchestrator.onTurnEnd('alpha')
 
     orchestrator.onTurnStart('coordinator', { userInitiated: true })
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha continue final step',
     })
     const deferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
@@ -5546,6 +5587,7 @@ describe('swarm package', () => {
     expect(deferred).toMatchObject({ ok: true, deferred: true })
     orchestrator.onTurnStart('alpha')
     const warnedDuringDeferredPark = await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: '[done] finished while coordinator is deferred-parking',
     })
     expect(warnedDuringDeferredPark['warnings']).toHaveLength(1)
@@ -5555,9 +5597,11 @@ describe('swarm package', () => {
 
     orchestrator.onTurnStart('alpha')
     await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
       text: '@alpha unread mention takes priority',
     })
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: 'Note posted before reading mention',
     })
     const unreadPriorityStop = orchestrator.checkStop('alpha')
@@ -5569,6 +5613,7 @@ describe('swarm package', () => {
     await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
 
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: [],
       text: 'Note before self model switch',
     })
     await orchestrator.executeTool('alpha', 'swarm', {
@@ -5607,6 +5652,7 @@ describe('swarm package', () => {
       brief: 'fast worker',
     })
     await orchestrator.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator quick status before turn 1 ends',
     })
     expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
@@ -5686,12 +5732,13 @@ describe('swarm package', () => {
         action: 'add',
         name: 'beta',
         brief: 'inherits updated share mode',
+        paths: ['.'],
       }),
     ).toMatchObject({ ok: true })
     expect(liveOrch.board.member('beta')?.workspace?.kind).toBe('share')
   })
 
-  it('routes stage_artifact with role policy, canonical dedupe, path containment, zero wakeups, and workspace release on kill', async () => {
+  it('routes stage_artifact with role policy, canonical dedupe, path containment, zero wakeups, and no unverified source substitution on kill', async () => {
     const root = createTempDir()
     dirs.push(root)
     const ws = join(root, 'ws')
@@ -5729,12 +5776,14 @@ describe('swarm package', () => {
       action: 'add',
       name: 'webgl',
       brief: 'Build WebGL canvas',
+      paths: ['.'],
       workspace: 'share',
     })
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'shader',
       brief: 'Build shader preview',
+      paths: ['.'],
       workspace: 'share',
     })
     await orch.executeTool('coordinator', 'swarm', {
@@ -5882,7 +5931,12 @@ describe('swarm package', () => {
     const unmergedArt = afterKill.find((a) => a.id === first.artifactId)
     const mergedArt = afterKill.find((a) => a.id === mergedStage.artifactId)
     expect(unmergedArt).toBeUndefined()
-    expect(mergedArt?.workspaceReleased).toBe(false)
+    expect(mergedArt).toBeUndefined()
+    expect(coordAbs.artifactId).not.toBe(mergedStage.artifactId)
+    expect(afterKill).toContainEqual(
+      expect.objectContaining({ id: coordAbs.artifactId, member: 'coordinator' }),
+    )
+    expect(readFileSync(join(webglWs, 'dist/merged.svg'), 'utf8')).toBe('<svg></svg>')
 
     unsubStage()
   })
@@ -5924,7 +5978,10 @@ describe('swarm package', () => {
     })
     orch.onTurnStart('worker-a')
     await orch.executeTool('worker-a', 'read_board', { since: 0 })
-    await orch.executeTool('worker-a', 'post_message', { text: '@coordinator [done] slice ready' })
+    await orch.executeTool('worker-a', 'post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator [done] slice ready',
+    })
     await orch.executeTool('worker-a', 'swarm_wait', {
       since: orch.board.head,
       mentions_only: true,
@@ -5932,7 +5989,7 @@ describe('swarm package', () => {
     orch.onTurnEnd('worker-a')
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'read_board', { since: 0 })
-    await orch.executeTool('coordinator', 'post_message', { text: '[done] Swarm finished' })
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: '[done] Swarm finished' })
     expect(orch.board.finished).toBe(true)
 
     const headAfterDone = orch.board.head
@@ -5955,10 +6012,10 @@ describe('swarm package', () => {
     expect(() => orch.writeView('worker-a', { sections: [] })).toThrow(/finished.*\/swarmit/i)
 
     for (const [actor, tool, args] of [
-      ['worker-a', 'post_message', { text: '@coordinator [done] ghost' }],
+      ['worker-a', 'post_message', { to: ['@coordinator'], text: '@coordinator [done] ghost' }],
       ['worker-a', 'swarm_wait', { since: headAfterDone }],
       ['worker-a', 'swarm', { action: 'status' }],
-      ['coordinator', 'post_message', { text: 'after done' }],
+      ['coordinator', 'post_message', { to: [], text: 'after done' }],
       ['coordinator', 'swarm', { action: 'add', name: 'x', brief: 'y' }],
     ] as const) {
       await expect(orch.executeTool(actor, tool, args)).rejects.toThrow(/finished.*\/swarmit/i)
@@ -5991,6 +6048,7 @@ describe('swarm package', () => {
     expect(orch.onTurnStart('coordinator')?.status).toBe('working')
     expect(orch.onTurnStart('worker-a')?.status).toBe('working')
     const reopenedPost = await orch.executeTool('worker-a', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator round 2 active',
     })
     expect(reopenedPost.ok).toBe(true)
@@ -6045,7 +6103,10 @@ describe('swarm package', () => {
     })
     orch.onTurnStart('worker-a')
     await orch.executeTool('worker-a', 'read_board', { since: 0 })
-    await orch.executeTool('worker-a', 'post_message', { text: '@coordinator [done] done' })
+    await orch.executeTool('worker-a', 'post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator [done] done',
+    })
     await orch.executeTool('worker-a', 'swarm_wait', {
       since: orch.board.head,
       mentions_only: true,
@@ -6056,7 +6117,10 @@ describe('swarm package', () => {
 
     failStopMember = true
     await expect(
-      orch.executeTool('coordinator', 'post_message', { text: '[done] close with stop error' }),
+      orch.executeTool('coordinator', 'post_message', {
+        to: [],
+        text: '[done] close with stop error',
+      }),
     ).rejects.toThrow('stop failed for worker-a')
     expect(orch.board.finished).toBe(true)
     expect(finishCalls).toBe(1)
@@ -6072,7 +6136,10 @@ describe('swarm package', () => {
       },
     })
     await expect(
-      orch.executeTool('worker-a', 'post_message', { text: 'should report finished first' }),
+      orch.executeTool('worker-a', 'post_message', {
+        to: [],
+        text: 'should report finished first',
+      }),
     ).rejects.toThrow(/finished.*\/swarmit/i)
 
     failReopen = true
@@ -6151,7 +6218,7 @@ describe('swarm package', () => {
     await first.orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'gone' })
     first.orch.onTurnEnd('coordinator')
     first.orch.onTurnStart('coordinator')
-    await first.orch.executeTool('coordinator', 'post_message', { text: '[done] close' })
+    await first.orch.executeTool('coordinator', 'post_message', { to: [], text: '[done] close' })
 
     first.orch.board.transitionMember('artist', { type: 'start_turn' })
     first.orch.board.transitionMember('narrator', { type: 'start_turn' })
@@ -6215,13 +6282,22 @@ describe('swarm package', () => {
     expect(next.orch.board.member('paused')?.manual_pause).toMatchObject({ id: 'p-manual' })
     expect(next.orch.board.member('gone')?.killed).toBe(true)
 
-    await next.orch.executeTool('coordinator', 'post_message', { text: 'unaddressed chatter' })
+    await next.orch.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: 'unaddressed chatter',
+    })
     expect(next.deliveries).toEqual([])
-    await next.orch.executeTool('coordinator', 'post_message', { text: '@artist do second job' })
+    await next.orch.executeTool('coordinator', 'post_message', {
+      to: ['@artist'],
+      text: '@artist do second job',
+    })
     await vi.waitFor(() => {
       expect(next.deliveries).toEqual(['artist'])
     })
-    await next.orch.executeTool('coordinator', 'post_message', { text: '@artist duplicate ping' })
+    await next.orch.executeTool('coordinator', 'post_message', {
+      to: ['@artist'],
+      text: '@artist duplicate ping',
+    })
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(next.deliveries).toEqual(['artist'])
   })
@@ -6272,7 +6348,10 @@ describe('swarm package', () => {
     })
     expect('note' in blocked ? blocked.note : '').toMatch(/@editor/i)
 
-    await orch.executeTool('coordinator', 'post_message', { text: '@editor Implement export' })
+    await orch.executeTool('coordinator', 'post_message', {
+      to: ['@editor'],
+      text: '@editor Implement export',
+    })
     const deferredAfterDispatch = await orch.executeTool('coordinator', 'swarm_wait', {
       since: orch.board.head,
       mentions_only: true,

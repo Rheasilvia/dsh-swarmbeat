@@ -1,2 +1,7 @@
+packages:
+  - 'types/dsh-*'
+
+resolvePeersFromWorkspaceRoot: false
+
 allowBuilds:
   esbuild: true

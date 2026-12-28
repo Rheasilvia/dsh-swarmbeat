@@ -49,6 +49,7 @@ describe('Ticket 04 post_message idempotency', () => {
       const results = await Promise.all(
         Array.from({ length: 8 }, () =>
           swarm.executeTool('coordinator', 'post_message', {
+            to: ['@alpha'],
             text: '@alpha check',
             request_id: 'same-key',
           }),
@@ -76,6 +77,7 @@ describe('Ticket 04 post_message idempotency', () => {
       })
       swarm.onTurnStart('coordinator')
       const first = await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha v1',
         request_id: 'shared-k',
       })
@@ -83,6 +85,7 @@ describe('Ticket 04 post_message idempotency', () => {
 
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha'],
           text: '@alpha v2',
           request_id: 'shared-k',
         }),
@@ -90,6 +93,7 @@ describe('Ticket 04 post_message idempotency', () => {
 
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha'],
           text: '@alpha v1',
           channel: 'main',
           request_id: 'shared-k',
@@ -97,6 +101,7 @@ describe('Ticket 04 post_message idempotency', () => {
       ).rejects.toThrow(/conflict|request_id/i)
 
       const fromAlpha = await swarm.executeTool('alpha', 'post_message', {
+        to: ['@coordinator'],
         text: '@coordinator independent',
         request_id: 'shared-k',
       })
@@ -104,9 +109,11 @@ describe('Ticket 04 post_message idempotency', () => {
       expect(fromAlpha.seq).not.toBe(first.seq)
 
       const repeatNoKey1 = await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: 'repeat',
       })
       const repeatNoKey2 = await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: 'repeat',
       })
       expect(repeatNoKey2.seq).toBeGreaterThan(repeatNoKey1.seq)
@@ -128,9 +135,13 @@ describe('Ticket 04 post_message idempotency', () => {
       workspace: 'inherit',
     })
     swarm.onTurnStart('coordinator')
-    await swarm.executeTool('coordinator', 'post_message', { text: '@alpha finish slice' })
+    await swarm.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
+      text: '@alpha finish slice',
+    })
     swarm.board.markRead('alpha', swarm.board.head)
     const done1 = await swarm.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] round 1 complete',
       request_id: 'close-r1',
     })
@@ -149,6 +160,7 @@ describe('Ticket 04 post_message idempotency', () => {
       await restarted.reopen({ model: 'mock-fast' })
       expect(restarted.board.finished).toBe(false)
       const replayed = await restarted.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] round 1 complete',
         request_id: 'close-r1',
       })
@@ -171,7 +183,7 @@ describe('Ticket 04 post_message idempotency', () => {
         workspace: 'inherit',
       })
       swarm.onTurnStart('coordinator')
-      const input = { request_id: 'warn-done', text: '[done] @author confirm' }
+      const input = { to: ['@author'], request_id: 'warn-done', text: '[done] @author confirm' }
       const first = await swarm.executeTool('coordinator', 'post_message', input)
       const retry = await swarm.executeTool('coordinator', 'post_message', input)
       expect(first.warnings?.length).toBeGreaterThan(0)

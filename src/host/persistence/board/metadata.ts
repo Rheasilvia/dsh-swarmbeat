@@ -7,6 +7,7 @@ import {
   SWARM_MONITOR_MODES,
   SWARM_PUBLIC_ROLES,
   SWARM_WAKE_MODES,
+  type BoardRecord,
   type NativeMemberRecord,
   type NativeMembersFile,
   type RuntimeMemberRecord,
@@ -14,13 +15,8 @@ import {
 } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
 import { isPlainObject, readJsonStrict } from '../core/files.ts'
-import {
-  DEFAULT_BOARD_FORMAT_POLICY,
-  detectBoardFormat,
-  type BoardFormatPolicy,
-  type BoardFormatReader,
-  type BoardMetadataLoadInput,
-} from './format.ts'
+import type { BoardFormatReader, BoardMetadataLoadInput } from './format.ts'
+import { parseBoardLogFile } from './parser.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
 const WAKE_SET = new Set<string>(SWARM_WAKE_MODES)
@@ -112,8 +108,9 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
           (n) => raw['finished'] === true && isSeq(n) && n > 0 && n <= Number(v['board_seq']),
         ),
     ) ||
-    !checkOpt(raw, ['created_at', 'swarm_id'], isStr) ||
-    !checkOpt(raw, ['format_version'], (v) => v === 1 || v === 2) ||
+    !checkOpt(raw, ['created_at', 'swarm_id', 'monitor_tick_key'], isStr) ||
+    !checkOpt(raw, ['format_version'], (v) => v === 1 || v === 2 || v === 3) ||
+    (raw['format_version'] === 3 && !isSeq(raw['legacy_through_seq'])) ||
     !checkOpt(raw, ['monitor_mode'], inSet(MONITOR_MODE_SET)) ||
     !checkOpt(raw, ['monitor_threshold_ms'], (v) => isFinNum(v) && (v as number) > 0)
   ) {
@@ -121,7 +118,7 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
   }
   const members = raw['members']
   if (!isPlainObject(members)) return null
-  const requireV2 = raw['format_version'] === 2
+  const requireV2 = raw['format_version'] === 2 || raw['format_version'] === 3
   if (!Object.values(members).every((entry) => isValidRuntimeMemberEntry(entry, requireV2))) {
     return null
   }
@@ -158,19 +155,43 @@ export function assertValidV2MemberExtensions(
     }
     const rt = runtimeMembers[name] ?? runtimeMembers[name.toLowerCase()]
     if (rt === undefined) {
-      onError('Version-2 board is missing runtime identity extension for an existing member.')
+      onError('Swarm board is missing runtime identity extension for an existing member.')
     }
     if (rt.public_role === undefined) {
-      onError('Version-2 board member is missing required public_role identity metadata.')
+      onError('Swarm board member is missing required public_role identity metadata.')
     }
     const expectedRole = rt.public_role === 'verifier' ? 'worker' : rt.public_role
     if ((rt.public_role === 'verifier') !== (rt.duty === 'verifier') || nat.role !== expectedRole) {
-      onError('Version-2 board member role and runtime identity extension disagree.')
+      onError('Swarm board member role and runtime identity extension disagree.')
     }
   }
 }
 
-function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardMetadata {
+export function assertDeliveryBoundary(
+  runtime: RuntimeStateFile,
+  records: readonly BoardRecord[],
+): void {
+  const boundary = runtime.legacy_through_seq
+  if (!isSeq(boundary) || boundary > (records.at(-1)?.seq ?? 0)) {
+    throw new BoardStorageError(
+      'invalid_schema',
+      'runtime',
+      'Invalid legacy board sequence boundary.',
+    )
+  }
+  for (const record of records) {
+    if (record.seq <= boundary || 'control' in record) continue
+    if (!('route' in record) || !isPlainObject(record.route)) {
+      throw new BoardStorageError(
+        'invalid_schema',
+        'board',
+        'Missing board post route after the legacy boundary.',
+      )
+    }
+  }
+}
+
+export function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardMetadata {
   const hasFile = (name: string) => existsSync(join(options.dir, name))
   const hasMembers = existsSync(options.membersFile)
   const hasRuntime = existsSync(options.runtimeFile)
@@ -218,35 +239,21 @@ function loadBuiltInBoardMetadata(options: BoardMetadataLoadInput): LoadedBoardM
         members: {},
       }
 
-  if (runtime.format_version === 2) {
+  if (runtime.format_version === 2 || runtime.format_version === 3) {
     assertValidV2MemberExtensions(roster.members, runtime.members, (msg) => {
       throw new BoardStorageError('corrupt_extension', 'extensions', msg)
     })
   }
 
+  if (runtime.format_version === 3) {
+    const records = options.records ?? parseBoardLogFile(join(options.dir, 'board.jsonl')).records
+    assertDeliveryBoundary(runtime, records)
+  }
   return { roster, runtime, existed, legacyVerifierNames }
 }
 
 export const DEFAULT_BOARD_FORMAT_READERS: readonly BoardFormatReader[] = [
   { version: 1, readMetadata: loadBuiltInBoardMetadata },
   { version: 2, readMetadata: loadBuiltInBoardMetadata },
+  { version: 3, readMetadata: loadBuiltInBoardMetadata },
 ]
-
-export function loadValidatedBoardMetadata(
-  options: BoardMetadataLoadInput & {
-    readonly policy?: BoardFormatPolicy
-    readonly allowInterruptedJournal?: boolean
-  },
-): LoadedBoardMetadata {
-  const policy = options.policy ?? DEFAULT_BOARD_FORMAT_POLICY
-  const detected = detectBoardFormat(options.dir, policy, {
-    ...(options.allowInterruptedJournal !== undefined
-      ? { allowInterruptedJournal: options.allowInterruptedJournal }
-      : {}),
-  })
-  const customReader = policy.readers.get(detected.version)
-  if (customReader !== undefined) {
-    return customReader.readMetadata(options)
-  }
-  return loadBuiltInBoardMetadata(options)
-}

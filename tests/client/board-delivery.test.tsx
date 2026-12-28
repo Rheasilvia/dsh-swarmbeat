@@ -68,3 +68,71 @@ it('refreshes an open receipt on a same-head snapshot and ignores an obsolete re
   rerender(board())
   expect(requests).toHaveLength(3)
 })
+
+it.each([
+  [
+    'en',
+    'Receipts',
+    'No recipients',
+    'Delivery unconfirmed. Check the session before resending.',
+    'Broadcasts leave stopped members offline.',
+  ],
+  [
+    'zh',
+    '回执',
+    '无收件人',
+    '送达情况未确认，请先核对会话再决定是否重发。',
+    '广播不会唤醒已停止的成员。',
+  ],
+] as const)(
+  'explains an empty audience, ambiguous handoff and suppressed wake in %s',
+  async (locale, label, empty, pending, broadcast) => {
+    const user = userEvent.setup()
+    const plan = SWARM_SCENARIO_FIXTURES['plan-c']
+    let noRecipients = true
+    const fetchImpl: typeof fetch = async () =>
+      Response.json({
+        seq: 1,
+        legacy: false,
+        unresolved: [],
+        warnings: [],
+        recipients: noRecipients
+          ? []
+          : [
+              {
+                recipient: 'owner',
+                status: 'unknown',
+                read_status: 'unread',
+                reason: 'admission_unconfirmed',
+              },
+              {
+                recipient: 'reviewer',
+                status: 'suppressed',
+                read_status: 'unread',
+                reason: 'broadcast',
+              },
+            ],
+      })
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...plan.snapshot, head: 1 },
+          messages: plan.messages.slice(0, 1),
+          graph: plan.graph,
+          overview: plan.overview,
+        })}
+        initialTab="board"
+        t={createClientTranslator(locale)}
+        fetchImpl={fetchImpl}
+      />,
+    )
+    const toggle = screen.getByRole('button', { name: label })
+    await user.click(toggle)
+    expect(await screen.findByText(empty)).toBeVisible()
+    await user.click(toggle)
+    noRecipients = false
+    await user.click(toggle)
+    expect(await screen.findByText(pending)).toBeVisible()
+    expect(screen.getByText(broadcast)).toBeVisible()
+  },
+)

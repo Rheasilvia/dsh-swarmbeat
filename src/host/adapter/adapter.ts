@@ -30,6 +30,7 @@ import {
 } from './members/resume.ts'
 import {
   confirmMemberStopped,
+  confirmReleasedSession,
   currentMemberTurn,
   interruptMemberTurn,
   stopDshMemberSession,
@@ -139,6 +140,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         ctx: this.#ctx,
         rootAgent: this.#root,
         provider: this.#provider,
+        workspaceAuthority: this.#rt?.workspaceAuthority,
         registry: this.#reg,
         onChildRegistered: this.#opts.onChildRegistered,
         onChildUnregistered: this.#opts.onChildUnregistered,
@@ -172,10 +174,22 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly memberTurn = (m: SwarmMemberRecord) => currentMemberTurn(this.#liveMember(m))
   readonly interruptMember: NonNullable<SwarmAgentAdapter['interruptMember']> = (m, p) =>
     interruptMemberTurn(this.#ctx, this.#liveMember, m, p)
-  readonly isMemberStopped: NonNullable<SwarmAgentAdapter['isMemberStopped']> = (m, p) =>
-    confirmMemberStopped(this.#ctx, this.#liveMember(m), p, m.dsh_session_id ?? m.conversation_id)
+  readonly isMemberStopped: NonNullable<SwarmAgentAdapter['isMemberStopped']> = (m, p) => {
+    const session = m.dsh_session_id ?? m.conversation_id
+    if (!m.killed) return confirmMemberStopped(this.#ctx, this.#liveMember(m), p, session)
+    return (
+      !this.#disposed &&
+      !this.#attaching.has(m.name) &&
+      !this.#stopping.has(m.name) &&
+      confirmReleasedSession(this.#ctx, session)
+    )
+  }
 
-  async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
+  async deliverTurn(
+    member: SwarmMemberRecord,
+    delivery: SwarmTurnDelivery,
+    refresh?: () => SwarmTurnDelivery | null,
+  ): Promise<void> {
     if (this.#disposed) {
       throw new Error(
         delivery.kind === 'assignment'
@@ -194,14 +208,16 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
           : `cannot wake unavailable member @${member.name}`,
       )
     }
-    if (this.#disposed || member.manual_pause || member.killed || member.finished)
+    const current = refresh ? refresh() : delivery
+    if (current === null) return
+    if (this.#disposed || member.manual_pause || member.killed || member.finished || member.retired)
       throw new Error('Member unavailable for delivery')
     agent.followup(
-      makeBoardWakeMessage(delivery.text, {
-        summary: summarizeDelivery(delivery),
-        reason: delivery.reason,
-        seqs: delivery.seqs,
-        ...(delivery.deliveryId !== undefined ? { deliveryId: delivery.deliveryId } : {}),
+      makeBoardWakeMessage(current.text, {
+        summary: summarizeDelivery(current),
+        reason: current.reason,
+        seqs: current.seqs,
+        ...(current.deliveryId !== undefined ? { deliveryId: current.deliveryId } : {}),
       }),
     )
   }
@@ -279,14 +295,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   resolveModelInfo(provider: string, model: string) {
     return resolveDshModelInfo(this.#ctx, provider, model)
-  }
-
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
-    if (!this.#disposed) this.#reg.startMonitorTimer(name, intervalMs, onTick)
-  }
-
-  stopMonitorTimer(name: string): void {
-    this.#reg.stopMonitorTimer(name)
   }
 
   onBoardToolsUnlocked(member: SwarmMemberRecord): void {

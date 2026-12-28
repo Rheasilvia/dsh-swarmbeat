@@ -877,9 +877,14 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
         reason: 'art verified',
       })
 
-      const dropPost = await swarm.board.append({ agent: 'author', text: 'sole post evidence' })
+      const dropPost = await swarm.board.append({
+        agent: 'author',
+        to: [],
+        text: 'sole post evidence',
+      })
       const keepPost = await swarm.board.append({
         agent: 'author',
+        to: [],
         text: 'unrelated post evidence',
       })
       const postSub = (await callTask(swarm, 'author', 'submit', {
@@ -1008,6 +1013,7 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
 
       const proofPost = await swarm.board.append({
         agent: 'author',
+        to: [],
         text: 'durable verification transcript',
       })
       const subWithDurable = (await callTask(swarm, 'author', 'submit', {
@@ -1080,8 +1086,8 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
         review_policy: 'independent',
       })
 
-      const p1 = await swarm.board.append({ agent: 'author', text: 'evidence 1' })
-      const p2 = await swarm.board.append({ agent: 'author', text: 'evidence 2' })
+      const p1 = await swarm.board.append({ agent: 'author', to: [], text: 'evidence 1' })
+      const p2 = await swarm.board.append({ agent: 'author', to: [], text: 'evidence 2' })
       const sub = (await callTask(swarm, 'author', 'submit', {
         task_id: 't1',
         evidence: [{ seq: p1.seq }],

@@ -13,7 +13,7 @@ export async function verifyRolesAndVerdicts(
   output: string,
   report: Record<string, unknown>,
 ) {
-  const { activate, bar, board, button, tab, text } = view(page)
+  const { activate, bar, board, button, tab, text, idleComposer } = view(page)
   const marker = join(workspace, 'check-role.txt')
   const sample = join(workspace, 'verdict-sample.md')
   writeFileSync(marker, 'review-fixture-only')
@@ -118,7 +118,10 @@ export async function verifyRolesAndVerdicts(
     review_policy: 'independent',
   })
 
-  lead.call('post_message', { text: '@defaults Stage verdict-sample.md for review.' })
+  lead.call('post_message', {
+    to: ['@defaults'],
+    text: '@defaults Stage verdict-sample.md for review.',
+  })
   const stageTurn = await provider.next('defaults')
   lead = await provider.next('coordinator')
   stageTurn.call('stage_artifact', { path: 'verdict-sample.md', title: 'Sample' })
@@ -548,7 +551,7 @@ export async function verifyRolesAndVerdicts(
   })
   reviewer = await provider.next('api-reviewer', true)
   assert.match(reviewer.result, /submission_id.*assign.*worker/i)
-  lead.call('post_message', { text: '[done] Premature closure' })
+  lead.call('post_message', { to: [], text: '[done] Premature closure' })
   lead = await provider.next('coordinator', true)
   for (const taskId of ['task-rv', 'task-r3-ev', 'task-orphan'])
     assert(lead.result.includes(taskId))
@@ -609,7 +612,10 @@ export async function verifyRolesAndVerdicts(
   }
   author.call('read_board', { since: 0, limit: 100 })
   author = await provider.next('defaults')
-  lead.call('post_message', { text: '@defaults Review amended instructions before waiting.' })
+  lead.call('post_message', {
+    to: ['@defaults'],
+    text: '@defaults Review amended instructions before waiting.',
+  })
   lead = await provider.next('coordinator')
   const targeted = (JSON.parse(lead.result) as { seq: number }).seq
   author.say('Preparing to stop.')
@@ -640,7 +646,7 @@ export async function verifyRolesAndVerdicts(
     )
   }
   await checkReceipt(targeted)
-  lead.call('post_message', { text: '@defaults Check the final totals now.' })
+  lead.call('post_message', { to: ['@defaults'], text: '@defaults Check the final totals now.' })
   lead = await provider.next('coordinator')
   const filtered = (JSON.parse(lead.result) as { seq: number }).seq
   author.call('read_board', { channel: 'main', since: targeted })
@@ -654,6 +660,31 @@ export async function verifyRolesAndVerdicts(
     fullGuardRead: targeted,
     filteredRead: filtered,
   }
+
+  const observer = 'audit-watch'
+  const brief = 'Observe the review handoff.'
+  provider.registerPrompt(observer, brief)
+  lead.call('swarm', { action: 'add', name: observer, role: 'monitor', brief })
+  lead = await provider.next('coordinator')
+  let monitor = await provider.next(observer)
+  const advertised = monitor.tools.includes('cua_run_code')
+  for (const name of ['write', 'edit', 'bash', 'pwsh', 'stage_artifact']) {
+    assert(!monitor.tools.includes(name), 'Unexpected Monitor tool ' + name)
+  }
+  if (advertised) {
+    monitor.call('cua_run_code', {
+      code: '1 + 1',
+      description: 'Check the Monitor execution guard',
+    })
+    monitor = await provider.next(observer, true)
+    assert.match(monitor.result, /SwarmBeat duty restriction: tool "cua_run_code" is denied/)
+  }
+  monitor.call('read_board', { since: 0, limit: 100 })
+  monitor = await provider.next(observer)
+  const { head } = JSON.parse(monitor.result) as { head: number }
+  assert(head > filtered)
+  monitor.call('swarm_wait', { since: head, mentions_only: false })
+  report['monitorProbe'] = { cuaRunCode: advertised ? 'denied' : 'absent', readThrough: head }
 
   lead.interruptMeter()
   const deadline = Date.now() + 10000
@@ -671,7 +702,10 @@ export async function verifyRolesAndVerdicts(
   author = await provider.next('defaults')
   assert.match(author.result, /coordinator failed its turn.*Meter interrupted/i)
   provider.idle()
-  author.call('post_message', { text: '@coordinator [done] Role verdict checks done.' })
+  author.call('post_message', {
+    to: ['@coordinator'],
+    text: '@coordinator [done] Role verdict checks done.',
+  })
   ;(await provider.next('defaults')).say('Role checks finished.')
   reviewer.call('read_board', { since: 0, limit: 100 })
   reviewer = await provider.next('api-reviewer')
@@ -688,11 +722,12 @@ export async function verifyRolesAndVerdicts(
     resumedBy: 'defaults',
     recovered: true,
   }
-  lead.call('post_message', { text: '[done] Role and verdict verification complete.' })
+  lead.call('post_message', { to: [], text: '[done] Role and verdict verification complete.' })
   const closed = await provider.next('coordinator')
   assert.match(closed.result, /"ok":true/)
   closed.say('Role and verdict verification complete.')
   await text('Role and verdict verification complete.').first().waitFor()
   await bar.waitFor({ state: 'hidden' })
+  await idleComposer.waitFor()
   provider.idle()
 }

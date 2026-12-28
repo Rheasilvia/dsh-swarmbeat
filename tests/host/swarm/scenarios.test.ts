@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseSwarmOverviewView } from '@shared'
+import { createGitRepoDir, runCleanGit } from './scripted/git.ts'
 import {
   buildDefaultScenarioSpec,
   buildForkScenarioSpec,
@@ -36,7 +37,7 @@ describe('swarm scripted scenarios', () => {
   })
 
   it('runs the default multi-worker + narrator + verifier scenario to [done]', async () => {
-    const root = createTempDir()
+    const root = createGitRepoDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-default')
     const result = await runScriptedScenario({
@@ -47,6 +48,7 @@ describe('swarm scripted scenarios', () => {
     })
 
     expect(result.finished).toBe(true)
+    expect(runCleanGit(['worktree', 'list', '--porcelain'], root)).toMatch(/\ndetached\n/)
     expect(lastTextOf(result.messages, 'api')).toContain('[done]')
     expect(lastTextOf(result.messages, 'web')).toContain('[done]')
     expect(lastTextOf(result.messages, 'verifier')).toContain('[done]')
@@ -195,9 +197,11 @@ describe('swarm scripted scenarios', () => {
       (m) => m.agent === 'monitor' && m.text.includes('[stall]'),
     )
     expect(stallAlerts).toHaveLength(1)
-    expect(
-      result.messages.some((m) => m.agent === 'coordinator' && m.text.includes('@stuck [nudge]')),
-    ).toBe(true)
+    const nudge = result.messages.find(
+      (m) => m.agent === 'coordinator' && m.text.includes('@stuck [nudge]'),
+    )
+    expect(nudge?.route?.selectors).toEqual(['@stuck'])
+    expect(nudge?.route?.targets.map((t) => t.member)).toEqual(['stuck'])
     expect(lastTextOf(result.messages, 'stuck')).toContain('[done]')
   })
 })

@@ -46,25 +46,22 @@ export function restrictBuiltinTools(
   if (typeof agent.ctx.tools.guard !== 'function') return [release]
   try {
     const blocked = new Set(extraDenied)
-    const guardDispose = agent.ctx.tools.guard((execution: unknown) => {
-      if (typeof execution !== 'object' || execution === null) return undefined
-      const rec = execution as {
-        readonly tool?: unknown
-        readonly name?: unknown
+    const guardDispose = agent.ctx.tools.guard(
+      (execution: {
+        readonly name?: string
+        readonly tool?: string
         readonly arguments?: unknown
-      }
-      const toolName =
-        typeof rec.tool === 'string'
-          ? rec.tool
-          : typeof rec.name === 'string'
-            ? rec.name
-            : undefined
-      if (toolName !== undefined && blocked.has(toolName)) {
-        return `SwarmBeat duty restriction: tool "${toolName}" is denied for this member.`
-      }
-      return hasVerifier() ? reviewCommandError(toolName, rec.arguments, verifier) : undefined
-    })
-    return typeof guardDispose === 'function' ? [release, guardDispose] : [release]
+      }) => {
+        const toolName = execution.name ?? execution.tool
+        if (toolName && blocked.has(toolName)) {
+          return `SwarmBeat duty restriction: tool "${toolName}" is denied for this member.`
+        }
+        return hasVerifier()
+          ? reviewCommandError(toolName, execution.arguments, verifier)
+          : undefined
+      },
+    )
+    return [release, guardDispose]
   } catch (error) {
     release()
     throw error

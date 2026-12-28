@@ -18,6 +18,7 @@ import { executeStageArtifact } from '../stage/action.ts'
 import { executeBoardPost, executeReadBoard } from './actions.ts'
 import {
   executeTaskAction,
+  type SwarmTaskArgs,
   SwarmTaskArgsSchema,
   SwarmTaskToolArgsSchema,
   SwarmThreadToolArgsSchema,
@@ -32,6 +33,23 @@ import type {
   SwarmWaitToolOutcome,
 } from './outcomes.ts'
 import { executeSwarmWait } from '../turns.ts'
+
+export async function runTaskCommand(
+  ctx: CommandContext,
+  actor: SwarmMemberRecord,
+  input: SwarmTaskArgs,
+) {
+  const isRetiring = (name: string) => ctx.retireCoordinator.isRetiring(name)
+  const version = ctx.board.tasks.version
+  const res = await executeTaskAction(
+    { board: ctx.board, emitStateChanged: ctx.emitStateChanged, isRetiring },
+    actor,
+    input,
+  )
+  if (version !== ctx.board.tasks.version) ctx.stallController.recordProgress()
+  const next = res.task && reviewAction(ctx.board, res.task, isRetiring)
+  return next ? { ...res, next_action: next } : res
+}
 
 export function buildBoardToolCommands(helpers: {
   readonly defineOpenBoardCommand: <TArgs, TResult extends { readonly ok: true }>(spec: {
@@ -61,25 +79,14 @@ export function buildBoardToolCommands(helpers: {
   readonly [K in Exclude<SwarmToolName, 'swarm'>]: AnyCommandSpec<SwarmToolOutcome<K>>
 } {
   const { defineOpenBoardCommand, defineDirectCommand } = helpers
-  const runTaskOp = async (
+  const runTaskOp = (
     ctx: CommandContext,
     actor: SwarmMemberRecord,
     taskOp: string,
     rest: Readonly<Record<string, unknown>>,
   ) => {
     const parsed = parseCommandArgs(SwarmTaskArgsSchema, { ...rest, task_op: taskOp })
-    const res = await executeTaskAction(
-      {
-        board: ctx.board,
-        emitStateChanged: ctx.emitStateChanged,
-        isRetiring: (n: string) => ctx.retireCoordinator.isRetiring(n),
-      },
-      actor,
-      parsed,
-    )
-    if (taskOp !== 'list' && taskOp !== 'get') ctx.stallController.recordProgress()
-    const next = res.task && reviewAction(ctx.board, res.task)
-    return next ? { ...res, next_action: next } : res
+    return runTaskCommand(ctx, actor, parsed)
   }
 
   return {
@@ -116,11 +123,7 @@ export function buildBoardToolCommands(helpers: {
           )
         }
       },
-      execute: (ctx, actor, input) => {
-        if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null)
-          throw new Error('channels are disabled: post_message does not accept channel')
-        return executeBoardPost(ctx, actor, input)
-      },
+      execute: executeBoardPost,
     }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,
 
     read_board: defineOpenBoardCommand({

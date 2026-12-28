@@ -6,7 +6,7 @@ import { NATIVE_MEMBER_KEYS, SWARM_MEMBER_ROLES } from '@shared'
 import { Board, isBoardStorageError } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@host/providers'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
@@ -133,6 +133,34 @@ function makeFakeComposerAgent(options: {
   return { agent, ctx, registeredTools, deniedSets, guards, sections, writableRoots, sessionEvents }
 }
 
+function makeComposer(
+  ctx: Context,
+  registry: DshSessionRegistry,
+  provider = createDsh03RuntimeProvider(),
+) {
+  return new DshAgentComposer({
+    ctx,
+    provider,
+    registry,
+    requireRuntime: () => ({
+      channelsEnabled: true,
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: 'test', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnEnd: () => undefined,
+      onAssistantText: () => undefined,
+      onUserInput: () => undefined,
+      onMentionsAdmitted: () => undefined,
+      onPreStep: () => null,
+      onTurnStopping: () => Promise.resolve(),
+      onTurnError: () => Promise.resolve(),
+      onTurnAborted: () => undefined,
+      executeTool: () => Promise.resolve({ ok: true } as never),
+    }),
+  })
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
@@ -171,7 +199,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
         members: Record<string, Record<string, unknown>>
       }
 
-      expect(rawRuntime.format_version).toBe(2)
+      expect(rawRuntime.format_version).toBe(3)
 
       for (const [name, entry] of Object.entries(rawMembers.members)) {
         expect(Object.keys(entry).sort(), `${name} keys`).toEqual([...NATIVE_MEMBER_KEYS].sort())
@@ -356,7 +384,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       ).rejects.toThrow()
 
       await expect(
-        swarm.executeTool('progress-reporter', 'post_message', { text: 'hello' }),
+        swarm.executeTool('progress-reporter', 'post_message', { to: [], text: 'hello' }),
       ).rejects.toThrow(/narrator|read-only/i)
       await expect(
         swarm.executeTool('progress-reporter', 'stage_artifact', { path: 'README.md' }),
@@ -535,27 +563,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       hasSandboxPolicy: true,
     })
     const verifiedRegistry = new DshSessionRegistry()
-    const verifiedComposer = new DshAgentComposer({
-      ctx: verifiedFake.ctx,
-      provider: createDsh03RuntimeProvider(),
-      registry: verifiedRegistry,
-      requireRuntime: () => ({
-        channelsEnabled: true,
-        resolveMember: () => null,
-        assembleMemberPrompt: () => ({ fullText: 'test', sections: [] }),
-        recordLastTurnEnd: () => undefined,
-        onTurnStart: () => undefined,
-        onTurnEnd: () => undefined,
-        onAssistantText: () => undefined,
-        onUserInput: () => undefined,
-        onMentionsAdmitted: () => undefined,
-        onPreStep: () => null,
-        onTurnStopping: () => Promise.resolve(),
-        onTurnError: () => Promise.resolve(),
-        onTurnAborted: () => undefined,
-        executeTool: () => Promise.resolve({ ok: true } as never),
-      }),
-    })
+    const verifiedComposer = makeComposer(verifiedFake.ctx, verifiedRegistry)
     const lead = makeFakeComposerAgent({ id: 'lead', cwd: root })
     const author = makeFakeComposerAgent({ id: 'author', cwd: root })
     verifiedComposer.applyCoordinatorRestriction(lead.agent)
@@ -640,27 +648,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       hasSandboxPolicy: false,
     })
     const unverifiedRegistry = new DshSessionRegistry()
-    const unverifiedComposer = new DshAgentComposer({
-      ctx: unverifiedFake.ctx,
-      provider: createDsh03RuntimeProvider(),
-      registry: unverifiedRegistry,
-      requireRuntime: () => ({
-        channelsEnabled: true,
-        resolveMember: () => null,
-        assembleMemberPrompt: () => ({ fullText: 'test', sections: [] }),
-        recordLastTurnEnd: () => undefined,
-        onTurnStart: () => undefined,
-        onTurnEnd: () => undefined,
-        onAssistantText: () => undefined,
-        onUserInput: () => undefined,
-        onMentionsAdmitted: () => undefined,
-        onPreStep: () => null,
-        onTurnStopping: () => Promise.resolve(),
-        onTurnError: () => Promise.resolve(),
-        onTurnAborted: () => undefined,
-        executeTool: () => Promise.resolve({ ok: true } as never),
-      }),
-    })
+    const unverifiedComposer = makeComposer(unverifiedFake.ctx, unverifiedRegistry)
     await unverifiedComposer.composeMember(unverifiedFake.agent, {
       memberName: 'api-reviewer',
       role: 'worker',
@@ -685,27 +673,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
         hasSandboxPolicy: true,
       })
       const obsRegistry = new DshSessionRegistry()
-      const obsComposer = new DshAgentComposer({
-        ctx: obsFake.ctx,
-        provider: createDsh03RuntimeProvider(),
-        registry: obsRegistry,
-        requireRuntime: () => ({
-          channelsEnabled: true,
-          resolveMember: () => null,
-          assembleMemberPrompt: () => ({ fullText: 'test', sections: [] }),
-          recordLastTurnEnd: () => undefined,
-          onTurnStart: () => undefined,
-          onTurnEnd: () => undefined,
-          onAssistantText: () => undefined,
-          onUserInput: () => undefined,
-          onMentionsAdmitted: () => undefined,
-          onPreStep: () => null,
-          onTurnStopping: () => Promise.resolve(),
-          onTurnError: () => Promise.resolve(),
-          onTurnAborted: () => undefined,
-          executeTool: () => Promise.resolve({ ok: true } as never),
-        }),
-      })
+      const obsComposer = makeComposer(obsFake.ctx, obsRegistry)
       await obsComposer.composeMember(obsFake.agent, {
         memberName: spec.memberName,
         role: spec.role,
@@ -726,6 +694,51 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     }
   })
 
+  describe.each([
+    ['0.3', createDsh03RuntimeProvider],
+    ['0.4', createDsh04RuntimeProvider],
+  ] as const)('Monitor tool boundary on DSH %s', (_version, createProvider) => {
+    function observer() {
+      const cwd = mkdtempSync(join(tmpdir(), 'swarmbeat-observer-'))
+      tempDirs.push(cwd)
+      const fake = makeFakeComposerAgent({ id: 'watch', cwd })
+      const registry = new DshSessionRegistry()
+      const composer = makeComposer(fake.ctx, registry, createProvider())
+      const compose = () =>
+        composer.composeMember(fake.agent, {
+          memberName: 'watch',
+          role: 'monitor',
+          baseSystemPrompt: 'monitor prompt',
+          workspace: { kind: 'inherit', path: cwd, owned: false },
+        })
+      return { ...fake, registry, compose }
+    }
+
+    it('denies both CUA entry points by execution name and releases the guard on disposal', async () => {
+      const { compose, deniedSets, guards, registry } = observer()
+      await compose()
+      await compose()
+      expect(guards).toHaveLength(1)
+      for (const name of ['cua_run_code', 'cua']) {
+        expect(deniedSets.flat()).toContain(name)
+        expect(guards[0]?.({ name, arguments: {} })).toContain(`tool "${name}" is denied`)
+        expect(guards[0]?.({ name, tool: 'read_board' })).toContain(`tool "${name}" is denied`)
+      }
+      for (const name of ['read_board', 'swarm_wait', 'post_message', 'run_code'])
+        expect(guards[0]?.({ name })).toBeUndefined()
+      registry.disposeMemberDisposers('watch')
+      expect(guards).toHaveLength(0)
+    })
+
+    it('refuses to compose a Monitor without a dispatch guard before exposing member tools', async () => {
+      const { ctx, compose, registeredTools, sections } = observer()
+      Reflect.deleteProperty(ctx.tools, 'guard')
+      await expect(compose()).rejects.toThrow(/Monitor.*tools\.guard/)
+      expect(registeredTools).toHaveLength(0)
+      expect(sections).toHaveLength(0)
+    })
+  })
+
   it('does not count a solo Verifier as a delegated task worker for [done]', async () => {
     const { swarm } = makeHarness()
     try {
@@ -738,7 +751,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       swarm.onTurnStart('coordinator')
       swarm.board.markRead('api-reviewer', swarm.board.head)
       await expect(
-        swarm.executeTool('coordinator', 'post_message', { text: '[done] finished' }),
+        swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] finished' }),
       ).rejects.toThrow(/task worker|delegate|verifier/i)
     } finally {
       swarm.close()

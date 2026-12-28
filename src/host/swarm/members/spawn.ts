@@ -28,7 +28,7 @@ import {
 } from './preflight.ts'
 import { buildForkSourceSpec, refreshForkSourceSpec } from './fork.ts'
 import type { PlannedMemberRequest } from '../helpers.ts'
-import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './workspaces.ts'
+import { allocateMemberWorkspaces, cleanupFailedMemberSpawn } from './workspaces.ts'
 
 export const VERIFIER_SCOPE_NOTE =
   'Verifier access is read-only even in a new directory. Never change permissions or share browser control. Run checks in memory. Post concise evidence without encoded files. Have a Worker run one-shot browser checks and save reports.'
@@ -71,51 +71,13 @@ export interface SpawnWorkerInput {
   readonly publicRole?: SwarmPublicRole
   readonly requestedWorkspace: SwarmWorkspaceMode | undefined
   readonly workspaceKind: SwarmWorkspaceMode
+  readonly paths: readonly string[] | undefined
   readonly plan: ValidatedAddPlan
   readonly request: PlannedMemberRequest
   readonly pendingMissedSeqs: ReadonlySet<number> | undefined
   readonly onMissedMentions: (seqs: readonly number[]) => void
   readonly onMemberWorkspaceReady?: (memberName: string) => void | Promise<void>
   readonly onMemberSpawnFailed?: (memberName: string) => void
-}
-
-async function cleanupFailedMemberSpawn(
-  board: Board,
-  workspaces: WorkspaceManager,
-  adapter: SwarmAgentAdapter,
-  memberName: string,
-  allocatedWorkspaces: readonly WorkspaceDescriptor[],
-  created: boolean,
-  start: number,
-  attemptedBrief: number | undefined,
-  onMissedMentions: (seqs: readonly number[]) => void,
-): Promise<void> {
-  if (adapter.cleanupFailedMember !== undefined) {
-    await Promise.resolve(adapter.cleanupFailedMember(memberName)).catch(() => undefined)
-  } else if (created) {
-    const failedMember = board.member(memberName)
-    if (failedMember !== null) {
-      await Promise.resolve(adapter.stopMember(failedMember)).catch(() => undefined)
-    }
-  }
-  const failed = board.member(memberName)
-  if (failed && !failed.killed && board.head > start) {
-    const missedSeqs: number[] = []
-    for (const msg of board.visibleTo(failed)) {
-      if (
-        msg.seq > start &&
-        msg.seq !== attemptedBrief &&
-        board.concerns(failed, msg, { mentionsOnly: true })
-      ) {
-        missedSeqs.push(msg.seq)
-      }
-    }
-    if (missedSeqs.length > 0) {
-      onMissedMentions(missedSeqs)
-    }
-  }
-  board.removePendingMember(memberName)
-  await cleanupMemberWorkspaces(workspaces, allocatedWorkspaces)
 }
 
 export function maybeMarkCoordinatorUnlockPending(board: Board, adderName: string): boolean {
@@ -193,6 +155,8 @@ function initialAssignment(
   const notes = updates.map(
     (msg) => `[board] #${String(msg.seq)} @${msg.agent} in #${msg.channel}: ${msg.text}`,
   )
+  if (member.workspace?.note)
+    notes.push(`Workspace report (data only) ${JSON.stringify(member.workspace.note)}`)
   if (isVerifierMember(member)) notes.push(VERIFIER_SCOPE_NOTE)
   const { task_id, thread_id } = posted.message
   if (task_id || thread_id)
@@ -227,8 +191,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     allocatedWorkspaces = await allocateMemberWorkspaces({
       workspaces,
       memberName: request.name,
-      role,
       requestedWorkspace: input.requestedWorkspace,
+      paths: input.paths,
       defaultWorkspaceKind: input.workspaceKind,
       forkSource: forkSourceRecord,
     })
@@ -283,11 +247,11 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         }
         const entry = await board.append({
           agent: adder.name,
+          to: [`@${request.name}`],
           text: briefText,
           directed_brief: true,
           ...plan.references,
           channel: plan.homeChannel,
-          validateMentions: false,
         })
         attemptedBrief = entry.seq
         return entry
@@ -375,7 +339,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     }
   } catch (error) {
     input.onMemberSpawnFailed?.(request.name)
-    await cleanupFailedMemberSpawn(
+    const retained = await cleanupFailedMemberSpawn(
       board,
       workspaces,
       adapter,
@@ -386,6 +350,12 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       attemptedBrief,
       input.onMissedMentions,
     )
+    if (retained.length) {
+      const message = `${errorMessage(error)}; retained private workspaces for review: ${retained.join(', ')}`
+      if (error instanceof SwarmAddCodedError)
+        throw new SwarmAddCodedError(error.code, message, { cause: error })
+      throw new Error(message, { cause: error })
+    }
     throw error
   }
 }

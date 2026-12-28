@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
 import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../environment.ts'
-import { listen } from '../web/provider.ts'
+import { assertPostFinishIsolation, listen } from '../web/provider.ts'
 import { handlePreviewNotice, history, review, startReview, view } from '../web/scenario.ts'
 import type { AnchorTarget, CheckRecord } from './types.ts'
 
@@ -215,11 +215,7 @@ export async function runWebUpgradeCheck(options: {
     assert(entriesAfter[8]?.text.includes('[reopened]'))
     assert.equal(entriesAfter.at(-1)?.seq, 14)
 
-    assert.deepEqual(
-      provider.blocked.map((item) => item.phase),
-      ['live', 'restart'],
-    )
-    assert(provider.blocked.every((item) => item.guidance && !item.unavailable))
+    assertPostFinishIsolation(provider.blocked)
 
     return {
       id: 'upgrade.inplace-03-to-04.web',

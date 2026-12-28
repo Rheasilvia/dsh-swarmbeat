@@ -29,6 +29,9 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
     worktree: bool.optional(),
     note: str.optional(),
     forked_from: str.optional(),
+    id: nonEmpty.optional(),
+    source_id: nonEmpty.optional(),
+    baseline_id: nonEmpty.optional(),
   })
   .transform((value) => omitUndefined<WorkspaceDescriptor>(value))
 
@@ -61,6 +64,8 @@ export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   dedupeKey: nonEmpty,
   member: nonEmpty,
   workspaceMode: z.enum(SWARM_WORKSPACE_MODES),
+  workspaceId: nonEmpty.optional(),
+  workspaceIdentity: nonEmpty.optional(),
   target: nonEmpty,
   title: nonEmpty,
   kind: StageArtifactKindSchema,

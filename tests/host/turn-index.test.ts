@@ -282,6 +282,7 @@ describe('SwarmBeat-owned Turn Index', () => {
     })
     await orchestrator.board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: '@alpha start slice 1',
       kind: 'brief',
     })
@@ -294,7 +295,11 @@ describe('SwarmBeat-owned Turn Index', () => {
       lastTurn: 1,
     })
     orchestrator.onTurnEnd('coordinator', 1)
-    await orchestrator.board.append({ agent: 'alpha', text: '@coordinator done with slice 1' })
+    await orchestrator.board.append({
+      agent: 'alpha',
+      to: ['@coordinator'],
+      text: '@coordinator done with slice 1',
+    })
 
     boundaries.set(rootAgent.session, {
       openTurnStartSeq: 9 as SessionSeq,
@@ -303,7 +308,10 @@ describe('SwarmBeat-owned Turn Index', () => {
       lastTurn: 2,
     })
     orchestrator.onTurnStart('coordinator')
-    await orchestrator.executeTool('coordinator', 'post_message', { text: '[done] round 1' })
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] round 1',
+    })
 
     boundaries.set(rootAgent.session, {
       openTurnStartSeq: null,
@@ -444,7 +452,7 @@ describe('SwarmBeat-owned Turn Index', () => {
       lastTurn: 1,
     })
     futureOrch.onTurnStart('coordinator')
-    await futureOrch.board.append({ agent: 'coordinator', text: 'still collaborating' })
+    await futureOrch.board.append({ agent: 'coordinator', to: [], text: 'still collaborating' })
 
     const futureReadRes = await futureRoutes
       .get('/api/agy-swarm/turns')!

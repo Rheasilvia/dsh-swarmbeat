@@ -1,9 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
 import { z } from 'zod'
 import type { Board } from '@host/board'
-import { cleanGitEnv } from '@host/workspace'
+import { assessHandoff, type WorkspaceLocation } from '@host/workspace'
 import {
   deriveMemberState,
   isCoordinatorMember,
@@ -34,84 +31,6 @@ export interface SwarmRetireToolOutcome {
   readonly open_board: string
 }
 
-function hasUnmergedCopyDiff(
-  wsPath: string,
-  rootPath: string,
-  skipNames: ReadonlySet<string>,
-): boolean {
-  const stack: string[] = ['']
-  while (stack.length > 0) {
-    const rel = stack.pop()!
-    const current = rel.length > 0 ? join(wsPath, rel) : wsPath
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (skipNames.has(entry.name)) continue
-      const nextRel = rel.length > 0 ? join(rel, entry.name) : entry.name
-      const wsEntry = join(wsPath, nextRel)
-      const rootEntry = join(rootPath, nextRel)
-      if (entry.isDirectory()) {
-        if (!existsSync(rootEntry)) return true
-        stack.push(nextRel)
-      } else if (entry.isFile()) {
-        if (!existsSync(rootEntry)) return true
-        if (!readFileSync(wsEntry).equals(readFileSync(rootEntry))) return true
-      }
-    }
-  }
-  return false
-}
-
-function hasDirtyOwnedWorkspace(member: SwarmMemberRecord, board: Board): string | null {
-  const skipNames = new Set(['.git', 'node_modules', '.agy-swarm', basename(board.dir)])
-  for (const ws of memberWorkspacesOf(member)) {
-    if (!ws.owned || ws.kind === 'inherit' || !existsSync(ws.path)) continue
-    const dirtyMsg = (detail: string, action = 'hand off or merge') =>
-      `member @${member.name} has ${detail} in owned ${ws.kind} workspace (${ws.path}); ${action} before retiring`
-    if (existsSync(join(ws.path, '.git'))) {
-      const env = cleanGitEnv()
-      const gitOut = (...args: string[]) =>
-        execFileSync('git', args, {
-          cwd: ws.path,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-      try {
-        if (gitOut('status', '--porcelain').length > 0) {
-          return dirtyMsg('uncommitted or unmerged changes')
-        }
-        if (gitOut('stash', 'list').length > 0) {
-          return dirtyMsg('stashed changes')
-        }
-        const wsHead = gitOut('rev-parse', 'HEAD')
-        const hasUnmerged =
-          board.workspaceRoot.length > 0 && existsSync(join(board.workspaceRoot, '.git'))
-            ? spawnSync('git', ['merge-base', '--is-ancestor', wsHead, 'HEAD'], {
-                cwd: board.workspaceRoot,
-                env,
-                stdio: 'ignore',
-              }).status !== 0
-            : (() => {
-                const ahead = spawnSync('git', ['rev-list', '--count', '@{u}..HEAD'], {
-                  cwd: ws.path,
-                  env,
-                  encoding: 'utf8',
-                })
-                return ahead.status !== 0 || Number(ahead.stdout.trim()) > 0
-              })()
-        if (hasUnmerged) return dirtyMsg('unmerged local commits', 'merge or hand off')
-      } catch {
-        return `cannot confirm owned workspace ${ws.path} for @${member.name} is clean before retiring`
-      }
-    } else if (
-      board.workspaceRoot.length > 0 &&
-      hasUnmergedCopyDiff(ws.path, board.workspaceRoot, skipNames)
-    ) {
-      return dirtyMsg('uncommitted or unmerged changes')
-    }
-  }
-  return null
-}
-
 export class MemberRetireCoordinator {
   readonly #busy = new Set<string>()
 
@@ -122,9 +41,10 @@ export class MemberRetireCoordinator {
   async execute(
     deps: {
       readonly board: Board
+      readonly workspaces: WorkspaceLocation
       readonly adapter: SwarmAgentAdapter
       readonly isClosed: () => boolean
-      readonly stopMonitorTimer: (name: string) => void
+      readonly onMemberRemoved: (name: string) => void
       readonly onRetired: () => void
     },
     actor: SwarmMemberRecord,
@@ -174,19 +94,36 @@ export class MemberRetireCoordinator {
           `member @${target.name} is manually paused (${target.manual_pause.state}); resolve pause before retiring`,
         )
       }
-      if (deps.adapter.isMemberStopped !== undefined) {
-        const stopped = await deps.adapter.isMemberStopped(target)
-        if (!stopped) {
+      const session = target.dsh_session_id ?? target.conversation_id
+      const workspaces = memberWorkspacesOf(target)
+      const owned = workspaces.filter((ws) => ws.kind !== 'inherit')
+      const confirmStopped = async () => {
+        if (deps.adapter.isMemberStopped === undefined && owned.length === 0) return
+        if (!(await deps.adapter.isMemberStopped?.(target))) {
           throw new Error(
-            `cannot confirm member @${target.name} is stopped; seat and files were preserved`,
+            `cannot confirm member @${target.name} is stopped; seat and workspace files were preserved`,
           )
         }
       }
+      await confirmStopped()
+      const proofs = []
+      for (const ws of owned) {
+        proofs.push(await assessHandoff(deps.workspaces, ws))
+      }
+      if (proofs.length) await confirmStopped()
+      for (const recheck of proofs) await recheck()
       if (deps.isClosed() || deps.board.finished) {
         throw new Error('cannot retire members on a closed or finished swarm')
       }
       const latest = deps.board.member(target.name)
-      if (latest === null || latest.killed || latest.retired === true) {
+      if (
+        latest === null ||
+        latest.killed ||
+        latest.retired === true ||
+        (latest.dsh_session_id ?? latest.conversation_id) !== session ||
+        memberWorkspacesOf(latest).length !== workspaces.length ||
+        workspaces.some((ws, index) => memberWorkspacesOf(latest)[index] !== ws)
+      ) {
         throw new Error(`member @${target.name} state changed during retirement`)
       }
       if (deriveMemberState(latest) === 'working' || latest.manual_pause) {
@@ -203,18 +140,14 @@ export class MemberRetireCoordinator {
           `member @${target.name} still has pending independent reviews: ${obligations.pendingReviews.join(', ')}`,
         )
       }
-      const dirtyWorkspaceError = hasDirtyOwnedWorkspace(target, deps.board)
-      if (dirtyWorkspaceError !== null) {
-        throw new Error(dirtyWorkspaceError)
-      }
       const retiredAt = new Date().toISOString()
       const retiredSeq = deps.board.head
-      deps.stopMonitorTimer(target.name)
       deps.board.transitionMember(target.name, {
         type: 'retire',
         retiredAt,
         retiredSeq,
       })
+      deps.onMemberRemoved(target.name)
       await deps.adapter.stopMember(target)
       deps.onRetired()
       return {

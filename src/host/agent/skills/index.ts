@@ -86,7 +86,7 @@ export function skillsForPublicRole(
       ]),
     ]
   }
-  if (publicRole === 'worker') return [makeSkill(WORKER_OPS)]
+  if (publicRole === 'worker') return [makeSkill(WORKER_OPS, ch ? [] : ['## Swarm Channels'])]
   if (publicRole === 'narrator') {
     return [makeSkill(NARRATOR_SCHEMA, ch ? [] : ['## Channel Visibility (Observer)'])]
   }

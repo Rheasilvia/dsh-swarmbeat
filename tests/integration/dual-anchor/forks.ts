@@ -343,7 +343,7 @@ async function runCoreForkScenarios(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '@coord-fork Please spawn self-fork now.' },
+          { to: ['@coord-fork'], text: '@coord-fork Please spawn self-fork now.' },
           'call-wake-coord-fork',
         ),
       )
@@ -395,7 +395,7 @@ async function runCoreForkScenarios(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '@cold-w Please spawn peer-fork from coord-fork.' },
+          { to: ['@cold-w'], text: '@cold-w Please spawn peer-fork from coord-fork.' },
           'call-wake-cold',
         ),
       )
@@ -469,7 +469,10 @@ async function runCoreForkScenarios(
           root.id,
           toolCallTurn(
             'post_message',
-            { text: '@coord-fork Hold live turn for queue isolation and racing cut test.' },
+            {
+              to: ['@coord-fork'],
+              text: '@coord-fork Hold live turn for queue isolation and racing cut test.',
+            },
             'call-wake-cf-live',
           ),
         )
@@ -585,7 +588,7 @@ async function runCoreForkScenarios(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '[done] Close round 1 so peer-fork stops cleanly on disk.' },
+          { to: [], text: '[done] Close round 1 so peer-fork stops cleanly on disk.' },
           'call-close-for-stop',
         ),
       )
@@ -888,6 +891,7 @@ async function runCoreForkScenarios(
               brief: 'Batch work.',
               fork: 'from-stopped',
               workspace: 'share',
+              paths: ['.'],
               tasks: [
                 'First task succeeds.',
                 'Second task fails mid-batch.',
@@ -1182,7 +1186,7 @@ async function runRepairedForkScenario(
         root.id,
         toolCallTurn(
           'post_message',
-          { text: '@repaired-w Confirm resume after Repaired Fork.' },
+          { to: ['@repaired-w'], text: '@repaired-w Confirm resume after Repaired Fork.' },
           'call-wake-repaired',
         ),
       )

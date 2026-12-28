@@ -7,7 +7,7 @@ import { checkArchiveSource, createProfileHome, detectDshStorageBackend } from '
 import { reportError } from '../reports.ts'
 import { z } from 'zod'
 import { verifyFeedback } from '../web/feedback.ts'
-import { listen } from '../web/provider.ts'
+import { assertPostFinishIsolation, listen } from '../web/provider.ts'
 import { verifyRolesAndVerdicts } from '../web/role-verdict.ts'
 import {
   history,
@@ -169,6 +169,8 @@ async function run() {
   page = await app.start(host)
   await history(page, model, record)
   await record('second-round')
+  report['postFinishIsolation'] = model.blocked
+  assertPostFinishIsolation(model.blocked)
   report['feedback'] = await verifyFeedback(page, model, workspace, output)
   await verifyRolesAndVerdicts(page, model, workspace, output, report)
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))

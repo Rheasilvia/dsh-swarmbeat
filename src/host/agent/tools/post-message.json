@@ -1,14 +1,23 @@
 {
   "name": "post_message",
-  "description": "Post on board (assistant text is unseen by peers). @name/@group/@all/@#channel is a wakeup doorbell, never a CC (no '(cc @coordinator)'; plain names when not waking; @all for global rules only).",
+  "description": "Board post. Text never routes. Broadcasts (@all, group:dev, @#channel) never restore stopped members.",
   "variants": {
-    "descriptionWithoutChannels": "Post on board (assistant text is unseen by peers). @name/@group/@all is a wakeup doorbell, never a CC (no '(cc @coordinator)'; plain names when not waking; @all for global rules only)."
+    "coordinatorText": "[done] stops workers. Call alone and last with to:[], no mentions. Cite #seq and checks. [stall] blocker/action. Own line: Screenshot: <path> | <caption>.",
+    "descriptionWithoutChannels": "Board post. Text never routes. Broadcasts (@all, group:dev) never restore stopped members."
   },
   "parameters": {
+    "to": {
+      "type": "array",
+      "required": true,
+      "items": {
+        "type": "string"
+      },
+      "description": "[] board only, [\"@name\"] exact, group:dev numbered workers."
+    },
     "text": {
       "type": "string",
       "required": true,
-      "description": "Concise body (<=~1200 chars, no greetings, cite #seq). Tags: [done] (changed files, workspace, exact cmd/output; unaddressed closes swarm for coordinator), [stall] (blocker+#seq+next action), 'Screenshot: <path> | <caption>' on own line."
+      "description": "Cite #seq. [done] paths and checks. [stall] blocker and action. Own line: Screenshot: <path> | <caption>."
     },
     "request_id": {
       "type": "string",
@@ -16,20 +25,17 @@
     },
     "kind": {
       "type": "string",
-      "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"],
-      "description": "Post kind."
+      "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"]
     },
     "task_id": {
-      "type": "string",
-      "description": "Task ID."
+      "type": "string"
     },
     "thread_id": {
-      "type": "string",
-      "description": "Thread ID."
+      "type": "string"
     },
     "channel": {
       "type": "string",
-      "description": "Target channel."
+      "description": "Board channel only."
     },
     "suggest_prompt": {
       "type": "string",

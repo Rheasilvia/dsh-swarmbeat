@@ -28,8 +28,9 @@ import {
   type BoardFormatConverter,
   type BoardFormatPolicy,
   type BoardMigrationFaultHooks,
-  type loadValidatedBoardMetadata,
+  DEFAULT_BOARD_FORMAT_POLICY,
 } from '@host/persistence'
+import { saveV1Fixture } from './storage-migration-fixture.ts'
 
 const tempDirs: string[] = []
 
@@ -62,6 +63,316 @@ afterEach(() => {
 })
 
 describe('Board format detection and storage migration', () => {
+  const manifest = 'manifests/50ba71ae-6cff-4773-84dc-fc3575279664.json'
+
+  function seedLegacy(version: 1 | 2) {
+    const dir = makeTempDir()
+    const swarmId = 'legacy'
+    const time = '2026-12-25T00:00:00Z'
+    writeFileSync(
+      join(dir, 'members.json'),
+      JSON.stringify({
+        title: 'Legacy',
+        members: {
+          coordinator: { role: 'coordinator', conversation_id: swarmId },
+          reviewer: { role: version === 1 ? 'verifier' : 'worker', conversation_id: 'old' },
+        },
+      }),
+    )
+    writeFileSync(
+      join(dir, 'runtime.json'),
+      JSON.stringify({
+        format_version: version,
+        swarm_id: swarmId,
+        created_at: time,
+        finished: true,
+        members: {
+          coordinator: { status: 'waiting' },
+          reviewer: {
+            status: 'stopped',
+            ...(version === 2 ? { public_role: 'verifier', duty: 'verifier' } : {}),
+          },
+        },
+      }),
+    )
+    writeFileSync(
+      join(dir, 'board.jsonl'),
+      [
+        JSON.stringify({ seq: 1, agent: 'coordinator', text: '@all old post', time }),
+        JSON.stringify({
+          seq: 3,
+          agent: 'coordinator',
+          control: { op: 'create', channel: 'legacy', topic: 'notes' },
+          time,
+        }),
+        '',
+      ].join('\n'),
+    )
+    writeFileSync(
+      join(dir, 'receipts.jsonl'),
+      JSON.stringify({
+        seq: 1,
+        type: 'targets',
+        agent: 'coordinator',
+        resolved: ['reviewer'],
+        unresolved: [],
+        warnings: [],
+        round_start_seq: 0,
+        time,
+      }) + '\n',
+    )
+    writeFileSync(
+      join(dir, 'seq-floor.json'),
+      JSON.stringify({ floor: 6, committed: 3, skipped: [2] }),
+    )
+    mkdirSync(join(dir, 'manifests'))
+    writeFileSync(join(dir, manifest), '{"version":1}\n')
+    return { dir, swarmId }
+  }
+
+  function runtimeOf(dir: string) {
+    return JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as Record<string, unknown>
+  }
+
+  it('initializes a new writable Board directly at format 3 without a migration run', () => {
+    const dir = makeTempDir()
+    const options = { dir, swarmId: 'new' }
+    new Board({ ...options, readOnly: true }).close()
+    expect(snapshotDirBytes(dir)).toEqual({})
+    const board = new Board(options)
+    expect(runtimeOf(dir)).toMatchObject({ format_version: 3, legacy_through_seq: 0 })
+    board.addMember({ name: 'coordinator', role: 'coordinator' })
+    board.close()
+    expect(runtimeOf(dir)).toMatchObject({ format_version: 3, legacy_through_seq: 0 })
+    expect(existsSync(join(dir, BOARD_MIGRATION_DIR))).toBe(false)
+  })
+
+  it.each([1, 2] as const)(
+    'upgrades v%i to format 3 under lease with a stable log boundary and verified metadata backup',
+    (version) => {
+      const options = seedLegacy(version)
+      const { dir } = options
+      const before = snapshotDirBytes(dir)
+      expect(inspectPersistedSwarmStatus(dir)).toEqual({ status: 'finished' })
+      const ro = new Board({ ...options, readOnly: true })
+      expect(ro.posts()).toHaveLength(1)
+      ro.close()
+      expect(snapshotDirBytes(dir)).toEqual(before)
+      const lease = BoardWriterLease.acquire(dir)
+      try {
+        expect(() => new Board(options)).toThrow(/locked/i)
+      } finally {
+        lease.release()
+      }
+      expect(snapshotDirBytes(dir)).toEqual(before)
+      const board = new Board(options)
+      expect(runtimeOf(dir)).toMatchObject({ format_version: 3, legacy_through_seq: 3 })
+      expect(board.member('reviewer')?.role).toBe('worker')
+      expect(board.member('reviewer')?.duty).toBe(version === 2 ? 'verifier' : undefined)
+      if (version === 1) expect(board.member('reviewer')?.legacy_role_origin).toBe('verifier')
+      board.setFinished(false)
+      board.close()
+      const pointer = JSON.parse(
+        readFileSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), 'utf8'),
+      ) as { backupPath: string }
+      expect(pointer).toMatchObject({ fromVersion: version, toVersion: 3 })
+      const backup = snapshotDirBytes(join(dir, BOARD_MIGRATION_DIR, pointer.backupPath))
+      expect(backup).toMatchObject(before)
+      const after = snapshotDirBytes(dir)
+      for (const file of ['board.jsonl', 'receipts.jsonl', 'seq-floor.json', manifest])
+        expect(after[file]).toBe(before[file])
+      new Board(options).close()
+      expect(runtimeOf(dir)).toMatchObject({
+        format_version: 3,
+        legacy_through_seq: 3,
+        finished: false,
+      })
+      expect(snapshotDirBytes(dir)[BOARD_MIGRATION_LATEST_BACKUP_REL]).toBe(
+        after[BOARD_MIGRATION_LATEST_BACKUP_REL],
+      )
+    },
+  )
+
+  it('reopens mixed format 3 history without moving the boundary or rewriting either generation', () => {
+    const options = seedLegacy(2)
+    const { dir } = options
+    const first = new Board(options)
+    first.setFinished(false)
+    first.close()
+    const path = join(dir, 'board.jsonl')
+    const legacy = readFileSync(path, 'utf8')
+    const direct = {
+      seq: 7,
+      agent: 'reviewer',
+      text: 'Checked @all',
+      time: '2026-12-28T00:00:00Z',
+      route: {
+        selectors: ['@coordinator'],
+        targets: [{ member: 'coordinator', authority: 'notify' }],
+      },
+    }
+    const note = {
+      seq: 8,
+      agent: 'coordinator',
+      text: '@reviewer as context',
+      time: '2026-12-28T00:01:00Z',
+      route: { selectors: [], targets: [] },
+    }
+    const log = legacy + JSON.stringify(direct) + '\n' + JSON.stringify(note) + '\n'
+    writeFileSync(path, log)
+    writeFileSync(
+      join(dir, 'seq-floor.json'),
+      JSON.stringify({ floor: 8, committed: 8, skipped: [2, 4, 5, 6] }),
+    )
+    const before = snapshotDirBytes(dir)
+    const oldPolicy = buildPolicy({ readable: [1, 2], compatible: [1, 2] })
+    expect(() => new Board({ ...options, formatPolicy: oldPolicy })).toThrow(/format_version 3/i)
+    expect(inspectPersistedSwarmStatus(dir)).toEqual({ status: 'unfinished' })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'old')?.name).toBe('reviewer')
+    const ro = new Board({ ...options, readOnly: true })
+    expect(ro.posts()).toMatchObject([{ seq: 1, text: '@all old post' }, direct, note])
+    expect(ro.posts()[0]).not.toHaveProperty('route')
+    ro.close()
+    expect(snapshotDirBytes(dir)).toEqual(before)
+    const reopened = new Board(options)
+    reopened.setMonitorConfig('passive')
+    reopened.close()
+    expect(runtimeOf(dir)).toMatchObject({ format_version: 3, legacy_through_seq: 3 })
+    expect(readFileSync(path, 'utf8')).toBe(log)
+  })
+
+  it.each([undefined, null, false])(
+    'blocks format 3 posts with route %s after legacy controls on status, resume and both mount paths',
+    (route) => {
+      const options = seedLegacy(2)
+      const { dir } = options
+      writeFileSync(
+        join(dir, 'runtime.json'),
+        JSON.stringify({ ...runtimeOf(dir), format_version: 3, legacy_through_seq: 1 }),
+      )
+      expect(inspectPersistedSwarmStatus(dir)).toEqual({ status: 'finished' })
+      const path = join(dir, 'board.jsonl')
+      writeFileSync(
+        path,
+        readFileSync(path, 'utf8') +
+          JSON.stringify({ seq: 5, agent: 'coordinator', text: '@all', time: 'now', route }) +
+          '\n',
+      )
+      const before = snapshotDirBytes(dir)
+      expect(inspectPersistedSwarmStatus(dir)).toMatchObject({
+        status: 'corrupt',
+        diagnostic: { code: 'invalid_schema', file: 'board' },
+      })
+      expect(() => inspectPersistedSwarmMemberBySession(dir, 'old')).toThrow(/route/i)
+      for (const readOnly of [true, false])
+        expect(() => new Board({ ...options, readOnly })).toThrow(/route/i)
+      expect(snapshotDirBytes(dir)).toEqual(before)
+    },
+  )
+
+  it.each([undefined, -1, 1.5, '3', 7])(
+    'rejects an invalid format 3 legacy boundary %s without writing',
+    (legacy_through_seq) => {
+      const options = seedLegacy(2)
+      const { dir } = options
+      writeFileSync(
+        join(dir, 'runtime.json'),
+        JSON.stringify({ ...runtimeOf(dir), format_version: 3, legacy_through_seq }),
+      )
+      const before = snapshotDirBytes(dir)
+      expect(inspectPersistedSwarmStatus(dir)).toMatchObject({
+        status: 'corrupt',
+        diagnostic: { code: 'invalid_schema', file: 'runtime' },
+      })
+      expect(() => new Board(options)).toThrow()
+      expect(snapshotDirBytes(dir)).toEqual(before)
+    },
+  )
+
+  it.each(['live', 'backup', 'journal'])(
+    'preserves interrupted format 3 migration material on manifest mismatch in %s',
+    (change) => {
+      const options = seedLegacy(2)
+      const { dir } = options
+      const lease = BoardWriterLease.acquire(dir)
+      try {
+        expect(() =>
+          migrateBoardUnderLease({
+            ...options,
+            lease,
+            faultHooks: {
+              onAfterWriteJournal: () => {
+                throw new Error('pause migration')
+              },
+            },
+          }),
+        ).toThrow('pause migration')
+      } finally {
+        lease.release()
+      }
+      const journalFile = join(dir, BOARD_MIGRATION_JOURNAL_REL)
+      const journal = JSON.parse(readFileSync(journalFile, 'utf8')) as {
+        backupDir: string
+        workspaceManifests?: unknown
+      }
+      if (change === 'live') writeFileSync(join(dir, manifest), 'changed')
+      if (change === 'backup')
+        writeFileSync(join(dir, BOARD_MIGRATION_DIR, journal.backupDir, manifest), 'changed')
+      if (change === 'journal') {
+        delete journal.workspaceManifests
+        writeFileSync(journalFile, JSON.stringify(journal))
+      }
+      const before = snapshotDirBytes(dir)
+      expect(() => new Board(options)).toThrow(/migration/i)
+      expect(snapshotDirBytes(dir)).toEqual(before)
+    },
+  )
+
+  it('keeps unexpected log edits during format 3 replacement for manual recovery', () => {
+    const options = seedLegacy(1)
+    const { dir } = options
+    const path = join(dir, 'board.jsonl')
+    const changed =
+      readFileSync(path, 'utf8') +
+      JSON.stringify({ seq: 4, agent: 'coordinator', time: 'later', text: 'unexpected edit' }) +
+      '\n'
+    const lease = BoardWriterLease.acquire(dir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          ...options,
+          lease,
+          faultHooks: {
+            onBeforeReplaceFile: (name) => {
+              if (name === 'board.jsonl') writeFileSync(path, changed)
+            },
+          },
+        }),
+      ).toThrow(/migration/i)
+    } finally {
+      lease.release()
+    }
+    expect(readFileSync(path, 'utf8')).toBe(changed)
+    expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL))).toBe(true)
+    expect(() => new Board(options)).toThrow(/migration/i)
+    expect(readFileSync(path, 'utf8')).toBe(changed)
+  })
+
+  it('refuses format 3 conversion when a workspace reference does not match its immutable manifest', () => {
+    const options = seedLegacy(2)
+    const { dir } = options
+    const runtime = runtimeOf(dir)
+    const members = runtime['members'] as Record<string, Record<string, unknown>>
+    members['reviewer']!['workspaces'] = [
+      { id: '50ba71ae-6cff-4773-84dc-fc3575279664', baseline_id: '1'.repeat(64) },
+    ]
+    writeFileSync(join(dir, 'runtime.json'), JSON.stringify(runtime))
+    const before = snapshotDirBytes(dir)
+    expect(() => new Board(options)).toThrow(/manifest/i)
+    expect(snapshotDirBytes(dir)).toMatchObject(before)
+    expect(existsSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL))).toBe(false)
+  })
+
   it('detects unknown future board format v99 before normal validation across all read/write paths without mutating bytes', () => {
     const dirWithMembers = makeTempDir('swarmbeat-v99-full-')
     const runtimeV99 = JSON.stringify(
@@ -179,7 +490,7 @@ describe('Board format detection and storage migration', () => {
     expect(snapshotDirBytes(dirRuntimeOnly)).toEqual(beforeRuntimeOnly)
   })
 
-  it('preserves 15-field members.json and omitted-version, v1, and conditional v2 runtime.json compatibility', () => {
+  it('preserves 15-field members.json and reads omitted-version, v1, and v2 runtime.json without conversion', () => {
     const dirOmitted = makeTempDir('swarmbeat-v1-omitted-')
     const ws = makeTempDir('swarmbeat-ws-')
     mkdirSync(ws, { recursive: true })
@@ -191,13 +502,18 @@ describe('Board format detection and storage migration', () => {
       status: 'waiting',
     })
     b1.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
-    b1.close()
+    saveV1Fixture(b1)
 
     const rt1 = JSON.parse(readFileSync(join(dirOmitted, 'runtime.json'), 'utf8')) as Record<
       string,
       unknown
     >
     expect(rt1['format_version']).toBeUndefined()
+    const omittedBefore = snapshotDirBytes(dirOmitted)
+    const omitted = new Board({ dir: dirOmitted, swarmId: 'v1-omitted', readOnly: true })
+    expect(omitted.member('alpha')?.role).toBe('worker')
+    omitted.close()
+    expect(snapshotDirBytes(dirOmitted)).toEqual(omittedBefore)
     const mem1 = JSON.parse(readFileSync(join(dirOmitted, 'members.json'), 'utf8')) as {
       members: Record<string, Record<string, unknown>>
     }
@@ -234,7 +550,13 @@ describe('Board format detection and storage migration', () => {
       string,
       unknown
     >
-    expect(rt2['format_version']).toBe(2)
+    delete rt2['legacy_through_seq']
+    writeFileSync(join(dirV2, 'runtime.json'), JSON.stringify({ ...rt2, format_version: 2 }))
+    const beforeV2 = snapshotDirBytes(dirV2)
+    const roV2 = new Board({ dir: dirV2, swarmId: 'v2-board', readOnly: true })
+    expect(roV2.member('reviewer')?.duty).toBe('verifier')
+    roV2.close()
+    expect(snapshotDirBytes(dirV2)).toEqual(beforeV2)
     expect(inspectPersistedSwarmStatus(dirV2)).toEqual({ status: 'unfinished' })
   })
 
@@ -379,10 +701,8 @@ describe('Board format detection and storage migration', () => {
     readonly readable?: readonly number[]
     readonly compatible?: readonly number[]
     readonly converters?: readonly BoardFormatConverter[]
-    readonly extraReaders?: ReadonlyMap<number, (typeof DEFAULT_BOARD_FORMAT_READERS)[number]>
   }): BoardFormatPolicy {
     const readers = new Map(DEFAULT_BOARD_FORMAT_READERS.map((r) => [r.version, r]))
-    for (const [ver, reader] of options.extraReaders ?? []) readers.set(ver, reader)
     return {
       readableVersions: new Set(options.readable ?? [1, 2]),
       compatibleVersions: new Set(options.compatible ?? [2]),
@@ -395,9 +715,13 @@ describe('Board format detection and storage migration', () => {
     const dir = makeTempDir('swarmbeat-ro-vs-rw-')
     const ws = makeTempDir('swarmbeat-ro-ws-')
     const board = seedRichV1Board(dir, ws)
-    const brief = await board.append({ agent: 'coordinator', text: '@alpha deliver artifact' })
+    const brief = await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha deliver artifact',
+    })
     board.recordDeliveryOutcome({ seq: brief.seq, recipient: 'alpha', status: 'admitted' })
-    board.close()
+    saveV1Fixture(board)
 
     const policy = buildPolicy({
       readable: [1, 2],
@@ -471,7 +795,11 @@ describe('Board format detection and storage migration', () => {
       const dir = makeTempDir(`swarmbeat-fail-${mode}-`)
       const ws = makeTempDir(`swarmbeat-fail-ws-${mode}-`)
       const board = seedRichV1Board(dir, ws, `swarm-${mode}`)
-      const post = await board.append({ agent: 'coordinator', text: '@alpha produce file' })
+      const post = await board.append({
+        agent: 'coordinator',
+        to: ['@alpha'],
+        text: '@alpha produce file',
+      })
       board.recordDeliveryOutcome({ seq: post.seq, recipient: 'alpha', status: 'queued' })
       const staged = board.upsertStageArtifact({
         member: 'alpha',
@@ -488,7 +816,7 @@ describe('Board format detection and storage migration', () => {
         seq: post.seq,
         evidence: [{ artifact_id: staged.artifact.id, seq: post.seq }],
       })
-      board.close()
+      saveV1Fixture(board)
 
       const liveFilesBefore = Object.fromEntries(
         Object.entries(snapshotDirBytes(dir)).filter(([k]) => !k.startsWith('.migration/')),
@@ -541,9 +869,13 @@ describe('Board format detection and storage migration', () => {
       const dir = makeTempDir(`swarmbeat-crash-${crashPoint}-`)
       const ws = makeTempDir(`swarmbeat-crash-ws-${crashPoint}-`)
       const board = seedRichV1Board(dir, ws, `crash-${crashPoint}`)
-      const brief = await board.append({ agent: 'coordinator', text: '@alpha brief' })
+      const brief = await board.append({
+        agent: 'coordinator',
+        to: ['@alpha'],
+        text: '@alpha brief',
+      })
       board.recordDeliveryOutcome({ seq: brief.seq, recipient: 'alpha', status: 'admitted' })
-      board.close()
+      saveV1Fixture(board)
 
       const policy = buildPolicy({
         readable: [1, 2],
@@ -628,8 +960,12 @@ describe('Board format detection and storage migration', () => {
     const restoreDir = makeTempDir('swarmbeat-restore-path-')
     const restoreWs = makeTempDir('swarmbeat-restore-ws-')
     const restoreBoard = seedRichV1Board(restoreDir, restoreWs, 'restore-board')
-    await restoreBoard.append({ agent: 'coordinator', text: '@alpha keep original' })
-    restoreBoard.close()
+    await restoreBoard.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha keep original',
+    })
+    saveV1Fixture(restoreBoard)
     const origLive = Object.fromEntries(
       Object.entries(snapshotDirBytes(restoreDir)).filter(([k]) => !k.startsWith('.migration/')),
     )
@@ -699,7 +1035,7 @@ describe('Board format detection and storage migration', () => {
   ] as const)('preserves the entire interrupted migration on a mismatched %s', (change) => {
     const dir = makeTempDir()
     const swarmId = 'interrupted'
-    seedRichV1Board(dir, makeTempDir(), swarmId).close()
+    saveV1Fixture(seedRichV1Board(dir, makeTempDir(), swarmId))
     const policy = buildPolicy({ converters: [makeV1ToV2Converter()] })
     const lease = BoardWriterLease.acquire(dir)
     try {
@@ -739,7 +1075,7 @@ describe('Board format detection and storage migration', () => {
     const dir = makeTempDir()
     const workspaceRoot = makeTempDir()
     const swarmId = 'preserve-runs'
-    seedRichV1Board(dir, workspaceRoot, swarmId).close()
+    saveV1Fixture(seedRichV1Board(dir, workspaceRoot, swarmId))
     const migrationId = '1800000000000-12345678'
     const backupPath = `runs/${migrationId}`
     const folder = join(dir, BOARD_MIGRATION_DIR, backupPath)
@@ -765,8 +1101,8 @@ describe('Board format detection and storage migration', () => {
     const dir = makeTempDir('swarmbeat-backup-rotate-')
     const ws = makeTempDir('swarmbeat-backup-rotate-ws-')
     const board = seedRichV1Board(dir, ws, 'rotate-board')
-    await board.append({ agent: 'coordinator', text: '@alpha step 1' })
-    board.close()
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha step 1' })
+    saveV1Fixture(board)
 
     const policyV2 = buildPolicy({
       readable: [1, 2],
@@ -797,42 +1133,7 @@ describe('Board format detection and storage migration', () => {
       latest1,
     )
 
-    const v3Reader = {
-      version: 3,
-      readMetadata: (input: Parameters<typeof loadValidatedBoardMetadata>[0]) => {
-        const rawRt = JSON.parse(readFileSync(input.runtimeFile, 'utf8')) as Record<string, unknown>
-        const rawMem = JSON.parse(readFileSync(input.membersFile, 'utf8')) as {
-          title: string
-          members: Record<string, Record<string, unknown>>
-        }
-        return {
-          roster: rawMem as never,
-          runtime: rawRt as never,
-          existed: true,
-          legacyVerifierNames: new Set<string>(),
-        }
-      },
-    }
-    const v2ToV3Converter: BoardFormatConverter = {
-      fromVersion: 2,
-      toVersion: 3,
-      affectedFiles: ['runtime.json'],
-      convert: ({ files }) => {
-        const rt = JSON.parse(files['runtime.json']!.toString('utf8')) as Record<string, unknown>
-        return {
-          'runtime.json': Buffer.from(
-            `${JSON.stringify({ ...rt, format_version: 3 }, null, 2)}\n`,
-            'utf8',
-          ),
-        }
-      },
-    }
-    const policyV3 = buildPolicy({
-      readable: [1, 2, 3],
-      compatible: [3],
-      converters: [makeV1ToV2Converter(), v2ToV3Converter],
-      extraReaders: new Map([[3, v3Reader]]),
-    })
+    const policyV3 = DEFAULT_BOARD_FORMAT_POLICY
 
     const failLease = BoardWriterLease.acquire(dir)
     try {

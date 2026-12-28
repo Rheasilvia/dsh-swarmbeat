@@ -1,5 +1,5 @@
 import type { Board } from '@host/board'
-import { sliceSafeUtf16, type WakeEngine } from '@host/wake'
+import { pendingNotifications, sliceSafeUtf16, type WakeEngine } from '@host/wake'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import type { PreStepContext } from './turns.ts'
 
@@ -13,12 +13,12 @@ export function collectPendingMentions(
   member: SwarmMemberRecord,
   incoming: readonly number[] = [],
 ): WorkingMentions | undefined {
-  const covered = new Set([
-    ...(member.notified_seqs ?? []),
-    ...incoming,
-    ...wake.handedOffSeqs(member),
-  ])
-  const pending = wake.unreadMentions(member).filter((post) => !covered.has(post.seq))
+  const pending = pendingNotifications(
+    wake.board,
+    member,
+    wake.unreadMentions(member),
+    new Set([...incoming, ...wake.handedOffSeqs(member)]),
+  )
   if (!pending.length) return undefined
   const seqs: number[] = []
   const lines = ['[board] New messages addressed to you. Apply relevant updates before continuing.']

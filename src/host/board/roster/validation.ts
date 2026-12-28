@@ -1,10 +1,4 @@
-import {
-  isValidChannelName,
-  matchGroupMembers,
-  parseMentions,
-  SWARM_MAX_POST_BYTES,
-  type SwarmMemberRecord,
-} from '@shared'
+import { isValidChannelName, SWARM_MAX_POST_BYTES, type SwarmMemberRecord } from '@shared'
 import { byteLength } from '@host/persistence'
 import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from '../types.ts'
 
@@ -61,102 +55,15 @@ export function validatePostInput(
   return { body, channel: chName }
 }
 
-function formatPlaceholderMentionError(placeholder: string): string {
-  return `invalid argument: placeholder mention: \`@${placeholder}\` addresses nobody; name a swarm member or \`@all\` (wrap placeholders in backticks to quote them)`
-}
-
-function rosterKeys(
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  extra?: readonly string[],
-): Iterable<string> {
-  return extra && extra.length > 0 ? [...membersMap.keys(), ...extra] : membersMap.keys()
-}
-
-function checkPostMentions(
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  channelsMap: ReadonlyMap<string, InternalChannelState>,
-  body: string,
-  additionalRosterNames: readonly string[] = [],
-): readonly string[] {
-  const additionalSet = new Set(additionalRosterNames.map((entry) => entry.toLowerCase()))
-  const parsed = parseMentions(body, {
-    roster: rosterKeys(membersMap, additionalRosterNames),
-    channels: channelsMap.keys(),
-    acceptUnknownChannels: true,
-  })
-  const warnings: string[] = []
-  const warnNobody = (target: string, reason: string): void => {
-    warnings.push(`\`@${target}\` addressed nobody (${reason})`)
-  }
-  for (const entry of parsed.ordered) {
-    if (entry.type === 'all') continue
-    if (entry.type === 'main-channel') {
-      throw new Error('invalid argument: `@#main` is everyone; write `@all`')
-    }
-    if (entry.type === 'placeholder') {
-      throw new Error(formatPlaceholderMentionError(entry.value))
-    }
-    if (entry.type === 'channel') {
-      const ch = channelsMap.get(entry.value)
-      if (ch === undefined) warnNobody(`#${entry.value}`, 'unknown channel')
-      else if (ch.archived) warnNobody(`#${entry.value}`, 'archived channel')
-      continue
-    }
-    if (entry.type === 'unknown') {
-      warnNobody(entry.value, 'unknown member')
-      continue
-    }
-    const token = entry.value
-    const exact = membersMap.get(token)
-    const candidates =
-      exact !== undefined
-        ? [exact]
-        : matchGroupMembers(token, membersMap.keys())
-            .map((name) => membersMap.get(name))
-            .filter((member): member is MutableMemberRecord => member !== undefined)
-    if (candidates.length === 0) {
-      if (!additionalSet.has(token)) warnNobody(token, 'unknown member')
-      continue
-    }
-    if (candidates.every((member) => member.killed)) warnNobody(token, 'killed member')
-  }
-  return [...new Set(warnings)]
-}
-
-export function validatePostPreflight(
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  channelsMap: ReadonlyMap<string, InternalChannelState>,
-  homeChannelOfMember: (member: SwarmMemberRecord) => string,
-  input: {
-    readonly agent: string
-    readonly text: string
-    readonly channel?: string | null
-    readonly additionalRosterNames?: readonly string[]
-  },
-): { readonly body: string; readonly channel: string } {
-  const validated = validatePostInput(membersMap, channelsMap, homeChannelOfMember, input)
-  const parsed = parseMentions(validated.body, {
-    roster: rosterKeys(membersMap, input.additionalRosterNames),
-    channels: channelsMap.keys(),
-  })
-  const firstPlaceholder = parsed.placeholders[0]
-  if (firstPlaceholder !== undefined) {
-    throw new Error(formatPlaceholderMentionError(firstPlaceholder))
-  }
-  return validated
-}
-
 export function prepareBoardPost(
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   channelsMap: ReadonlyMap<string, InternalChannelState>,
   homeChannelOfMember: (member: SwarmMemberRecord) => string,
   input: AppendPostInput,
-  options: { readonly additionalRosterNames?: readonly string[] } = {},
 ): {
   readonly agent: string
   readonly text: string
   readonly channel: string
-  readonly warnings: readonly string[]
 } {
   let body: string
   let chName: string
@@ -180,9 +87,5 @@ export function prepareBoardPost(
   }
 
   const agent = input.system === true ? 'system' : input.agent.toLowerCase()
-  const shouldValidateMentions = input.validateMentions ?? input.system !== true
-  const warnings = shouldValidateMentions
-    ? checkPostMentions(membersMap, channelsMap, addressText(input), options.additionalRosterNames)
-    : []
-  return { agent, text: body, channel: chName, warnings }
+  return { agent, text: body, channel: chName }
 }

@@ -8,6 +8,7 @@ import {
   hasBoardMigrationJournal,
   migrateBoardUnderLease,
 } from '@host/persistence'
+import { allowsDelivery } from './messaging/routes.ts'
 import { ChannelRegistry } from './messaging/channels.ts'
 import { RequestIdIndex } from './messaging/idempotency.ts'
 import type { BoardRateLimiter } from './messaging/limiter.ts'
@@ -28,6 +29,7 @@ import type {
 } from '@shared'
 
 export interface MountedBoardParts {
+  readonly canDeliverMonitorAlert: BoardOptions['canDeliverMonitorAlert']
   readonly wsRoot: string
   readonly lease: BoardWriterLease | null
   readonly checkW: () => void
@@ -118,6 +120,8 @@ export function mountBoardParts(params: {
     const requestIds = new RequestIdIndex(log.records)
     const receipts = new BoardReceiptStore(dir, { readOnly, onChange: emitChange })
     const roster = new BoardRoster({
+      readOnly,
+      records: log.records,
       swarmId,
       workspaceRoot,
       membersFile,
@@ -184,6 +188,7 @@ export function mountBoardParts(params: {
     })
     reconcileAcceptedTaskEvidence({ log, tasks, events, stage: stageStore }, readOnly)
     return {
+      canDeliverMonitorAlert: options.canDeliverMonitorAlert,
       wsRoot: workspaceRoot,
       lease: writerLease,
       checkW: assertWritable,
@@ -271,6 +276,10 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
     taskVersion: parts.tasks.version,
     eventHead: parts.events.eventHead,
     firstMissingSeq: parts.log.firstMissingSeq,
+    allowsDelivery: (member, seq) => {
+      const post = log.postAt(seq)
+      return post !== undefined && allowsDelivery(parts, member, post)
+    },
     getRecordedTargets: (seq) => parts.receipts.getResolvedTargets(seq),
     isUnread: (seq, name, cursor) => parts.receipts.isUnread(seq, name, cursor),
     get roundStartSeq() {

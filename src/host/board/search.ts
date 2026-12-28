@@ -82,7 +82,7 @@ export function expandMessageRecipients(
   msg: DecoratedBoardMessage,
   receiptStore?: BoardReceiptStore,
 ): { readonly recipients: ReadonlySet<string>; readonly targetingIncomplete: boolean } {
-  const recorded = receiptStore?.getResolvedTargets(msg.seq)
+  const recorded = msg.addressed_members ?? receiptStore?.getResolvedTargets(msg.seq)
   if (recorded !== null && recorded !== undefined) {
     return { recipients: new Set(recorded), targetingIncomplete: false }
   }

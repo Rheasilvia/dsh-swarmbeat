@@ -221,6 +221,7 @@ export async function resumeDshMember(
     attachDeps.registry.resolveAgentByName(ctx, attachDeps.member.added_by) ?? rootAgent
   const resumed = await provider.resumeMemberSession({
     ctx,
+    workspaceAuthority: attachDeps.requireRuntime().workspaceAuthority,
     rootAgent,
     referenceParent,
     member: attachDeps.member,

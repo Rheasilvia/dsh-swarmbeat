@@ -5,7 +5,6 @@ import { BoardStorageError } from '../core/diagnostics.ts'
 import { nowIso } from '../core/files.ts'
 import {
   fileMatchesEntry,
-  fileMatchesHash,
   promoteVerifiedBoardBackup,
   readVerifiedFile,
   unlinkIfExists,
@@ -20,6 +19,7 @@ import {
   type BoardMigrationJournal,
 } from './format.ts'
 import type { BoardWriterLease } from './lock.ts'
+import { verifyWorkspaceManifests } from './manifests.ts'
 import { validateBoardTargetSet } from './validate.ts'
 
 export interface BoardMigrationFaultHooks {
@@ -53,6 +53,14 @@ export function resolveLiveBoardFile(dir: string): (name: BoardManagedFileName) 
   }
 }
 
+function changedDuringMigration(): never {
+  throw new BoardStorageError(
+    'migration_incomplete',
+    'migration',
+    'Board changed during migration. Recovery material preserved.',
+  )
+}
+
 export function applyBoardFileReplacements(options: {
   readonly dir: string
   readonly lease: BoardWriterLease
@@ -70,18 +78,21 @@ export function applyBoardFileReplacements(options: {
     lease.assertHeld()
     faultHooks?.onBeforeReplaceFile?.(fileName, i)
     const targetPath = join(dir, fileName)
-    if (spec.action === 'delete') {
-      unlinkIfExists(targetPath, dir)
-    } else if (!fileMatchesHash(targetPath, spec.sha256!, spec.size!)) {
-      const bytes = readVerifiedFile(join(stagedBase, fileName), spec.sha256!, spec.size!)
-      if (bytes === null) {
-        throw new BoardStorageError(
-          'migration_failed',
-          'migration',
-          'Staged migration file failed integrity verification during replacement.',
-        )
+    if (!fileMatchesEntry(targetPath, spec)) {
+      if (!fileMatchesEntry(targetPath, journal.backupManifest[fileName])) changedDuringMigration()
+      if (spec.action === 'delete') {
+        unlinkIfExists(targetPath, dir)
+      } else {
+        const bytes = readVerifiedFile(join(stagedBase, fileName), spec.sha256!, spec.size!)
+        if (bytes === null) {
+          throw new BoardStorageError(
+            'migration_failed',
+            'migration',
+            'Staged migration file failed integrity verification during replacement.',
+          )
+        }
+        writeBytesAtomic(targetPath, bytes)
       }
-      writeBytesAtomic(targetPath, bytes)
     }
     faultHooks?.onAfterReplaceFile?.(fileName, i)
   }
@@ -122,9 +133,11 @@ export function restoreBoardFromJournalBackup(options: {
     const entry = journal.backupManifest[fileName]!
     lease.assertHeld()
     const targetPath = join(dir, fileName)
+    if (fileMatchesEntry(targetPath, entry)) continue
+    if (!fileMatchesEntry(targetPath, journal.stagedManifest[fileName])) changedDuringMigration()
     if (!entry.existed) {
       unlinkIfExists(targetPath, dir)
-    } else if (!fileMatchesHash(targetPath, entry.sha256!, entry.size!)) {
+    } else {
       const bytes = readVerifiedFile(join(backupBase, fileName), entry.sha256!, entry.size!)
       if (bytes === null) {
         throw new BoardStorageError(
@@ -173,6 +186,9 @@ export function finalizeBoardMigration(options: {
   const { dir, lease, journal, onInvalidated, faultHooks } = options
   lease.assertHeld()
   faultHooks?.onBeforeCommit?.()
+  if (!verifyManifestFiles(dir, journal.affectedFiles, journal.stagedManifest))
+    changedDuringMigration()
+  if (journal.workspaceManifests) verifyWorkspaceManifests(dir, journal.workspaceManifests)
   promoteVerifiedBoardBackup(dir, journal)
   unlinkIfExists(boardMigrationJournalPath(dir), dir)
   const runDir = dirname(join(dir, BOARD_MIGRATION_DIR, journal.backupDir))
@@ -215,6 +231,10 @@ export function recoverInterruptedBoardMigration(options: {
     )
   }
   const migRoot = join(dir, BOARD_MIGRATION_DIR)
+  if (journal.workspaceManifests) {
+    verifyWorkspaceManifests(dir, journal.workspaceManifests)
+    verifyWorkspaceManifests(join(migRoot, journal.backupDir), journal.workspaceManifests)
+  }
   const canFinish =
     journal.state === 'replacing' &&
     policy.compatibleVersions.has(journal.toVersion) &&

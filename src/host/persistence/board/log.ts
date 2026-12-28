@@ -146,6 +146,19 @@ export class BoardLog {
     }
   }
 
+  postAt(seq: number): BoardPostRecord | undefined {
+    let lo = 0
+    let hi = this.#recs.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      const post = this.#recs[mid]!
+      if (post.seq === seq) return isControlRecord(post) ? undefined : post
+      if (post.seq < seq) lo = mid + 1
+      else hi = mid
+    }
+    return undefined
+  }
+
   posts(): readonly BoardPostRecord[] {
     return postsFromMessages(this.#recs)
   }
@@ -206,6 +219,7 @@ export class BoardLog {
   appendPost(
     entry: {
       readonly agent: string
+      readonly route: NonNullable<BoardPostRecord['route']>
       readonly text: string
       readonly channel: string
       readonly request_id?: string
@@ -223,6 +237,7 @@ export class BoardLog {
       seq,
       agent: entry.agent,
       text: entry.text,
+      route: entry.route,
       time: nowIso(),
       ...(entry.channel !== 'main' ? { channel: entry.channel } : {}),
       ...(entry.request_id !== undefined ? { broadcast: true as const } : {}),

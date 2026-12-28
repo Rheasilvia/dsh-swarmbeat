@@ -47,13 +47,14 @@ afterEach(() => {
 const lead = 'coordinator'
 const request = { task_id: 't', owner: 'beta', brief: 'take ownership', request_id: 'assign-t' }
 const publicBrief = {
+  to: ['@beta'],
   text: '@beta take ownership',
   kind: 'brief',
   task_id: 't',
   thread_id: 'th',
   request_id: request.request_id,
 }
-const close = { text: '[done] complete', request_id: 'finish' }
+const close = { to: [], text: '[done] complete', request_id: 'finish' }
 
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'swarmbeat-publication-'))
@@ -120,6 +121,7 @@ async function setup() {
   const completeReview = async () => {
     const owner = state.b.tasks.getTask('t')!.owner!
     const proof = await state.swarm.executeTool(owner, 'post_message', {
+      to: ['@reviewer'],
       text: '@reviewer Report ready',
       task_id: 't',
     })
@@ -231,7 +233,7 @@ it.each([
   'restores %s delivery after %s without repeating acknowledged callbacks',
   async (op, boundary) => {
     const { post, assign, swarm, read, write, boot, b } = await setup()
-    const msg = { text: '@beta deliver this', request_id: 'ordinary' }
+    const msg = { to: ['@beta'], text: '@beta deliver this', request_id: 'ordinary' }
     b.transitionMember('beta', { type: 'park', since: b.head, mentionsOnly: true })
     if (op === 'assign') await assign()
     else await post(msg)
@@ -264,7 +266,7 @@ it.each(['pending', 'dispatched'])(
   'recovers the original keyed post after %s EIO',
   async (receipt) => {
     const { b, post, swarm, boot } = await setup()
-    const msg = { text: '@beta deliver', request_id: 'post' }
+    const msg = { to: ['@beta'], text: '@beta deliver', request_id: 'post' }
     fault.receipt = receipt
     await expect(post(msg)).rejects.toThrow('receipt write failed')
     const seq = b.head
@@ -333,7 +335,18 @@ it('keeps failed instructions out of evidence, task references, replay, counters
   await expect(task('update', { task_id: 't', ref_seq: seq }, 'author')).rejects.toThrow(
     /reference/,
   )
-  await expect(post(publicBrief)).rejects.toThrow(/not committed/)
+  expect(() =>
+    b.lookupRequestId({
+      ...publicBrief,
+      kind: 'brief',
+      agent: lead,
+      directed_brief: true,
+      assign_ver: b.tasks.getTask('t')!.assignment_version,
+    }),
+  ).toThrow(/assignment brief not committed; retry via swarm task assign/i)
+  await expect(post(publicBrief)).rejects.toMatchObject({
+    diagnostic: { code: 'request_conflict', file: 'board' },
+  })
   expect(b.tasks.getTask('t')).toMatchObject({ state: 'todo', owner: 'author' })
   await assign()
   expect(b.posts().filter((p) => p.seq === seq)).toHaveLength(1)
@@ -345,7 +358,9 @@ it('keeps failed instructions out of evidence, task references, replay, counters
 it('does not convert a public brief into an assignment with the same request key', async () => {
   const { post, b, assign } = await setup()
   await post(publicBrief)
-  await expect(assign()).rejects.toThrow(/stale|conflict/)
+  await expect(assign()).rejects.toMatchObject({
+    diagnostic: { code: 'request_conflict', file: 'board' },
+  })
   expect(b.tasks.getTask('t')?.owner).toBe('author')
   expect(b.events.all().some((e) => e.type === 'task_assigned')).toBe(false)
 })
@@ -353,7 +368,7 @@ it('does not convert a public brief into an assignment with the same request key
 it('persists late delivery separately from reading and keeps since paging strict', async () => {
   const { b, failAssign, post, assign, swarm, deliveries, mounted } = await setup()
   const seq = await failAssign()
-  await post({ text: 'unrelated' })
+  await post({ to: [], text: 'unrelated' })
   const cursor = b.head
   expect(b.read('beta', { since: seq - 1 }).messages.map((m) => m.seq)).toEqual([cursor])
   b.transitionMember('beta', { type: 'park', since: cursor, mentionsOnly: true })
@@ -385,7 +400,7 @@ it('persists late delivery separately from reading and keeps since paging strict
 it('does not wake a reader with a deferred instruction from a previous round', async () => {
   const { b, swarm, post, failAssign, assign, deliveries, boot, completeReview } = await setup()
   const seq = await failAssign()
-  await post({ text: 'unrelated' })
+  await post({ to: [], text: 'unrelated' })
   b.read('beta', { since: seq - 1 })
   b.transitionMember('beta', { type: 'park', since: b.head, mentionsOnly: true })
   await assign()
@@ -421,7 +436,7 @@ it.each(['lost marker', 'failed assignment'])(
       expect(next.b.finished).toBe(false)
     } else {
       await failAssign()
-      await post({ text: 'neutral' })
+      await post({ to: [], text: 'neutral' })
       b.read('beta', { since: marker })
       await expect(post(finish)).rejects.toThrow(/Delegate/)
       expect(b.finished).toBe(false)

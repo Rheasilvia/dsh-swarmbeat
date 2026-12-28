@@ -1,0 +1,11 @@
+diff --git a/verdict.json b/verdict.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a17cf95e3ef66d4279d9f1d517153914582582af
+--- /dev/null
++++ b/verdict.json
+@@ -0,0 +1,5 @@
++{
++  "failingRequestIds": ["req-2", "req-4"],
++  "recommendedCandidate": "candB",
++  "defectClass": "burst_bypass"
++}

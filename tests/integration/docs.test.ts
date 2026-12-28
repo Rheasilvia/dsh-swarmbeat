@@ -581,6 +581,17 @@ it('marks dsh-0-3-0-4-compatibility spec and ADRs 0033-0035 implemented with tru
   expect(adr0025).toContain('0033-dsh-host-admission-and-adapters.md')
 })
 
+it('links the delivery and workspace budget decisions to the model context rules', () => {
+  const workspace = '0037-private-workspace-ownership.md'
+  const context = '0038-model-context-budget.md'
+  expect(read('docs/adr/0033-dsh-host-admission-and-adapters.md')).toContain(workspace)
+  const ownership = read('docs/adr/' + workspace)
+  for (const limit of ['435_000', '135_500', '356_000']) expect(ownership).toContain(limit)
+  expect(ownership).toContain(context)
+  expect(read('AGENTS.md')).toContain(context)
+  expect(read('docs/adr/' + context)).toContain('7_000')
+})
+
 it('documents variant, channels, and calibrated protocol behavior in both guides and detail pages', () => {
   for (const file of readmes) {
     const guide = read(file)
@@ -595,6 +606,11 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
     expect(guide).toContain('`stopped`')
     expect(guide).toContain('swarm_wait')
     expect(guide).toContain('@#main')
+    expect(guide).toContain('to: ["@coordinator"]')
+    expect(guide).toContain('to: []')
+    expect(guide).toContain('group:dev')
+    expect(guide).toContain('paths: ["."]')
+    expect(guide).not.toMatch(/falls back to a private copy|回退到私有副本/)
   }
   for (const file of ['docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
     const detail = read(file)

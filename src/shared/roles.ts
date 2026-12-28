@@ -3,6 +3,7 @@ import type {
   SwarmAddableRole,
   SwarmMemberDuty,
   SwarmMemberRole,
+  SwarmMemberRecord,
   SwarmPublicRole,
 } from './types.ts'
 
@@ -283,6 +284,16 @@ export function isNarratorMember(member: RoleTargetMember | null | undefined): b
 export function isMonitorMember(member: RoleTargetMember | null | undefined): boolean {
   if (member === null || member === undefined) return false
   return resolveEffectiveRole(member) === 'monitor'
+}
+
+export function activeMonitorExecutor(
+  members: Iterable<SwarmMemberRecord>,
+): SwarmMemberRecord | null {
+  return (
+    [...members]
+      .filter((m) => !m.killed && !m.retired && isMonitorMember(m))
+      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
+  )
 }
 
 export function seesAllChannels(member: RoleTargetMember | null | undefined): boolean {

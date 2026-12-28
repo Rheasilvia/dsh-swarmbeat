@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
+import { PostRouteSchema } from '@shared'
 import { transform } from 'lightningcss'
 import { describe, expect, it, vi } from 'vitest'
 import * as zod from 'zod'
@@ -557,7 +558,7 @@ describe('built DSH bundles', () => {
       return file.endsWith('.json') ? (JSON.parse(text) as unknown) : text
     })
     const compressed = readFileSync('lib/prompts.br')
-    expect(compressed.length).toBeLessThanOrEqual(8300)
+    expect(compressed.length).toBeLessThanOrEqual(7_000)
     expect(brotliDecompressSync(compressed).toString('utf8')).toBe(JSON.stringify(expected))
     const hostBundle = readFileSync('lib/index.js', 'utf8')
     expect(hostBundle).toContain('./prompts.br')
@@ -577,7 +578,7 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 412_000, maxGzipBytes: 129_000 },
+      { path: 'lib/index.js', maxRawBytes: 435_000, maxGzipBytes: 135_500 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/providers/dsh-04.js', maxRawBytes: 22_000, maxGzipBytes: 7_000 },
       { path: 'lib/providers/shared.js', maxRawBytes: 12_000, maxGzipBytes: 4_000 },
@@ -618,6 +619,18 @@ describe('built DSH bundles', () => {
       expect(content).toContain('viewBox="0 0 100 100"')
       expect(content).toContain('cx="74" cy="74" r="18"')
       expect(content).toContain('paint-order="stroke"')
+    }
+  })
+
+  it('keeps the published route enums in the same order as their wire schemas', () => {
+    const declarations = readFileSync(resolve('lib/types/index.d.ts'), 'utf8')
+    const route = declarations.match(/declare const PostRouteSchema:[\s\S]*?type PostRoute =/)?.[0]
+    const { authority, suppressed } = PostRouteSchema.unwrap()
+      .shape.targets.unwrap()
+      .element.unwrap().shape
+    for (const schema of [authority, suppressed.unwrap()]) {
+      const members = schema.options.map((name) => `${name}: "${name}";`).join(' ')
+      expect.soft(route?.replace(/\s+/g, ' ')).toContain(`z.ZodEnum<{ ${members} }>`)
     }
   })
 

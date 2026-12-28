@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { Desktop } from '../desktop/app.ts'
 import { runtime } from '../desktop/runtime.ts'
 import { checkArchiveSource, createProfileHome } from '../environment.ts'
-import { listen } from '../web/provider.ts'
+import { assertPostFinishIsolation, listen } from '../web/provider.ts'
 import { history, review, selectSwarmBeatPlugin, startReview, view } from '../web/scenario.ts'
 import type { AnchorTarget, CheckRecord } from './types.ts'
 
@@ -171,11 +171,7 @@ export async function runDesktopUpgradeCheck(options: {
     assert(entriesAfter[8]?.text.includes('[reopened]'))
     assert.equal(entriesAfter.at(-1)?.seq, 14)
 
-    assert.deepEqual(
-      model.blocked.map((item) => item.phase),
-      ['live', 'restart'],
-    )
-    assert(model.blocked.every((item) => item.guidance && !item.unavailable))
+    assertPostFinishIsolation(model.blocked)
 
     return {
       id: 'upgrade.inplace-03-to-04.desktop',

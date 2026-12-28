@@ -1,16 +1,15 @@
-import { randomUUID } from 'node:crypto'
 import type { Board } from '@host/board'
 import {
   deriveMemberState,
   evaluateMemberPostWake,
-  isMemberStarting,
   isNarratorMember,
   getRoleCapabilities,
   isMemberWakeBlocked,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
-import { buildWakeDeliveryNotice, collectUnreadMessages, resolveWakeReason } from './delivery.ts'
+import { collectUnreadMessages } from './delivery.ts'
+import { dispatchWake, recordDelivery } from './dispatch.ts'
 import { recoverLostWakeHandoffs, WakeHandoffTracker } from './handoff.ts'
 import {
   checkMemberStop,
@@ -25,11 +24,21 @@ import type {
   SettleTurnOptions,
   SettleTurnResult,
   StopCheckResult,
-  WakeContext,
+  BoardWake,
+  WakeRequest,
   WakeDelivery,
   WakeEngineOptions,
   WakeLogger,
 } from './types.ts'
+
+interface PendingWake {
+  readonly member: SwarmMemberRecord
+  readonly roundEpoch: number
+  readonly paused: boolean
+  readonly triggers: Set<number>
+  readonly reason: BoardWake['reason']
+  timer?: ReturnType<typeof setTimeout>
+}
 
 export class WakeEngine {
   readonly board: Board
@@ -37,14 +46,12 @@ export class WakeEngine {
 
   readonly #coalesceMs: number
   readonly #logger: WakeLogger
-  readonly #onWake?:
-    ((member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void) | undefined
-  readonly #getCurrentTurn?: ((member: SwarmMemberRecord) => number | null) | undefined
+  readonly #onWake: WakeEngineOptions['onWake']
+  readonly #getCurrentTurn: WakeEngineOptions['getCurrentTurn']
   readonly #tracksHandoffAdmission: boolean
   readonly #handoff = new WakeHandoffTracker()
-  readonly #pending = new Set<string>()
-  readonly #ctxMap = new Map<string, WakeContext>()
-  readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
+  readonly #pending = new Map<string, PendingWake>()
+  readonly #unsubscribeChanges: () => void
   readonly #unsub: () => void
   readonly #settleDeps: WakeSettlementDeps
   #closed = false
@@ -61,62 +68,54 @@ export class WakeEngine {
     this.#unsub = this.board.onWake((msg, retry, closesRound) =>
       this.#evaluatePost(msg, retry, closesRound),
     )
+    this.#unsubscribeChanges = this.board.onChange(() => {
+      this.#handoff.invalidate(this.board)
+      for (const [name, entry] of this.#pending) {
+        if (
+          this.#activeMember(name) !== entry.member ||
+          entry.paused !== entry.member.paused ||
+          (entry.roundEpoch !== this.board.roundEpoch &&
+            !(this.board.finished && isNarratorMember(entry.member)))
+        )
+          this.#cancelTimer(name)
+      }
+    })
     this.#settleDeps = {
       board: this.board,
       unreadFor: (member, afterSeq, opts) => this.#unreadFor(member, afterSeq, opts),
       handedOffSeqs: (member) => this.handedOffSeqs(member),
+      preparing: (member) => this.#handoff.preparing(member),
+      guardExclusions: (member) =>
+        this.#handoff.excludedSeqs(member, {
+          guardTurn: this.#getCurrentTurn?.(member) ?? null,
+        }),
       cancelPendingTimer: (name) => this.#cancelTimer(name),
       wake: (name, context) => this.#wake(name, context),
     }
   }
 
   hasPendingWakes(): boolean {
-    return this.#pending.size > 0 || this.#ctxMap.size > 0
+    return this.#pending.size > 0 || this.#handoff.pending
   }
 
   close(): void {
     this.#closed = true
-    for (const timer of this.#timers.values()) clearTimeout(timer)
-    this.#timers.clear()
-    this.#ctxMap.clear()
-    this.#pending.clear()
-    this.#handoff.clearAll()
+    this.clearHandoffs()
     this.#unsub()
+    this.#unsubscribeChanges()
   }
 
   clearHandoffs(): void {
+    for (const name of this.#pending.keys()) this.#cancelTimer(name)
     this.#handoff.clearAll()
   }
 
   handedOffSeqs(member: SwarmMemberRecord): ReadonlySet<number> {
-    return this.#handoff.excludedSeqsForTurn(
-      member.name,
-      this.board.roundEpoch,
-      this.#getCurrentTurn?.(member) ?? null,
-    )
-  }
-
-  #recordDelivery(
-    seqs: readonly number[],
-    recipient: string,
-    status: 'admitted' | 'queued' | 'failed',
-    roundStartSeq: number,
-    reason?: string,
-  ): void {
-    for (const seq of seqs) {
-      this.board.recordDeliveryOutcome({
-        seq,
-        recipient,
-        status,
-        path: 'wake',
-        ...(reason !== undefined ? { reason } : {}),
-        roundStartSeq,
-      })
-    }
+    return this.#handoff.excludedSeqs(member)
   }
 
   #activeMember(name: string): SwarmMemberRecord | null {
-    if (this.#closed) return null
+    if (this.#closed || this.board.isClosed) return null
     const member = this.board.member(name)
     return member === null || isMemberWakeBlocked(member, this.board.finished) ? null : member
   }
@@ -125,10 +124,30 @@ export class WakeEngine {
     name: string,
     deliveryId: string | undefined,
     seqs: readonly number[],
-  ): void {
-    if (deliveryId !== undefined) this.#handoff.take(name, deliveryId)
-    if (!this.#tracksHandoffAdmission || seqs.length === 0) return
-    this.#recordDelivery(seqs, name, 'admitted', this.board.currentRoundStartSeq())
+  ): boolean {
+    if (this.#closed || this.board.isClosed) return false
+    if (!this.#tracksHandoffAdmission) return true
+    const round = this.board.currentRoundStartSeq()
+    if (deliveryId !== undefined) {
+      const entry = this.#handoff.get(name, deliveryId)
+      if (
+        !entry ||
+        entry.roundStartSeq !== round ||
+        entry.seqs.length !== seqs.length ||
+        !seqs.every((seq, i) => seq === entry.seqs[i])
+      )
+        return false
+      entry.admission.confirmed = true
+      this.#handoff.take(name, deliveryId)
+    }
+    recordDelivery(
+      this.board,
+      seqs.filter((seq) => seq > round),
+      name,
+      'admitted',
+      round,
+    )
+    return true
   }
 
   handleHandoff(
@@ -137,34 +156,24 @@ export class WakeEngine {
     deliveryId?: string,
     detail?: number | boolean,
   ): void {
-    this.#handoff.dispatch(
-      name,
-      this.board.roundEpoch,
-      kind,
-      deliveryId,
-      detail,
-      (lost, reason, reschedule) =>
-        recoverLostWakeHandoffs(
-          this.board,
-          this.#closed,
-          this.#tracksHandoffAdmission,
-          name,
-          lost,
-          reason,
-          reschedule,
-          (member, afterSeq, options) => this.#unreadFor(member, afterSeq, options),
-          (target, context) => this.#scheduleWake(target, context),
-        ),
+    if (this.#closed || this.board.isClosed) return
+    const member = this.#activeMember(name)
+    if (!member) return
+    this.#handoff.dispatch(name, kind, deliveryId, detail, (lost, reason, reschedule) =>
+      recoverLostWakeHandoffs(
+        this.board,
+        lost,
+        reason,
+        reschedule,
+        this.handedOffSeqs(member),
+        (target, request) => this.#scheduleWake(target, request),
+      ),
     )
   }
 
   #cancelTimer(name: string): void {
-    const timer = this.#timers.get(name)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      this.#timers.delete(name)
-    }
-    this.#ctxMap.delete(name)
+    const pending = this.#pending.get(name)
+    if (pending?.timer !== undefined) clearTimeout(pending.timer)
     this.#pending.delete(name)
   }
 
@@ -213,12 +222,15 @@ export class WakeEngine {
       )
       if (decision.action === 'self_read') {
         const receivedThrough = Math.max(member.last_read_seq, member.last_nudged_seq)
+        const inFlight = this.handedOffSeqs(member)
         const hasBlockingUnread = this.#unreadFor(member, member.last_read_seq, {
           mentionsOnly: true,
         }).some(
           (unread) =>
             unread.seq < decision.seq &&
-            (unread.seq > receivedThrough || this.board.isOmittedNotice(unread.seq, member.name)),
+            (unread.seq > receivedThrough ||
+              inFlight.has(unread.seq) ||
+              this.board.isOmittedNotice(unread.seq, member.name)),
         )
         if (!hasBlockingUnread) {
           this.board.markRead(member.name, decision.seq)
@@ -226,7 +238,7 @@ export class WakeEngine {
       } else if (decision.action === 'schedule_wake') {
         this.#scheduleWake(member.name, {
           reason: decision.reason,
-          triggerSeq: decision.triggerSeq,
+          triggerSeqs: [decision.triggerSeq],
         })
       } else if (decision.action === 'missed_doorbell') {
         this.#logger.warn(
@@ -236,139 +248,73 @@ export class WakeEngine {
     }
   }
 
-  #scheduleWake(name: string, context: WakeContext): void {
+  #scheduleWake(name: string, request: BoardWake): void {
     const member = this.#activeMember(name)
     if (member === null) return
-    const delayMs = getRoleCapabilities(member).coalescesWakes ? this.#coalesceMs : 0
-    if (delayMs > 0) {
-      this.#ctxMap.set(name, context)
-      if (this.#timers.has(name)) return
-      this.#pending.add(name)
-      const timer = setTimeout(() => {
-        this.#timers.delete(name)
-        const latest = this.#ctxMap.get(name) ?? context
-        this.#ctxMap.delete(name)
-        void this.#flushWake(name, latest)
-      }, delayMs)
-      this.#timers.set(name, timer)
+    const pending = this.#pending.get(name)
+    if (pending) {
+      for (const seq of request.triggerSeqs) pending.triggers.add(seq)
       return
     }
-    if (this.#pending.has(name)) return
-    this.#pending.add(name)
-    queueMicrotask(() => {
-      void this.#flushWake(name, context)
-    })
+    const entry: PendingWake = {
+      member,
+      roundEpoch: this.board.roundEpoch,
+      paused: member.paused,
+      triggers: new Set(request.triggerSeqs),
+      reason: request.reason,
+    }
+    this.#pending.set(name, entry)
+    const flush = () => {
+      if (this.#pending.get(name) !== entry) return
+      this.#pending.delete(name)
+      if (
+        this.#activeMember(name) !== member ||
+        (deriveMemberState(member) === 'working' && member.wake_mode === 'working')
+      )
+        return
+      void this.#wake(name, { reason: entry.reason, triggerSeqs: [...entry.triggers] })
+    }
+    const delayMs = getRoleCapabilities(member).coalescesWakes ? this.#coalesceMs : 0
+    if (delayMs > 0) entry.timer = setTimeout(flush, delayMs)
+    else queueMicrotask(flush)
   }
 
   async wakeQuotaPause(pausedMember: SwarmMemberRecord): Promise<WakeDelivery | null> {
-    if (this.#closed || this.board.finished) return null
+    if (
+      this.#closed ||
+      this.board.finished ||
+      !pausedMember.paused ||
+      isMemberWakeBlocked(pausedMember, this.board.finished) ||
+      this.board.member(pausedMember.name) !== pausedMember
+    )
+      return null
     const coordinator = this.board.coordinator()
     if (coordinator === null || coordinator.killed || coordinator.finished || coordinator.paused) {
       return null
     }
     return this.#wake('coordinator', {
       reason: 'quota_pause',
-      triggerSeq: this.board.head,
       pausedMember,
     })
   }
 
-  async #wake(
-    name: string,
-    context: {
-      readonly reason?: string
-      readonly triggerSeq?: number | null
-      readonly pausedMember?: SwarmMemberRecord
-      readonly excludeSeqs?: ReadonlySet<number>
-    } = {},
-  ): Promise<WakeDelivery | null> {
-    const member = this.board.member(name)
-    if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
+  async #wake(name: string, request: WakeRequest): Promise<WakeDelivery | null> {
+    const member = this.#activeMember(name)
+    if (member === null) return null
     this.#cancelTimer(name)
-    const wakeReason = resolveWakeReason(member, context.reason)
-    const rawMessages = this.#unreadFor(member, Math.max(member.last_read_seq, 0), {
-      mentionsOnly: false,
-    })
-    const exclude = context.excludeSeqs
-    const messages =
-      exclude !== undefined && exclude.size > 0
-        ? rawMessages.filter((msg) => !exclude.has(msg.seq))
-        : rawMessages
-    if (messages.length === 0 && wakeReason !== 'quota_pause') return null
-    const lastMessage = messages[messages.length - 1]
-    const before = { ...member }
-    const head = this.board.head
-    const roundStartSeq = this.board.currentRoundStartSeq()
-    const roundEpoch = this.board.roundEpoch
-    const originTurn = this.#getCurrentTurn?.(before) ?? null
-    const deliveryId = randomUUID()
-    this.board.transitionMember(name, { type: 'wake' })
-    const delivery = buildWakeDeliveryNotice(member, messages, {
-      reason: wakeReason,
-      triggerSeq: context.triggerSeq ?? null,
-      deliveryId,
-      ...(context.pausedMember !== undefined ? { pausedMember: context.pausedMember } : {}),
-    })
-    try {
-      await this.#onWake?.(before, delivery)
-    } catch (error) {
-      const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
-      this.#logger.error(`wake ${name} failed: ${text}`)
-      this.#recordDelivery(
-        delivery.seqs,
-        name,
-        'failed',
-        roundStartSeq,
-        error instanceof Error ? error.message.slice(0, 120) : 'wake_failed',
-      )
-      if (
-        this.#closed ||
-        this.board.member(name) !== member ||
-        deriveMemberState(member) !== 'working' ||
-        isMemberStarting(member) ||
-        isMemberWakeBlocked(member, this.board.finished)
-      )
-        return null
-      if (deriveMemberState(before) === 'stopped') {
-        this.board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
-      } else if (before.paused) {
-        this.board.transitionMember(name, { type: 'pause_quota', waitSince: before.wait_since })
-      } else if (deriveMemberState(before) !== 'working') {
-        this.board.transitionMember(name, {
-          type: 'park',
-          since: before.wait_since,
-          mentionsOnly: before.wake_mode !== 'anything',
-        })
-      }
-      const next = this.#unreadFor(member, head, {
-        mentionsOnly: member.wake_mode !== 'anything',
-      }).filter((m) => m.seq > head)
-      if (next.length > 0)
-        this.#scheduleWake(name, { reason: 'board_moved', triggerSeq: next.at(-1)?.seq ?? null })
-      return null
-    }
-    for (const seq of delivery.omittedSeqs ?? []) {
-      this.board.markOmittedNotice(seq, name)
-    }
-    if (this.#tracksHandoffAdmission && delivery.seqs.length > 0) {
-      this.#handoff.recordQueued({
-        deliveryId,
-        recipient: name,
-        roundEpoch,
-        originTurn,
-        mentionsOnly: before.wake_mode !== 'anything' && !isNarratorMember(before),
-        seqs: delivery.seqs,
-      })
-    }
-    this.#recordDelivery(
-      delivery.seqs,
-      name,
-      this.#tracksHandoffAdmission ? 'queued' : 'admitted',
-      roundStartSeq,
+    return dispatchWake(
+      {
+        board: this.board,
+        logger: this.#logger,
+        handoff: this.#handoff,
+        onWake: this.#onWake,
+        getCurrentTurn: this.#getCurrentTurn,
+        tracksAdmission: this.#tracksHandoffAdmission,
+        scheduleWake: (target, request) => this.#scheduleWake(target, request),
+      },
+      member,
+      request,
     )
-    if (lastMessage && this.board.member(name) === member)
-      this.board.markSeen(name, lastMessage.seq)
-    return delivery
   }
 
   checkStop(name: string): StopCheckResult {
@@ -377,13 +323,5 @@ export class WakeEngine {
 
   async settleAfterTurn(name: string, options: SettleTurnOptions = {}): Promise<SettleTurnResult> {
     return settleMemberAfterTurn(this.#settleDeps, name, options)
-  }
-
-  async #flushWake(name: string, context: WakeContext): Promise<void> {
-    this.#pending.delete(name)
-    const current = this.#activeMember(name)
-    if (current === null) return
-    if (deriveMemberState(current) === 'working' && current.wake_mode === 'working') return
-    await this.#wake(name, context)
   }
 }

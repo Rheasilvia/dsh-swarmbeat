@@ -371,7 +371,7 @@ describe('pure command-event Session Projection and legacy writer removal', () =
 
     const { orchestrator } = await ctx.agySwarm.activateForAgent(rootAgent, 'verify no writer')
     orchestrator.onTurnStart('coordinator')
-    await orchestrator.board.append({ agent: 'coordinator', text: 'working on it' })
+    await orchestrator.board.append({ agent: 'coordinator', to: [], text: 'working on it' })
     orchestrator.onTurnEnd('coordinator', 1)
 
     const writtenPluginRecords = events

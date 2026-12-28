@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.3">v0.3.3</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4">v0.3.4</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,24 +16,21 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 ## 版本新特性
 
 <details open>
-<summary><strong>v0.3.3 · 一个插件包同时支持 DSH 0.3 和 0.4</strong></summary>
+<summary><strong>v0.3.4 · 定向交接与独立评审</strong></summary>
 
-- **原地升级。** 在 DSH 0.3 上安装 SwarmBeat v0.3.3，完全退出后，用原数据目录启动 DSH 0.4。插件会自动选择适配器，恢复未完成的看板，并保留成员的手动暂停状态。
-- **统一用 `/swarmit` 启动或重开协作。** 请把脚本中的 `/beat` 改为 `/swarmit`。能确认归属的历史 `/beat` 命令仍可点击查看原看板。
-- **保留原工作区。** 如果项目副本丢失、Git 工作树断开，或新增权限允许写入分配范围以外的目录，插件会阻止相应成员继续执行。暂不支持远程执行。
+- **把任务交给指定成员。** 看板按明确指定的收件人投递。进度说明中引用成员名字不会唤醒对方。
+- **只评审当前提交。** 独立评审任务为执行者和核验者预留席位。改派任一角色后，负责人需重新提交。
+- **减少 Monitor 空转。** 被动模式在本地判断停滞。主动模式先检查是否有工作受阻，同一事件不会反复触发检查。
 
-[查看 v0.3.3 版本记录](docs/releases.zh.md#v033)
+[查看 v0.3.4 版本记录](docs/releases.zh.md#v034)
 
 </details>
 
 <details>
-<summary><strong>v0.3.2 · 按根会话配置执行者、按需加载技能与无障碍改进</strong></summary>
+<summary><strong>v0.3.x 往期更新</strong></summary>
 
-- **按根会话配置执行者**：在 `/swarmit settings` 独立设置执行者模型与推理强度（经 `HostIoService` 持久化至 SQLite WAL），协调者保持 DSH 原生选择。
-- **提示词瘦身、独立工具与按需 Skill**：拆分 `swarm_thread` / `swarm_task` 并改用逐工具 JSON Schema，引入按角色作用域注册的按需 Skill（`swarm-ops`、`swarm-worker-ops`、`swarm-narrator-schema`）。
-- **可靠性与无障碍加固**：修复 `narrator` 截断回执清零与观察者工具隔离，明确工作者任务权限报错，客户端看板升级至 WCAG 2.2 AA。
-
-[查看 v0.3.2 版本记录](docs/releases.zh.md#v032)
+- [v0.3.3](docs/releases.zh.md#v033) 支持从 DSH 0.3 原地升级至 0.4，增加工作区检查，启动命令从 `/beat` 切换到 `/swarmit`。
+- [v0.3.2](docs/releases.zh.md#v032) 支持按根会话设置执行模型、按需加载技能，并改进键盘操作。
 
 </details>
 
@@ -160,7 +157,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.3`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.4`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -184,19 +181,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.3.3.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz) 和 [dsh-swarmbeat-0.3.3.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.3/dsh-swarmbeat-0.3.3.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.3.4.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.4/dsh-swarmbeat-0.3.4.tgz) 和 [dsh-swarmbeat-0.3.4.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.4/dsh-swarmbeat-0.3.4.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.3.3.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.3.3.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.4.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.4.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.3.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.4.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -223,7 +220,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.3.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.4.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -247,8 +244,11 @@ printf '%s\n' "$ARCHIVE"
 ![协调者分派、共享消息板唤醒与工作者生命周期](docs/images/coordinator-delegation.zh.svg)
 
 - `variant` 为 `base` 或 `coordination` 时每轮至少拉起一名任务工作者（观察者不计入）；`sizing` 允许轻量任务直接以 `[done]`、零工作者结束。
-- 启用 `channels` 后，`@name` 与 `@all` 跨频道唤醒，`@#channel` 仅唤醒订阅者，`@#main` 会被拒绝（请改用 `@all`）。
-- 尚未回复用户就调用 `swarm_wait` 会延迟至本轮结束停泊；宿主重启后存活成员挂载为 `stopped`，在消息板 `@name` 即可唤醒。
+- 新的 `post_message` 调用必须传入 `to`。例如 `{ to: ["@coordinator"], text: "已检查 @dev 和 @dev-2" }` 只发给协调者。正文、引文和简报里的名字均不增加收件人。省略 `to` 或指定未知目标会在写入前报错。用同一 `request_id` 重试时请保持收件人不变。
+- `to: []` 发布看板动态，可唤醒订阅全部可见动态的成员（`mentions_only: false`）。Monitor 始终等待发给它的消息或宿主 Tick。协调者用 `{ to: [], text: "[done] 已核验" }` 结束本轮。工作者汇报完成时应明确填写收件人。
+- `to: ["@dev"]` 只指定 dev，`to: ["group:dev"]` 指定 dev-1、dev-2 等编号成员。`@all` 面向全体，启用 `channels` 时还可用 `@#review` 指定订阅者（`@#main` 会被拒绝）。广播范围在发帖时确定，后加入者不会补收，广播也不会恢复 `stopped` 成员。
+- 协调者可直接点名恢复已停止成员。有效的单人监控告警、本轮直接上下级之间或未结任务的负责人和审阅者之间的单人请求也可能触发恢复。手动暂停仍有效。宿主重启延续当前轮次，显式重开则进入新一轮。
+- 回复用户前调用 `swarm_wait` 会推迟到回合结束再停泊。成员需先读完发给自己的消息，截断的内容可用 `read_board` 按序号取回。
 
 </details>
 
@@ -283,15 +283,19 @@ printf '%s\n' "$ARCHIVE"
 
 协调者使用 DSH 原生选择器。`swarm{action:"add"}` 新建成员遵循所属根会话在 `/swarmit settings` 中保存的执行者模型与推理强度（设为「跟随所属 Root」时包括工作者助手在内均跟随所属根会话），并拒绝传入 `provider`/`model`（`invalid_request`）。后续有权限的 `swarm{action:"model"}` 切模与配额恢复仍需分别传入 `swarm{action:"models"}` 返回的 `provider` 与完整 `id`（保留斜杠），保持人工暂停、状态与归属检查。
 
-协调者创建工作者时，`workspace` 参数决定工作目录（新建时若省略则回退到 `defaultWorkspaceMode`）。当使用 `fork` 且未显式指定 `workspace` 时，如果源成员拥有 `share` 或 `branch` 隔离工作区，SwarmBeat 会默认克隆源成员的每个 `share`/`branch` 工作区并保留未提交修改；若克隆途中失败，系统会原子回滚已新建的工作区。如需直接沿用根项目目录而不克隆，请显式传入 `workspace: "inherit"`。
+新建工作者时，`workspace` 默认采用 `defaultWorkspaceMode`。如果 `fork` 的源成员有私有工作区，省略 `workspace` 和 `paths` 会逐一克隆这些工作区当前的文件、未交接的修改和 Git 暂存状态。会话历史无法还原过去的文件。若需使用原项目目录，请显式传 `workspace: "inherit"`。
 
-| 模式                        | 实际行为                                                                                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inherit`（默认或显式指定） | 默认共用根项目目录（新建受 `defaultWorkspaceMode` 控制；`fork` 且源使用 `share`/`branch` 时默认改为克隆，传 `workspace: "inherit"` 可禁止克隆）。并发写入可能冲突。 |
-| `share`                     | 为该工作者单独复制项目，跳过顶层 `.git` 和 `node_modules`。其他文件可能包含本地密钥，也会被复制。                                                                   |
-| `branch`                    | 尝试从 `HEAD` 创建分离的 Git 工作树，新建时不包含未提交修改（`fork` 克隆时保留未提交修改）。没有 Git 仓库、没有提交或创建工作树失败时，回退到私有副本。             |
+| 模式      | 实际行为                                                                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inherit` | 在 DSH 现有授权范围内使用原项目目录。请避免同时修改同一文件。                                                                                                              |
+| `share`   | 每名工作者获得独立副本。即便这是默认模式，新建副本也必须指定非空的相对路径列表，如 `paths: ["src", "package.json"]`。仅在确需复制全部符合条件的内容时使用 `paths: ["."]`。 |
+| `branch`  | 以 `HEAD` 创建分离的 Git 工作树，新建时不含未提交修改。缺少仓库或提交，或无法创建工作树时，操作会失败并说明原因。                                                          |
 
-副本和工作树占用磁盘空间，无法提供安全隔离。终止工作者时可能移除其私有目录，请先复核并合入需要保留的修改。
+`paths` 只用于新建 `share` 副本，同一批次的成员共用这份清单。副本会递归排除版本管理目录、依赖、插件数据和默认识别的敏感文件。请查看排除说明，确认输入齐全。必需输入缺失或路径不安全会导致创建失败。副本和工作树占用磁盘，仍需设置 DSH 访问权限。
+
+使用 `retire` 前，请核对并合入修改，包括删除和权限变更。`kill` 会立即终止参与。只有确认执行已停止、目录归属明确、交接完成且没有活动引用后，才会清理私有目录。请按返回的位置和原因检查保留的文件。
+
+消息板首次以可写方式挂载时升级到格式 3。只读浏览和单独升级 DSH 不会转换格式。请勿用旧版插件写入升级后的消息板。
 
 使用默认数据目录且设置了 `DSH_HOME` 时，消息板、成员和运行状态保存在 `$DSH_HOME/agy-swarm/<rootSessionId>/`。未设置时，默认位置为宿主工作目录下的 `.swarm-data/<rootSessionId>/`。DSH 还会保存会话历史。退出、禁用或卸载插件后，这些数据仍会保留。
 
@@ -299,7 +303,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。`/beat` 别名已从注册、执行、斜杠菜单与重开路径退役（请将脚本切换为 `/swarmit`；未注册的 `/beat` 文本会作为普通聊天发送）。已验证归属原根会话与消息板的历史 `/beat` 命令旁会显示非独占的**命令胶囊**，历史 `/agy-swarm` 展示路径保持保留；点击历史胶囊仅只读打开消息板，不会触发重开。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.3`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.4`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

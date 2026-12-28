@@ -3,179 +3,216 @@ import {
   deriveMemberState,
   isMemberStarting,
   isMemberWakeBlocked,
-  type DecoratedBoardMessage,
+  isNarratorMember,
+  listensToBoardActivity,
   type SwarmMemberRecord,
 } from '@shared'
+import { collectUnreadMessages } from './delivery.ts'
+import { pendingNotifications, type WakePlan } from './planning.ts'
+import type { BoardWake } from './types.ts'
 
-export interface WakeHandoffRecord {
+interface WakeHandoffRecord {
   readonly deliveryId: string
-  readonly recipient: string
+  readonly admission: { confirmed: boolean }
+  readonly member: SwarmMemberRecord
+  readonly before: SwarmMemberRecord
   readonly roundEpoch: number
+  readonly roundStartSeq: number
   readonly originTurn: number | null
-  readonly originTurnClosed: boolean
-  readonly mentionsOnly: boolean
+  readonly originTurnClosed?: boolean
+  readonly triggerSeqs: readonly number[]
   readonly seqs: readonly number[]
-  readonly state: 'queued' | 'claimed'
+  readonly state: 'preparing' | 'queued' | 'claimed'
   readonly claimedTurn?: number
 }
 
 export class WakeHandoffTracker {
   readonly #entries = new Map<string, WakeHandoffRecord>()
 
-  recordQueued(input: Omit<WakeHandoffRecord, 'originTurnClosed' | 'state' | 'claimedTurn'>): void {
-    if (!input.seqs.length) return
-    this.#entries.set(input.deliveryId, {
-      ...input,
-      recipient: input.recipient.toLowerCase(),
-      originTurnClosed: false,
+  begin(input: Omit<WakeHandoffRecord, 'state'>): void {
+    this.#entries.set(input.deliveryId, { ...input, state: 'preparing' })
+  }
+
+  queued(id: string, plan: WakePlan): void {
+    const entry = this.#entries.get(id)
+    if (!entry || entry.state !== 'preparing') return
+    this.#entries.set(id, {
+      ...entry,
+      triggerSeqs: plan.triggerSeqs,
+      seqs: plan.delivery.seqs,
       state: 'queued',
     })
   }
 
+  get(recipient: string, id: string): WakeHandoffRecord | null {
+    const entry = this.#entries.get(id)
+    return entry?.member.name === recipient.toLowerCase() ? entry : null
+  }
+
   take(recipient: string, id: string): WakeHandoffRecord | null {
-    const e = this.#entries.get(id)
-    if (!e || e.recipient !== recipient.toLowerCase()) return null
-    this.#entries.delete(id)
-    return e
+    const entry = this.get(recipient, id)
+    if (entry) this.#entries.delete(id)
+    return entry
+  }
+
+  get pending(): boolean {
+    return this.#entries.size > 0
   }
 
   clearAll(): void {
     this.#entries.clear()
   }
 
-  excludedSeqsForTurn(recipient: string, epoch: number, turn: number | null): ReadonlySet<number> {
-    const key = recipient.toLowerCase()
-    const out = new Set<number>()
-    for (const e of this.#entries.values()) {
+  invalidate(board: Board): void {
+    for (const [id, entry] of this.#entries) {
+      const { member, before } = entry
       if (
-        e.recipient === key &&
-        e.roundEpoch === epoch &&
-        e.state === 'queued' &&
-        !e.originTurnClosed &&
-        (turn === null || e.originTurn === null || e.originTurn === turn)
+        board.member(member.name) !== member ||
+        isMemberWakeBlocked(member, board.finished) ||
+        member.paused ||
+        member.phase === 'failed' ||
+        deriveMemberState(member) === 'stopped' ||
+        member.dsh_session_id !== before.dsh_session_id ||
+        member.conversation_id !== before.conversation_id
       ) {
-        for (const seq of e.seqs) out.add(seq)
+        this.#entries.delete(id)
+      } else if (entry.roundEpoch !== board.roundEpoch) {
+        if (board.finished && isNarratorMember(member)) {
+          this.#entries.set(id, { ...entry, roundEpoch: board.roundEpoch })
+        } else {
+          this.#entries.delete(id)
+        }
       }
+    }
+  }
+
+  preparing(member: SwarmMemberRecord): boolean {
+    for (const entry of this.#entries.values()) {
+      if (entry.member === member && entry.state === 'preparing') return true
+    }
+    return false
+  }
+
+  excludedSeqs(
+    member: SwarmMemberRecord,
+    options: { readonly exceptId?: string; readonly guardTurn?: number | null } = {},
+  ): ReadonlySet<number> {
+    const out = new Set<number>()
+    for (const entry of this.#entries.values()) {
+      if (entry.member !== member || entry.deliveryId === options.exceptId) continue
+      if (
+        options.guardTurn !== undefined &&
+        (entry.originTurnClosed ||
+          entry.state === 'claimed' ||
+          (entry.originTurn !== null &&
+            options.guardTurn !== null &&
+            entry.originTurn !== options.guardTurn))
+      )
+        continue
+      for (const seq of entry.seqs) out.add(seq)
     }
     return out
   }
 
   dispatch(
     name: string,
-    epoch: number,
     kind: 'claimed' | 'discarded' | 'idle' | 'turn_end',
     deliveryId: string | undefined,
     detail: number | boolean | undefined,
     recover: (lost: readonly WakeHandoffRecord[], reason: string, reschedule: boolean) => void,
   ): void {
-    const key = name.toLowerCase()
-    const drop = (pred: (e: WakeHandoffRecord) => boolean): WakeHandoffRecord[] => {
-      const out: WakeHandoffRecord[] = []
-      for (const [id, e] of this.#entries) {
-        if (pred(e)) {
-          this.#entries.delete(id)
-          out.push(e)
-        }
+    if (kind === 'claimed' || kind === 'discarded') {
+      const entry = deliveryId && this.get(name, deliveryId)
+      if (!entry) return
+      if (kind === 'claimed' && typeof detail === 'number') {
+        this.#entries.set(entry.deliveryId, { ...entry, state: 'claimed', claimedTurn: detail })
+      } else if (kind === 'discarded') {
+        this.#entries.delete(entry.deliveryId)
+        recover([entry], 'handoff_discarded', detail === true)
       }
-      return out
+      return
     }
-    if (kind === 'claimed') {
-      const e = deliveryId !== undefined ? this.#entries.get(deliveryId) : undefined
-      if (e && e.recipient === key && typeof detail === 'number') {
-        this.#entries.set(deliveryId!, { ...e, state: 'claimed', claimedTurn: detail })
-      }
-    } else if (kind === 'discarded') {
-      const e = deliveryId !== undefined ? this.take(key, deliveryId) : null
-      if (e) recover([e], 'handoff_discarded', detail === true)
-    } else if (kind === 'idle') {
-      recover(
-        drop((e) => e.recipient === key && e.roundEpoch === epoch),
-        'handoff_lost',
-        true,
-      )
-    } else {
-      const turn = typeof detail === 'number' ? detail : undefined
-      for (const [id, e] of this.#entries) {
-        if (
-          e.recipient === key &&
-          !e.originTurnClosed &&
-          (e.originTurn === null || turn === undefined || e.originTurn === turn)
-        ) {
-          this.#entries.set(id, { ...e, originTurnClosed: true })
+    const lost: WakeHandoffRecord[] = []
+    for (const [id, entry] of this.#entries) {
+      if (entry.member.name !== name.toLowerCase()) continue
+      if (
+        kind === 'turn_end' &&
+        detail !== true &&
+        (entry.state !== 'claimed' || entry.claimedTurn !== detail)
+      ) {
+        if (entry.originTurn === null || detail === undefined || entry.originTurn === detail) {
+          this.#entries.set(id, { ...entry, originTurnClosed: true })
         }
+        continue
       }
-      if (detail === true) {
-        recover(
-          drop((e) => e.recipient === key && e.roundEpoch === epoch),
-          'turn_aborted',
-          false,
-        )
-      } else if (turn !== undefined) {
-        recover(
-          drop((e) => e.recipient === key && e.state === 'claimed' && e.claimedTurn === turn),
-          'handoff_unadmitted',
-          true,
-        )
-      }
+      if (entry.state === 'preparing' && kind === 'idle') continue
+      this.#entries.delete(id)
+      lost.push(entry)
     }
+    if (kind === 'idle') recover(lost, 'handoff_lost', true)
+    else if (detail === true) recover(lost, 'turn_aborted', false)
+    else recover(lost, 'handoff_unadmitted', true)
   }
 }
 
 export function recoverLostWakeHandoffs(
   board: Board,
-  closed: boolean,
-  tracksAdmission: boolean,
-  name: string,
   lost: readonly WakeHandoffRecord[],
   reason: string,
   reschedule: boolean,
-  unreadFor: (
-    member: SwarmMemberRecord,
-    afterSeq: number,
-    options?: { readonly mentionsOnly?: boolean },
-  ) => readonly DecoratedBoardMessage[],
-  scheduleWake: (
-    name: string,
-    context: { readonly reason: string; readonly triggerSeq: number | null },
-  ) => void,
+  excluded: ReadonlySet<number>,
+  scheduleWake: (name: string, request: BoardWake) => void,
 ): void {
-  if (!lost.length) return
-  const m = board.member(name)
-  const round = board.currentRoundStartSeq()
-  const seqs = [...new Set(lost.flatMap((e) => e.seqs))]
-  if (tracksAdmission) {
-    for (const seq of seqs) {
-      if (m && !board.isUnread(seq, name, m.last_read_seq)) continue
-      board.recordDeliveryOutcome({
-        seq,
-        recipient: name,
-        status: 'failed',
-        path: 'wake',
-        reason,
-        roundStartSeq: round,
-      })
-    }
+  const oldest = lost[0]
+  if (!oldest) return
+  const { member, before, roundStartSeq } = oldest
+  const { name } = member
+  if (board.member(name) !== member || roundStartSeq !== board.currentRoundStartSeq()) return
+  const candidates = new Set(lost.flatMap((entry) => entry.triggerSeqs))
+  const pending = pendingNotifications(
+    board,
+    member,
+    collectUnreadMessages(
+      board,
+      deriveMemberState(before) === 'stopped' ? before : member,
+      member.last_read_seq,
+      { mentionsOnly: !listensToBoardActivity(before) },
+    ).filter((post) => candidates.has(post.seq)),
+    excluded,
+  )
+  for (const { seq } of pending) {
+    board.recordDeliveryOutcome({
+      seq,
+      recipient: name,
+      status: 'failed',
+      path: 'wake',
+      reason,
+      roundStartSeq,
+    })
   }
   if (
     !reschedule ||
-    closed ||
-    !m ||
-    isMemberWakeBlocked(m, board.finished) ||
-    m.paused ||
-    m.phase === 'failed'
+    !candidates.size ||
+    isMemberWakeBlocked(member, board.finished) ||
+    member.paused ||
+    member.phase === 'failed' ||
+    isMemberStarting(member)
   )
     return
-  const mentionsOnly = lost.every((e) => e.mentionsOnly)
-  const unread = unreadFor(m, Math.max(m.last_read_seq, 0), { mentionsOnly }).filter((p) =>
-    seqs.includes(p.seq),
-  )
-  if (!unread.length) return
-  if (deriveMemberState(m) === 'working' && !isMemberStarting(m)) {
-    board.transitionMember(name, {
-      type: 'park',
-      since: Math.max(m.last_read_seq, 0),
-      mentionsOnly,
-    })
+  if (deriveMemberState(member) === 'working' && excluded.size === 0) {
+    if (deriveMemberState(before) === 'stopped') {
+      board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
+    } else {
+      board.transitionMember(name, {
+        type: 'park',
+        since: member.last_read_seq,
+        mentionsOnly: !listensToBoardActivity(before),
+      })
+    }
   }
-  scheduleWake(name, { reason: 'board_moved', triggerSeq: unread.at(-1)?.seq ?? null })
+  if (pending.length)
+    scheduleWake(name, {
+      reason: 'board_moved',
+      triggerSeqs: pending.map((post) => post.seq),
+    })
 }

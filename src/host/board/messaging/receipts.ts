@@ -4,11 +4,12 @@ import type {
   BoardPostRecord,
   PostDeliveryDetail,
   RecipientDeliveryReceipt,
+  RouteTarget,
   RecipientReadStatus,
   SwarmMemberRecord,
 } from '@shared'
 import { appendJsonLine, nowIso, readJsonLines } from '@host/persistence'
-import type { MutableMemberRecord } from '../types.ts'
+import type { BoardOptions, MutableMemberRecord, RecordDeliveryInput } from '../types.ts'
 
 interface ReceiptTargetsEvent {
   readonly type: 'targets'
@@ -22,13 +23,8 @@ interface ReceiptTargetsEvent {
   readonly time: string
 }
 
-interface ReceiptOutcomeEvent {
+interface ReceiptOutcomeEvent extends Omit<RecordDeliveryInput, 'roundStartSeq'> {
   readonly type: 'outcome'
-  readonly seq: number
-  readonly recipient: string
-  readonly status: DeliveryOutcomeStatus
-  readonly path?: 'wake' | 'in_turn' | 'brief'
-  readonly reason?: string
   readonly round_start_seq: number
   readonly time: string
 }
@@ -135,6 +131,13 @@ export class BoardReceiptStore {
       this.#applyEvent(event)
     }
     this.#recovered = new Set(this.#broadcast.notified)
+    for (const { outcomes } of this.#targets.values()) {
+      for (const [name, pending] of outcomes) {
+        if (pending.status === 'queued' && pending.delivery_id) {
+          outcomes.set(name, { ...pending, status: 'unknown', reason: 'admission_unconfirmed' })
+        }
+      }
+    }
   }
 
   #applyEvent(event: ReceiptEvent, onChange?: () => void): void {
@@ -222,7 +225,7 @@ export class BoardReceiptStore {
   recordOutcome({
     roundStartSeq,
     ...outcome
-  }: Omit<ReceiptOutcomeEvent, 'type' | 'time' | 'round_start_seq'> & {
+  }: RecordDeliveryInput & {
     readonly roundStartSeq: number
   }): void {
     const target = this.#targets.get(outcome.seq)
@@ -257,6 +260,11 @@ export class BoardReceiptStore {
       !target?.resolved.length ||
       !target.resolved.every((name) => target.outcomes.get(name)?.status === 'admitted')
     )
+  }
+
+  blocksDelivery(seq: number, name: string): boolean {
+    const reason = this.#targets.get(seq)?.outcomes.get(name)?.reason
+    return reason === 'admission_unconfirmed' || reason === 'monitor_inactive'
   }
 
   pendingWakes(seq: number) {
@@ -333,8 +341,7 @@ export class BoardReceiptStore {
   }
 
   getResolvedTargets(seq: number): readonly string[] | null {
-    const entry = this.#targets.get(seq)
-    return entry !== undefined ? entry.resolved : null
+    return this.#targets.get(seq)?.resolved ?? null
   }
 
   getWarnings(seq: number): readonly string[] {
@@ -344,36 +351,49 @@ export class BoardReceiptStore {
   getDetail(
     seq: number,
     membersMap: ReadonlyMap<string, MutableMemberRecord | SwarmMemberRecord>,
+    route: BoardPostRecord['route'],
+    canDeliver?: BoardOptions['canDeliverMonitorAlert'],
   ): PostDeliveryDetail {
     const target = this.#targets.get(seq)
-    if (target === undefined) {
+    const audience: readonly Pick<RouteTarget, 'member' | 'suppressed'>[] | undefined =
+      route?.targets ?? target?.resolved.map((member) => ({ member }))
+    if (!audience) {
       return { seq, legacy: true, unresolved: [], recipients: [], warnings: [] }
     }
-    const recipients: RecipientDeliveryReceipt[] = target.resolved.map((name) => {
-      const outcome = target.outcomes.get(name)
+    const recipients: RecipientDeliveryReceipt[] = audience.map(({ member: name, suppressed }) => {
+      const outcome = target?.outcomes.get(name)
       const member = membersMap.get(name)
+      const expired =
+        route?.targets[0]?.authority === 'monitor' &&
+        outcome?.status === 'queued' &&
+        !outcome.delivery_id &&
+        member &&
+        canDeliver?.(seq, member) === false
+      const reason = expired ? 'stall_resolved' : outcome ? outcome.reason : suppressed
       const readStatus: RecipientReadStatus =
         member === undefined || member.killed
           ? 'unknown'
           : this.#read.get(seq)?.has(name) ||
-              (member.last_read_seq >= seq && !target.late.has(name) && !this.isOmitted(seq, name))
+              (member.last_read_seq >= seq && !target?.late.has(name) && !this.isOmitted(seq, name))
             ? 'read'
             : 'unread'
       return {
         recipient: name,
-        status: outcome?.status ?? 'unknown',
+        status: expired
+          ? 'suppressed'
+          : (outcome?.status ?? (suppressed ? 'suppressed' : 'unknown')),
         read_status: readStatus,
         ...(outcome?.path !== undefined ? { path: outcome.path } : {}),
-        ...(outcome?.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(reason !== undefined ? { reason } : {}),
         ...(outcome?.time !== undefined ? { updated_at: outcome.time } : {}),
       }
     })
     return {
       seq,
       legacy: false,
-      unresolved: target.unresolved,
+      unresolved: target?.unresolved ?? [],
       recipients,
-      warnings: target.warnings,
+      warnings: target?.warnings ?? [],
     }
   }
 }

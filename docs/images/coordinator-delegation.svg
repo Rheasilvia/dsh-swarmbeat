@@ -60,7 +60,7 @@
   <text x="532" y="145" font-size="11" fill="#E3E8FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">* (all)</text>
 
   <line x1="350" y1="168" x2="582" y2="168" stroke="#253152" stroke-width="1"/>
-  <text x="350" y="187" font-size="10.5" font-weight="600" fill="#8590A8" letter-spacing="0.7">WAKE ROUTING</text>
+  <text x="350" y="187" font-size="10.5" font-weight="600" fill="#8590A8" letter-spacing="0.7">RECIPIENTS IN post_message.to</text>
 
   <rect x="350" y="198" width="104" height="24" rx="6" fill="#13261C" stroke="#24593B" stroke-width="1"/>
   <text x="402" y="214" font-size="10.5" fill="#4ADE80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">@name / @all</text>
@@ -110,7 +110,7 @@
   <rect x="640" y="320" width="292" height="72" rx="12" fill="#1D1A15" stroke="#6E541C" stroke-width="1.2" stroke-dasharray="5 3"/>
   <text x="656" y="346" font-size="12" font-weight="700" fill="#FFB81F" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">stopped</text>
   <text x="916" y="346" font-size="10.5" fill="#B8A274" text-anchor="end">after restart / reopen</text>
-  <text x="656" y="370" font-size="11.5" fill="#B8C0D4">Surviving members revive on @name</text>
+  <text x="656" y="370" font-size="11.5" fill="#B8C0D4">Only authorized requests can restore members</text>
 
   <rect x="28" y="408" width="904" height="48" rx="10" fill="#181B24" stroke="#4D352B" stroke-width="1.2" stroke-dasharray="5 4"/>
   <rect x="42" y="420" width="118" height="24" rx="6" fill="#2A1C16" stroke="#663924" stroke-width="1"/>

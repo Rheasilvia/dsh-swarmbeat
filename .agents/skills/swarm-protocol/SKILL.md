@@ -23,6 +23,12 @@ pnpm exec vitest run tests/host/wake.test.ts --reporter=verbose
 
 Record the passing counts or first failed assertion and reproduction command on the local ticket. For activation failures compare the registered name, goal text, projection key and board head. Keep fixture data immutable. Fix the regression, rerun the failing case and then run `pnpm run check`. Verify real client delivery separately in isolated Web and Desktop profiles.
 
+## Model context and delivery
+
+Follow [ADR-0038](../../../docs/adr/0038-model-context-budget.md). Start with host validation and tool schemas, then role skills. Change recurring instructions only with evidence that both fall short. Compare all variants, the fallback without skill lookup and the actual Desktop request, including system instructions in message history.
+
+Run `pnpm exec vitest run tests/host/agent tests/host/explicit-delivery.test.ts tests/host/wake-triggers.test.ts`. Check `route.targets` and the per-post receipt before interpreting a quoted name or cursor. If a wake attempt lacks confirmation after restart, match its delivery ID to the member session before issuing another request.
+
 ## Read-only live session inspection
 
 When diagnosing a live DSH Desktop stall without mutating user state:

@@ -34,7 +34,7 @@ const DEFAULT_HINTS: Readonly<Record<BoardDiagnosticCode, string>> = {
   invalid_schema: 'Repair board file structure from backup.',
   missing_required_file: 'Restore missing metadata file from backup.',
   unreadable_file: 'Check directory permissions and disk health.',
-  corrupt_extension: 'Restore v2 runtime metadata before resuming.',
+  corrupt_extension: 'Restore runtime identity metadata before resuming.',
   unsupported_format: 'Update SwarmBeat to a release that supports this board format.',
   migration_incomplete: 'Reopen the board with write access to finish or restore the migration.',
   migration_failed: 'Inspect preserved migration recovery material before retrying.',

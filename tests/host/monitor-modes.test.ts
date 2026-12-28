@@ -128,6 +128,7 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
         )
 
         await reloaded.swarm.executeTool('coordinator', 'post_message', {
+          to: ['@worker-a'],
           text: '@worker-a progress checkpoint',
         })
         expect(reloaded.swarm.board.projectionSummary().stall_alert ?? null).toBeNull()
@@ -265,7 +266,7 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
           format_version?: number
           monitor_mode?: string
         }
-        expect(runtimeJson.format_version).toBe(2)
+        expect(runtimeJson.format_version).toBe(3)
         expect(runtimeJson.monitor_mode).toBe('off')
 
         await expect(
@@ -299,6 +300,7 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
         })
         await expect(
           reloadedOff.swarm.executeTool('team-watch', 'post_message', {
+            to: ['@coordinator'],
             text: '@coordinator [stall] stale alert after mode off',
           }),
         ).rejects.toThrow(/monitor|off|stale|active/i)
@@ -357,38 +359,63 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
       swarm.onTurnStart('coordinator')
       await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
       await expect(
-        swarm.executeTool('team-watch', 'post_message', { text: '[stall] @all check board' }),
+        swarm.executeTool('team-watch', 'post_message', {
+          to: ['@all'],
+          text: '[stall] @all check board',
+        }),
       ).rejects.toThrow(/@all/i)
       await expect(
         swarm.executeTool('team-watch', 'post_message', {
+          to: ['@alpha', '@coordinator'],
           text: '[stall] @alpha @coordinator check',
         }),
       ).rejects.toThrow(/exactly one/i)
       await expect(
-        swarm.executeTool('team-watch', 'post_message', { text: '[stall] @reporter check' }),
+        swarm.executeTool('team-watch', 'post_message', {
+          to: ['@reporter'],
+          text: '[stall] @reporter check',
+        }),
       ).rejects.toThrow(/non-auxiliary/i)
       await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'off' })
       await expect(
-        swarm.executeTool('team-watch', 'post_message', { text: '@all untagged ping' }),
+        swarm.executeTool('team-watch', 'post_message', {
+          to: ['@all'],
+          text: '@all untagged ping',
+        }),
       ).rejects.toThrow(/off/i)
       await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'passive' })
       await expect(
-        swarm.executeTool('team-watch', 'post_message', { text: '@alpha untagged ping' }),
+        swarm.executeTool('team-watch', 'post_message', {
+          to: ['@alpha'],
+          text: '@alpha untagged ping',
+        }),
       ).rejects.toThrow(/passive/i)
 
       await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
       await expect(
         swarm.executeTool('team-watch', 'post_message', {
+          to: ['@alpha'],
           text: '[stall] @alpha check impossible #12345',
         }),
       ).rejects.toThrow(/12345|non-existent/i)
       await expect(
         swarm.executeTool('team-watch', 'post_message', {
+          to: ['@alpha'],
           text: '[stall] @alpha missing citation',
         }),
       ).rejects.toThrow(/cite at least one/i)
+      for (const name of ['coordinator', 'team-watch', 'alpha']) {
+        swarm.board.transitionMember(name, {
+          type: 'park',
+          since: swarm.board.head,
+          mentionsOnly: true,
+        })
+      }
+      await vi.advanceTimersByTimeAsync(30_000)
+      swarm.onTurnStart('team-watch')
       const validPost = await swarm.executeTool('team-watch', 'post_message', {
-        text: '[stall] @alpha check brief #1',
+        to: ['@alpha'],
+        text: '[stall] @alpha check brief #2',
       })
       expect(validPost.ok).toBe(true)
     } finally {

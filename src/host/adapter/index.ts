@@ -27,3 +27,4 @@ export {
   buildBlockedSwarmMemberResumeError,
   createBlockedSwarmMemberResumeError,
 } from './members/resume.ts'
+export type { WorkingDirectoryAccessRequest } from './shared/boundary.ts'

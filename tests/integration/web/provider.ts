@@ -129,6 +129,17 @@ export interface BlockedObservation {
   readonly retired: ReadonlyArray<{ readonly role: string; readonly wrapped: boolean }>
 }
 
+export function assertPostFinishIsolation(blocked: readonly BlockedObservation[]): void {
+  assert.deepEqual(
+    blocked.map(({ phase }) => phase),
+    ['live', 'restart'],
+  )
+  for (const item of blocked) {
+    assert(item.guidance, `Missing /swarmit guidance in ${item.phase} send_message result`)
+    assert(!item.unavailable, `Generic unavailable error in ${item.phase} send_message result`)
+  }
+}
+
 export type Provider = Awaited<ReturnType<typeof listen>>
 export async function listen() {
   const queue: ReturnType<typeof turn>[] = []

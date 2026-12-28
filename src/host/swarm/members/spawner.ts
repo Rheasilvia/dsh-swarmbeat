@@ -1,8 +1,5 @@
 import type { Board } from '@host/board'
 import {
-  isMonitorMember,
-  isNarratorMember,
-  resolveEffectiveRole,
   type ResolvedAddIdentity,
   type SwarmExecutorModelConfig,
   type SwarmMemberRecord,
@@ -17,11 +14,7 @@ import {
   type ValidatedAddPlan,
 } from './preflight.ts'
 import type { SwarmAddArgs } from '../commands/schemas.ts'
-import {
-  DISPATCH_TURN_NOTE,
-  resolveMemberWorkspaceMode,
-  type PlannedMemberRequest,
-} from '../helpers.ts'
+import { DISPATCH_TURN_NOTE, resolveMemberWorkspaceMode } from '../helpers.ts'
 import {
   buildRuntimeAddFailure,
   maybeMarkCoordinatorUnlockPending,
@@ -41,7 +34,7 @@ export interface WorkerSpawnerOptions {
   readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
-  readonly startMonitorTimer: (name: string) => void
+  readonly onMonitorAdded: (name: string) => void
   readonly onMemberWorkspaceReady?: (name: string) => void | Promise<void>
   readonly onMemberSpawnFailed?: (name: string) => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
@@ -50,7 +43,7 @@ export interface WorkerSpawnerOptions {
 export class WorkerSpawner {
   readonly #opts: WorkerSpawnerOptions
   readonly #chOn: boolean
-  readonly #reserved = new Set<string>()
+  readonly #reserved = new Map<string, ResolvedAddIdentity>()
   readonly #missed = new Map<string, Set<number>>()
   #adding = 0
 
@@ -115,29 +108,24 @@ export class WorkerSpawner {
           ...(args.thread_id !== undefined ? { thread_id: args.thread_id } : {}),
           ...(args.task_id !== undefined ? { task_id: args.task_id } : {}),
         },
-        requests: prepared.requests,
-        identities: confirmed.identities,
-        homeChannel: confirmed.homeChannel,
-        effectiveChannels: confirmed.effectiveChannels,
-        selection: prepared.selection,
-        forkSource: confirmed.forkSource,
-        forkSnapshot: prepared.forkSnapshot,
+        ...prepared,
+        ...confirmed,
       }
-      return await this.#withReservedNames(plan.requests, () => this.#spawnPlan(adder, args, plan))
+      return await this.#withReservations(plan.identities, () => this.#spawnPlan(adder, args, plan))
     } finally {
       this.#adding -= 1
     }
   }
 
-  async #withReservedNames<T>(
-    requests: readonly PlannedMemberRequest[],
+  async #withReservations<T>(
+    identities: ValidatedAddPlan['identities'],
     fn: () => Promise<T>,
   ): Promise<T> {
-    for (const request of requests) this.#reserved.add(request.name)
+    for (const [name, identity] of identities) this.#reserved.set(name, identity)
     try {
       return await fn()
     } finally {
-      for (const request of requests) this.#reserved.delete(request.name)
+      for (const name of identities.keys()) this.#reserved.delete(name)
     }
   }
 
@@ -159,47 +147,30 @@ export class WorkerSpawner {
     for (let index = 0; index < plan.requests.length; index += 1) {
       const request = plan.requests[index]!
       try {
-        const fallbackRole = resolveEffectiveRole({ name: request.name })
-        const identity: ResolvedAddIdentity = plan.identities.get(request.name) ?? {
-          role: fallbackRole,
-          publicRole: fallbackRole === 'coordinator' ? 'worker' : fallbackRole,
-        }
-        const role = identity.role
+        const identity = plan.identities.get(request.name)!
         const workspaceKind = resolveMemberWorkspaceMode(
           args.workspace,
           o.getDefaultWorkspaceMode(),
           {
             name: request.name,
-            role,
-            ...(identity.duty !== undefined ? { duty: identity.duty } : {}),
+            ...identity,
             public_role: identity.publicRole,
           },
         )
         const summary = await spawnWorkerMember({
-          board: o.board,
-          workspaces: o.workspaces,
-          adapter: o.adapter,
-          isClosed: o.isClosed,
-          assembleMemberPrompt: o.assembleMemberPrompt,
+          ...o,
           adder,
-          role,
-          ...(identity.duty !== undefined ? { duty: identity.duty } : {}),
-          publicRole: identity.publicRole,
+          ...identity,
           requestedWorkspace: args.workspace,
+          paths: args.paths,
           workspaceKind,
           plan,
           request,
           pendingMissedSeqs: this.#missed.get(request.name),
           onMissedMentions: (seqs) => this.#recordMissedMentions(request.name, seqs),
-          ...(o.onMemberWorkspaceReady !== undefined
-            ? { onMemberWorkspaceReady: o.onMemberWorkspaceReady }
-            : {}),
-          ...(o.onMemberSpawnFailed !== undefined
-            ? { onMemberSpawnFailed: o.onMemberSpawnFailed }
-            : {}),
         })
         this.#missed.delete(request.name)
-        if (isMonitorMember({ name: request.name, role })) o.startMonitorTimer(request.name)
+        if (identity.publicRole === 'monitor') o.onMonitorAdded(request.name)
         startedNames.push(request.name)
         added.push(summary)
       } catch (error) {
@@ -217,13 +188,7 @@ export class WorkerSpawner {
     const baseNote =
       added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${added[0]?.name ?? ''}.`
     const narratorNames = added
-      .filter((entry) => {
-        const entryRole = plan.identities.get(entry.name)?.role
-        return isNarratorMember({
-          name: entry.name,
-          ...(entryRole !== undefined ? { role: entryRole } : {}),
-        })
-      })
+      .filter((entry) => plan.identities.get(entry.name)?.publicRole === 'narrator')
       .map((entry) => entry.name)
     const narratorNote =
       narratorNames.length > 0

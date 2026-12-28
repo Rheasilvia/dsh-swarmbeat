@@ -94,6 +94,7 @@ export function createDefaultScenarioPolicy(spec: ScenarioSpec): ScriptedScenari
             {
               name: 'post_message',
               args: {
+                to: [],
                 text: `[done] ${spec.summary ?? 'Swarm complete.'}${verifiedSuffix} Completed slices: ${spec.slices.map((s) => s.name).join(', ')}.`,
               },
             },
@@ -172,6 +173,7 @@ export function createForkScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioPo
               {
                 name: 'post_message',
                 args: {
+                  to: [],
                   text: `[done] Fork probe complete. Forked worker reported (#${String(forkedPost?.seq ?? '?')}); fresh worker lacked context (#${String(coldPost?.seq ?? '?')}).`,
                 },
               },
@@ -199,7 +201,7 @@ export function createForkScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioPo
         return {
           text: '',
           calls: [
-            { name: 'post_message', args: { text } },
+            { name: 'post_message', args: { to: ['@coordinator'], text } },
             { name: 'swarm_wait', args: { since: member.last_read_seq, mentions_only: true } },
           ],
           done: false,
@@ -214,7 +216,10 @@ export function createForkScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioPo
           calls: [
             {
               name: 'post_message',
-              args: { text: '@coordinator [done] recorded auth spec in seed context.' },
+              args: {
+                to: ['@coordinator'],
+                text: '@coordinator [done] recorded auth spec in seed context.',
+              },
             },
             { name: 'swarm_wait', args: { since: member.last_read_seq, mentions_only: true } },
           ],
@@ -273,6 +278,7 @@ export function createQuotaScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioP
             {
               name: 'post_message',
               args: {
+                to: [],
                 text: `[done] ${spec.summary ?? 'Swarm complete.'} Completed slices: ${spec.slices.map((s) => s.name).join(', ')}.`,
               },
             },
@@ -307,7 +313,9 @@ export function createStallScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioP
           .posts()
           .some(
             (m) =>
-              m.agent === 'coordinator' && /@stuck/.test(m.text) && /status|continue/i.test(m.text),
+              m.agent === 'coordinator' &&
+              m.route?.selectors.includes('@stuck') &&
+              m.text.includes('[nudge]'),
           )
         if (
           stuck !== null &&
@@ -321,6 +329,7 @@ export function createStallScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioP
               {
                 name: 'post_message',
                 args: {
+                  to: ['@stuck'],
                   text: '@stuck [nudge] please continue your assignment and post @coordinator [done].',
                 },
               },
@@ -334,7 +343,7 @@ export function createStallScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioP
             calls: [
               {
                 name: 'post_message',
-                args: { text: '[done] Stall drill resolved by monitor and coordinator.' },
+                args: { to: [], text: '[done] Stall drill resolved by monitor and coordinator.' },
               },
             ],
             done: false,
@@ -365,6 +374,7 @@ export function createStallScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioP
             {
               name: 'post_message',
               args: {
+                to: ['@coordinator'],
                 text: '@coordinator [done] resumed after monitor stall alert; work finished.',
               },
             },

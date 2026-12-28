@@ -7,8 +7,10 @@ import type {
   SwarmPromptTarget,
   SwarmToolExecutor,
 } from '@host/swarm'
+import type { WorkspaceAuthority } from './isolation.ts'
 
 export interface DshAdapterRuntime {
+  readonly workspaceAuthority?: WorkspaceAuthority
   readonly channelsEnabled?: boolean
   readonly isFinished?: () => boolean
   readonly resolveMember: (memberName: string) => SwarmMemberRecord | null

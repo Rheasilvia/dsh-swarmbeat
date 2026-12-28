@@ -1,11 +1,19 @@
 import { createHash } from 'node:crypto'
-import { hasControlChar, type BoardPostKind, type BoardPostRecord, type BoardRecord } from '@shared'
+import {
+  normalizedSelectors,
+  hasControlChar,
+  type BoardPostKind,
+  type BoardPostRecord,
+  type BoardRecord,
+} from '@shared'
 import { BoardStorageError } from '@host/persistence'
 import { isControlRecord } from '../types.ts'
 
 export const MAX_REQUEST_ID_LENGTH = 128
 
 export interface PostIntentInput {
+  readonly to?: readonly string[]
+  readonly operation?: 'post' | 'brief' | 'assignment'
   readonly text: string
   readonly channelPresent: boolean
   readonly channelNormalized: string | null
@@ -36,6 +44,9 @@ export function computePostIntentHash(intent: PostIntentInput): string {
     intent.kind ?? null,
     intent.taskId ?? null,
     intent.threadId ?? null,
+    ...(intent.to !== undefined
+      ? [intent.operation ?? 'post', normalizedSelectors(intent.to)]
+      : []),
   ])
   return createHash('sha256').update(canonical, 'utf8').digest('hex')
 }

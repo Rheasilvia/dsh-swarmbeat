@@ -14,14 +14,11 @@ import {
   SwarmOverviewViewSchema,
   TASK_STATES,
   VERDICT_DECISIONS,
-  type SwarmMemberDuty,
-  type SwarmMemberRole,
-  type SwarmPublicRole,
 } from '@shared'
 import { assembleSystemPrompt, skillsForPublicRole, TOOL_JSON_SCHEMAS } from '@host/agent'
 import { buildSwarmToolsForMember } from '@host'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@host/providers'
+import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from '../swarm/scripted/adapter.ts'
 
@@ -35,8 +32,10 @@ interface SkillDefLike {
   }
 }
 
-function propsOf(tool: { readonly parameters: unknown }): Record<string, { enum?: string[] }> {
-  return (tool.parameters as { properties: Record<string, { enum?: string[] }> }).properties
+type ToolProperties = Record<string, { enum?: string[]; description?: string }>
+
+function propsOf(tool: { readonly parameters: unknown }): ToolProperties {
+  return (tool.parameters as { properties: ToolProperties }).properties
 }
 
 describe('Architecture B tools, scoped DSH skills, and full-stack eager context budgets', () => {
@@ -95,6 +94,11 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(workerTools.stage_artifact).toBeDefined()
     const workerTaskProps = propsOf(workerTools.swarm_task!)
     expect(workerTaskProps['action']?.enum).toEqual(['list', 'get', 'update', 'submit'])
+    for (const key of ['owner', 'thread_id']) {
+      expect(workerTaskProps[key]?.description).toMatch(/list filter only/i)
+      expect(coordTaskProps[key]?.description).not.toMatch(/list filter only/i)
+    }
+    expect(workerTaskProps['action']?.description).toMatch(/only owners update/i)
     expect(workerTaskProps['evidence']).toBeDefined()
     expect(workerTaskProps['decision']).toBeUndefined()
     expect(workerTaskProps['reviewer_id']).toBeUndefined()
@@ -131,6 +135,55 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(narratorTaskProps['action']?.enum).toEqual(['list', 'get'])
   })
 
+  it.each([true, false])(
+    'exposes explicit delivery to every posting role with channels=%s',
+    (channels) => {
+      const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+      for (const identity of [
+        { role: 'coordinator' },
+        { role: 'worker' },
+        { role: 'worker', duty: 'verifier' },
+        { role: 'monitor' },
+      ] as const) {
+        const { post_message: post, swarm } = buildSwarmToolsForMember(execute, identity.role, {
+          ...identity,
+          channels,
+        })
+        expect(post.parameters).toHaveProperty('required', expect.arrayContaining(['to', 'text']))
+        expect(post.parameters).toMatchObject({
+          properties: { to: { type: 'array', items: { type: 'string' } } },
+        })
+        const contract = JSON.stringify([post.description, post.parameters])
+        expect(contract).toContain('[]')
+        expect(contract).toContain('group:dev')
+        expect(contract).toContain('@all')
+        expect(contract.includes('@#channel')).toBe(channels)
+        expect(contract).toMatch(/text never routes/i)
+        if (identity.role === 'coordinator') {
+          expect(contract).toMatch(/\[done\] stops workers.*alone and last/i)
+        } else {
+          expect(contract).not.toMatch(/closes with|alone and last/i)
+        }
+        if (identity.role === 'monitor' || 'duty' in identity) {
+          expect(propsOf(swarm)['paths']).toBeUndefined()
+        } else {
+          expect(propsOf(swarm)['paths']).toMatchObject({
+            type: 'array',
+            items: { type: 'string' },
+          })
+          expect(propsOf(swarm)['paths']).toHaveProperty(
+            'description',
+            expect.stringMatching(/required.*share.*relative/i),
+          )
+          expect(propsOf(swarm)['brief']).not.toHaveProperty(
+            'description',
+            expect.stringMatching(/mentions route/i),
+          )
+        }
+      }
+    },
+  )
+
   it('executes Turn-1 planning, flat-arg worker submit, and flat-arg verifier verdict end to end', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-archb-e2e-'))
     tempDirs.push(dir)
@@ -156,7 +209,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
 
     try {
       await expect(
-        orch.executeTool('coordinator', 'post_message', { text: 'early post' }),
+        orch.executeTool('coordinator', 'post_message', { to: [], text: 'early post' }),
       ).rejects.toThrow(/not available until your next turn/i)
 
       const goalRes = await orch.executeTool('coordinator', 'swarm_thread' as never, {
@@ -380,92 +433,6 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(narratorWithoutSkills.fullText).toContain('feedback_ack')
   })
 
-  it('enforces full-stack eager context budgets (System Prompt + Role Tool Schemas + Skill Catalog Entry)', () => {
-    const noopExec = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
-    const budgets: ReadonlyArray<{
-      readonly publicRole: SwarmPublicRole
-      readonly role: SwarmMemberRole
-      readonly duty?: SwarmMemberDuty
-      readonly name: string
-      readonly overviewFile?: string
-      readonly maxSysChars: number
-      readonly maxFullEagerChars: number
-    }> = [
-      {
-        publicRole: 'coordinator',
-        role: 'coordinator',
-        name: 'coordinator',
-        maxSysChars: 3_150,
-        maxFullEagerChars: 11_900,
-      },
-      {
-        publicRole: 'worker',
-        role: 'worker',
-        name: 'api-owner',
-        maxSysChars: 1_400,
-        maxFullEagerChars: 7_950,
-      },
-      {
-        publicRole: 'verifier',
-        role: 'worker',
-        duty: 'verifier',
-        name: 'qa-rev',
-        maxSysChars: 1_120,
-        maxFullEagerChars: 5_550,
-      },
-      {
-        publicRole: 'monitor',
-        role: 'monitor',
-        name: 'monitor',
-        maxSysChars: 1_950,
-        maxFullEagerChars: 5_060,
-      },
-      {
-        publicRole: 'narrator',
-        role: 'narrator',
-        name: 'narrator',
-        overviewFile: '/tmp/swarm/view.json',
-        maxSysChars: 1_150,
-        maxFullEagerChars: 4_200,
-      },
-    ]
-
-    const violations: string[] = []
-    for (const b of budgets) {
-      const sys = assembleSystemPrompt({
-        role: b.role,
-        ...(b.duty ? { duty: b.duty } : {}),
-        name: b.name,
-        ...(b.overviewFile ? { overviewFile: b.overviewFile } : {}),
-      }).fullText
-      const toolMap = buildSwarmToolsForMember(noopExec, b.name, {
-        role: b.role,
-        ...(b.duty ? { duty: b.duty } : {}),
-        channels: true,
-      })
-      const activeTools = Object.entries(toolMap)
-        .filter(
-          ([k, t]) => t !== undefined && !(b.publicRole === 'narrator' && k === 'post_message'),
-        )
-        .map(([, t]) => ({
-          type: 'function',
-          function: { name: t.name, description: t.description, parameters: t.parameters },
-        }))
-      const toolsJson = JSON.stringify(activeTools)
-      const catalogChars = skillsForPublicRole(b.publicRole)
-        .map((s) => `- \`${s.name}\`: ${s.description}`.length)
-        .reduce((acc, n) => acc + n, 0)
-      const fullEager = sys.length + toolsJson.length + catalogChars
-      if (sys.length > b.maxSysChars) {
-        violations.push(`${b.publicRole} sys: ${sys.length} > ${b.maxSysChars}`)
-      }
-      if (fullEager > b.maxFullEagerChars) {
-        violations.push(`${b.publicRole} fullEager: ${fullEager} > ${b.maxFullEagerChars}`)
-      }
-    }
-    expect(violations).toEqual([])
-  })
-
   it('allows clearing reviewer_id with null and persists waiting, progress, and ref_seq via flat swarm_task tool calls', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-task-flat-'))
     tempDirs.push(dir)
@@ -559,6 +526,7 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       expect(orch.board.tasks.getTask('t-1')?.reviewer_id).toBeNull()
 
       const post = await orch.executeTool('api-owner', 'post_message', {
+        to: ['@coordinator'],
         text: '@coordinator Need sample fixture',
       })
       await workerTaskTool.execute(
@@ -713,36 +681,34 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       role: 'coordinator',
       channels: true,
     })
-    const nameProp = propsOf(coordTools.swarm)['name'] as { description?: string } | undefined
+    const nameProp = propsOf(coordTools.swarm)['name']
     expect(nameProp?.description).toMatch(/required for add/i)
 
-    const nProp = propsOf(coordTools.swarm)['n'] as { description?: string } | undefined
+    const nProp = propsOf(coordTools.swarm)['n']
     expect(nProp?.description).toMatch(/>1|single/i)
 
-    const briefProp = propsOf(coordTools.swarm)['brief'] as { description?: string } | undefined
+    const briefProp = propsOf(coordTools.swarm)['brief']
     expect(briefProp?.description).toMatch(/required for add/i)
     expect(briefProp?.description).toMatch(/cannot see user messages/i)
     expect(briefProp?.description).toMatch(/verbatim/i)
 
-    const reviewerIdProp = propsOf(coordTools.swarm_task!)['reviewer_id'] as
-      { description?: string } | undefined
+    const reviewerIdProp = propsOf(coordTools.swarm_task!)['reviewer_id']
     expect(reviewerIdProp?.description).toMatch(/not UUID/i)
 
-    const forkProp = propsOf(coordTools.swarm)['fork'] as { description?: string } | undefined
+    const forkProp = propsOf(coordTools.swarm)['fork']
+    expect(forkProp?.description).toMatch(/source name.*coordinator/i)
     expect(forkProp?.description).toMatch(/killed/i)
     expect(forkProp?.description).toMatch(/new name/i)
     expect(forkProp?.description).toMatch(/open turn/i)
 
-    const threadIdProp = propsOf(coordTools.swarm_task!)['thread_id'] as
-      { description?: string } | undefined
+    const threadIdProp = propsOf(coordTools.swarm_task!)['thread_id']
     expect(threadIdProp?.description).toMatch(/1 thread|sole/i)
 
     const workerTools = buildSwarmToolsForMember(noopExec, 'editor', {
       role: 'worker',
       channels: true,
     })
-    const evidenceProp = propsOf(workerTools.swarm_task!)['evidence'] as
-      { description?: string } | undefined
+    const evidenceProp = propsOf(workerTools.swarm_task!)['evidence']
     expect(evidenceProp?.description).toMatch(/seq/i)
     expect(evidenceProp?.description).toMatch(/stage_artifact/i)
 
@@ -751,12 +717,9 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       duty: 'verifier',
       channels: true,
     })
-    const coordTaskAction = propsOf(coordTools.swarm_task!)['action'] as
-      { description?: string } | undefined
-    const workerTaskAction = propsOf(workerTools.swarm_task!)['action'] as
-      { description?: string } | undefined
-    const verifierTaskAction = propsOf(verifierTools.swarm_task!)['action'] as
-      { description?: string } | undefined
+    const coordTaskAction = propsOf(coordTools.swarm_task!)['action']
+    const workerTaskAction = propsOf(workerTools.swarm_task!)['action']
+    const verifierTaskAction = propsOf(verifierTools.swarm_task!)['action']
     expect(coordTaskAction?.description).toMatch(/assign_reviewer/i)
     expect(coordTaskAction?.description).not.toMatch(/\bverdict\b/i)
     expect(workerTaskAction?.description).toMatch(/submit/i)
@@ -766,11 +729,11 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(verifierTaskAction?.description).toMatch(/confinement/i)
     expect(verifierTaskAction?.description).not.toMatch(/assign_reviewer/i)
 
-    expect(coordTools.post_message.description).toMatch(/doorbell/i)
-    const readSince = propsOf(coordTools.read_board)['since'] as
-      { description?: string } | undefined
-    const waitSince = propsOf(coordTools.swarm_wait)['since'] as
-      { description?: string } | undefined
+    expect(coordTools.post_message.description).toMatch(/text never routes/i)
+    expect(coordTaskAction?.description).toMatch(/owners mark done.*get before update/i)
+    expect(workerTaskAction?.description).toMatch(/done before reporting/i)
+    const readSince = propsOf(coordTools.read_board)['since']
+    const waitSince = propsOf(coordTools.swarm_wait)['since']
     expect(readSince?.description).toMatch(/highest read seq/i)
     expect(waitSince?.description).toMatch(/highest/i)
     expect(workerTools.stage_artifact?.description).toMatch(/hot-reload/i)

@@ -2,7 +2,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { lookupOptionalService } from '@host/compat'
 import { errorMessage, isSqliteBusyError } from '@host/platform'
 import {
-  DEFAULT_BOARD_FORMAT_VERSIONS,
+  DEFAULT_BOARD_FORMAT_POLICY,
   detectBoardFormat,
   inspectInterruptedBoardMigration,
   type BoardFormatConverter,
@@ -11,7 +11,6 @@ import {
   type BoardFormatReader,
 } from './board/format.ts'
 import type { BoardWriterLease } from './board/lock.ts'
-import { DEFAULT_BOARD_FORMAT_READERS } from './board/metadata.ts'
 import {
   migrateBoardUnderLease,
   type BoardMigrationFaultHooks,
@@ -100,11 +99,9 @@ function warnMigration(ctx: Context, message: string): void {
 }
 
 export function createStorageMigration(ctx: Context, io: HostIo): StorageMigration {
-  const boardReaders = new Map<number, BoardFormatReader>(
-    DEFAULT_BOARD_FORMAT_READERS.map((reader) => [reader.version, reader]),
-  )
-  const boardConverters: BoardFormatConverter[] = []
-  let compatibleVersions = new Set<number>(DEFAULT_BOARD_FORMAT_VERSIONS)
+  const boardReaders = new Map(DEFAULT_BOARD_FORMAT_POLICY.readers)
+  const boardConverters = [...DEFAULT_BOARD_FORMAT_POLICY.converters]
+  let compatibleVersions = new Set(DEFAULT_BOARD_FORMAT_POLICY.compatibleVersions)
   const sqliteComponents = new Map<string, SqliteComponentSchema>([
     [EXECUTOR_SQLITE_SCHEMA.component, EXECUTOR_SQLITE_SCHEMA],
     [TURN_INDEX_SQLITE_SCHEMA.component, TURN_INDEX_SQLITE_SCHEMA],

@@ -403,7 +403,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
           expected_revision: revA + 2,
           owner: 'api-reviewer',
         }),
-      ).rejects.toThrow(/only coordinator/i)
+      ).rejects.toThrow(/only coordinator.*get.*retry/i)
 
       await expect(
         callTask(swarm, 'api-owner', 'update', {
@@ -500,6 +500,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
 
       await expect(
         swarm.executeTool('coordinator', 'post_message', {
+          to: ['@alpha'],
           text: '@alpha bad refs',
           task_id: 'missing-task',
           thread_id: 'missing-thread',
@@ -508,6 +509,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       expect(swarm.board.head).toBe(headBeforeReplay)
 
       const unlinked = await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@alpha'],
         text: '@alpha unlinked ordinary note',
       })
       expect(unlinked.ok).toBe(true)
@@ -802,6 +804,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
         }),
       )
       const finish = swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] All work wrapped up',
       })
 
@@ -940,7 +943,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
         reviewer_id: 'rev',
         review_policy: 'independent',
       })
-      const post = await swarm.board.append({ agent: 'author', text: 'evidence post' })
+      const post = await swarm.board.append({ agent: 'author', to: [], text: 'evidence post' })
       const sub1 = (await callTask(swarm, 'author', 'submit', {
         task_id: 't1',
         evidence: [{ seq: post.seq }],
@@ -1017,7 +1020,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
         reviewer_id: 'rev',
         review_policy: 'independent',
       })
-      const post = await swarm.board.append({ agent: 'author', text: 'proof' })
+      const post = await swarm.board.append({ agent: 'author', to: [], text: 'proof' })
       const sub = (await callTask(swarm, 'author', 'submit', {
         task_id: 't1',
         evidence: [{ seq: post.seq }],
@@ -1121,7 +1124,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
         reviewer_id: 'rev',
         review_policy: 'independent',
       })
-      const post = await origAppend({ agent: 'beta', text: 'evidence' })
+      const post = await origAppend({ to: [], agent: 'beta', text: 'evidence' })
       const sub = (await callTask(swarm, 'beta', 'submit', {
         task_id: 't-pause',
         evidence: [{ seq: post.seq }],
@@ -1168,11 +1171,15 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.board.append = origAppend
       await holdAssign
       await verdictExpect
-      expect(swarm.board.tasks.getTask('t-pause')?.state).toBe('review')
+      expect(swarm.board.tasks.getTask('t-pause')).toMatchObject({
+        state: 'in_progress',
+        active_submission_id: null,
+        assignment_version: sub.task.assignment_version + 1,
+      })
       expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
 
       swarm.board.transitionMember('rev', { type: 'release_hold' })
-      const post2 = await origAppend({ agent: 'beta', text: 'evidence 2' })
+      const post2 = await origAppend({ to: [], agent: 'beta', text: 'evidence 2' })
       const sub2 = (await callTask(swarm, 'beta', 'submit', {
         task_id: 't-pause',
         evidence: [{ seq: post2.seq }],
@@ -1201,7 +1208,10 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
     })
     swarm.onTurnStart('coordinator')
     await swarm.executeTool('alpha', 'read_board', { since: 0 })
-    await swarm.executeTool('alpha', 'post_message', { text: '@coordinator ready' })
+    await swarm.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator ready',
+    })
 
     const origAppend = swarm.board.append.bind(swarm.board)
     let releaseDone!: () => void
@@ -1220,6 +1230,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
     }) as typeof swarm.board.append
 
     const oldFinish = swarm.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] finishing old owner',
     })
     await waitAppended
@@ -1286,7 +1297,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       reviewer_id: 'rev',
       review_policy: 'independent',
     })
-    const post = await swarm.board.append({ agent: 'author', text: 'evidence' })
+    const post = await swarm.board.append({ agent: 'author', to: [], text: 'evidence' })
     const sub = (await callTask(swarm, 'author', 'submit', {
       task_id: 't1',
       evidence: [{ seq: post.seq }],
@@ -1367,13 +1378,20 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
     })
     swarm.onTurnStart('coordinator')
     await swarm.executeTool('alpha', 'read_board', { since: 0 })
-    await swarm.executeTool('alpha', 'post_message', { text: '@coordinator r1 done' })
+    await swarm.executeTool('alpha', 'post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator r1 done',
+    })
     await swarm.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] round 1',
       request_id: 'done-r1',
     })
     await swarm.reopen()
-    await swarm.executeTool('coordinator', 'post_message', { text: '@alpha round 2 work' })
+    await swarm.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
+      text: '@alpha round 2 work',
+    })
     swarm.close()
 
     const boardPath = join(dir, 'board.jsonl')
@@ -1397,6 +1415,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
     try {
       expect(remount.board.finished).toBe(false)
       const dup = (await remount.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] round 1',
         request_id: 'done-r1',
       })) as { ok: true; duplicate?: boolean }
@@ -1473,9 +1492,13 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       })
       oldSwarm.onTurnStart('coordinator')
       await oldSwarm.executeTool('author', 'read_board', { since: 0 })
-      await oldSwarm.executeTool('author', 'post_message', { text: '@coordinator done' })
+      await oldSwarm.executeTool('author', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator done',
+      })
 
       const finishPromise = oldSwarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] closing',
       })
       await waitStopStarted

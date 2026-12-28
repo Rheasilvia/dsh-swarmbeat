@@ -3,21 +3,15 @@ import { z } from 'zod'
 import type { Board } from '@host/board'
 import { KeyedAsyncLock } from '@host/platform'
 import {
-  ALLOWED_TASK_TRANSITIONS,
   getPublicRoleCapabilities,
+  isMemberStarting,
   resolvePublicRole,
   type SwarmMemberRecord,
 } from '@shared'
-import { currentRoundTaskIds } from './review.ts'
+import { currentRoundTaskIds, reviewerIssue } from './review.ts'
 import type { SwarmTaskToolOutcome } from '../commands/outcomes.ts'
 
 export type TaskActionResult = Omit<SwarmTaskToolOutcome, 'open_board'>
-
-export function requireTask(board: Board, taskId: string) {
-  const task = board.tasks.getTask(taskId)
-  if (task === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
-  return task
-}
 
 const ASSIGN_TASK_SCHEMA = z.object({
   task_id: z.string().min(1),
@@ -61,16 +55,58 @@ function hashAssignRequest(taskId: string, owner: string, brief: string | undefi
     .digest('hex')
 }
 
+export interface TaskDependencies {
+  readonly board: Board
+  readonly emitStateChanged: () => void
+  readonly isRetiring?: (name: string) => boolean
+}
+
+function requireTaskMember(deps: TaskDependencies, rawName: string): SwarmMemberRecord {
+  const name = rawName.trim().replace(/^@/u, '').toLowerCase()
+  const member = deps.board.member(name)
+  if (member === null || member.killed || member.retired === true) {
+    throw new Error(`member ${JSON.stringify(name)} not active`)
+  }
+  if (deps.isRetiring?.(name) || (isMemberStarting(member) && !member.conversation_id)) {
+    throw new Error(`@${name} is retiring or starting`)
+  }
+  return member
+}
+
+export function requireLiveTaskActor(deps: TaskDependencies, actorName: string): SwarmMemberRecord {
+  const member = requireTaskMember(deps, actorName)
+  if (member.manual_pause != null) {
+    throw new Error(`member ${JSON.stringify(member.name)} is manually paused`)
+  }
+  return member
+}
+
+export function resolveReviewerName(
+  deps: TaskDependencies,
+  rawName: string | null | undefined,
+  ownerName: string | null,
+): string | null {
+  if (rawName == null) return null
+  const name = rawName.trim().replace(/^@/u, '').toLowerCase()
+  const issue = reviewerIssue(deps.board, name, ownerName, deps.isRetiring)
+  if (issue) throw new Error(issue)
+  return name
+}
+
+export function requireOwner(deps: TaskDependencies, name: string) {
+  const owner = requireTaskMember(deps, name)
+  if (!getPublicRoleCapabilities(owner).canOwnTask) {
+    throw new Error(
+      `${resolvePublicRole(owner)} @${owner.name} cannot own tasks. Assign a Worker and use assign_reviewer for the Verifier.`,
+    )
+  }
+  return owner
+}
+
 export async function executeAssignTask(
-  deps: {
-    readonly board: Board
-    readonly emitStateChanged: () => void
-    readonly isRetiring?: (name: string) => boolean
-  },
+  deps: TaskDependencies,
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
-  requireTaskMember: (board: Board, rawName: string) => SwarmMemberRecord,
-  requireLiveActor: (board: Board, name: string) => SwarmMemberRecord = requireTaskMember,
 ): Promise<TaskActionResult> {
   const { board } = deps
   const parsed = ASSIGN_TASK_SCHEMA.parse(payload)
@@ -78,61 +114,44 @@ export async function executeAssignTask(
   return runTaskSerialized(board, parsed.task_id, async (assertActive) => {
     const validate = () => {
       assertActive()
-      requireLiveActor(board, actor.name)
-      const owner = requireTaskMember(board, parsed.owner)
-      if (deps.isRetiring?.(owner.name)) {
-        throw new Error(`@${owner.name} is retiring`)
-      }
-      if (!getPublicRoleCapabilities(owner).canOwnTask) {
-        throw new Error(
-          `${resolvePublicRole(owner)} @${owner.name} cannot own tasks. Assign the implementing Worker as owner and use assign_reviewer for the Verifier.`,
-        )
-      }
-      const current = requireTask(board, parsed.task_id)
+      requireLiveTaskActor(deps, actor.name)
+      const owner = requireOwner(deps, parsed.owner)
+      const prior =
+        parsed.request_id && board.tasks.lookupAssignRequest(actor.name, parsed.request_id)
+      const current = board.tasks.requireTask(
+        parsed.task_id,
+        prior ? undefined : parsed.expected_revision,
+      )
       if (current.reviewer_id !== null && current.reviewer_id === owner.name) {
         throw new Error('owner cannot match verifier')
       }
-      const requestHash =
-        parsed.request_id !== undefined
-          ? hashAssignRequest(current.id, owner.name, parsed.brief)
-          : undefined
-      if (parsed.request_id !== undefined && requestHash !== undefined) {
-        const prior = board.tasks.lookupAssignRequest(actor.name, parsed.request_id)
-        if (prior !== null) {
-          if (prior.request_hash !== requestHash) {
-            throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
+      const request = parsed.request_id
+        ? {
+            request_id: parsed.request_id,
+            request_hash: hashAssignRequest(current.id, owner.name, parsed.brief),
           }
-          if (
-            current.owner === prior.owner &&
-            current.assignment_version === prior.assignment_version
-          ) {
-            return {
-              kind: 'duplicate' as const,
-              result: {
-                ok: true as const,
-                task: current,
-                ...(prior.brief_seq !== null ? { brief_seq: prior.brief_seq } : {}),
-                duplicate: true as const,
-              },
-            }
-          }
+        : undefined
+      if (prior) {
+        if (prior.request_hash !== request?.request_hash) {
+          throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
+        }
+        if (
+          current.owner !== prior.owner ||
+          current.assignment_version !== prior.assignment_version
+        ) {
           throw new Error(`stale assign request_id ${JSON.stringify(parsed.request_id)}`)
         }
+        return {
+          kind: 'duplicate' as const,
+          result: {
+            ok: true as const,
+            task: current,
+            ...(prior.brief_seq !== null ? { brief_seq: prior.brief_seq } : {}),
+            duplicate: true as const,
+          },
+        }
       }
-      if (parsed.expected_revision !== undefined && current.revision !== parsed.expected_revision) {
-        throw new Error(
-          `revision conflict on ${current.id}: expected ${String(parsed.expected_revision)}, current ${String(current.revision)}`,
-        )
-      }
-      const nextState =
-        current.state === 'todo' || current.state === 'done' ? 'in_progress' : current.state
-      if (
-        nextState !== current.state &&
-        !ALLOWED_TASK_TRANSITIONS[current.state].includes(nextState)
-      ) {
-        throw new Error(`invalid transition: ${current.state} -> ${nextState}`)
-      }
-      return { kind: 'ready' as const, owner, current, nextState, requestHash }
+      return { kind: 'ready' as const, owner, current, request }
     }
 
     const firstCheck = validate()
@@ -142,7 +161,7 @@ export async function executeAssignTask(
       }
       return firstCheck.result
     }
-    const { owner, current, nextState, requestHash } = firstCheck
+    const { owner, current, request } = firstCheck
 
     if (
       parsed.brief === undefined &&
@@ -164,29 +183,21 @@ export async function executeAssignTask(
         actor.name,
         {
           task_id: current.id,
-          ...(parsed.expected_revision !== undefined
-            ? { expected_revision: parsed.expected_revision }
-            : {}),
+          expected_revision: parsed.expected_revision,
           owner: owner.name,
-          state: nextState,
+          state: current.state === 'todo' ? 'in_progress' : undefined,
           brief_seq: briefSeq,
           ...(briefSeq !== null ? { ref_seq: briefSeq } : {}),
           bump_assignment: true,
         },
-        parsed.request_id !== undefined && requestHash !== undefined
-          ? {
-              request_id: parsed.request_id,
-              request_hash: requestHash,
-              owner: owner.name,
-              brief_seq: briefSeq,
-            }
-          : undefined,
+        request && { ...request, owner: owner.name, brief_seq: briefSeq },
       )
 
     if (parsed.brief !== undefined) {
       const briefText = `@${owner.name} ${parsed.brief}`
       const postReq = {
         agent: actor.name,
+        to: [`@${owner.name}`],
         text: briefText,
         kind: 'brief' as const,
         directed_brief: true as const,

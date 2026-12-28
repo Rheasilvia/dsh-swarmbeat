@@ -78,8 +78,12 @@ describe('wake package', () => {
     const { board, engine, woke } = await setupWake()
     const parked = engine.park('alpha', { since: 0, mentionsOnly: true })
     expect(parked.parked).toBe(true)
-    await board.append({ agent: 'coordinator', text: 'general note' })
-    await board.append({ agent: 'coordinator', text: '@alpha take the parser slice' })
+    await board.append({ agent: 'coordinator', to: [], text: 'general note' })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha take the parser slice',
+    })
     await tick()
     expect(woke).toHaveLength(1)
     expect(woke[0]?.name).toBe('alpha')
@@ -93,7 +97,7 @@ describe('wake package', () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta'])
     engine.park('alpha', { since: 0, mentionsOnly: true })
     engine.park('beta', { since: 0, mentionsOnly: false })
-    await board.append({ agent: 'coordinator', text: 'general note' })
+    await board.append({ agent: 'coordinator', to: [], text: 'general note' })
     await tick()
     expect(woke.map((entry) => entry.name)).toEqual(['beta'])
     expect(woke[0]?.delivery.reason).toBe('anything')
@@ -111,11 +115,16 @@ describe('wake package', () => {
     engine.park('narrator', { since: 0, mentionsOnly: true })
     engine.park('monitor', { since: 0, mentionsOnly: true })
 
-    await board.append({ agent: 'alpha', text: '@#parser schema ready', channel: 'parser' })
+    await board.append({
+      agent: 'alpha',
+      to: ['@#parser'],
+      text: '@#parser schema ready',
+      channel: 'parser',
+    })
     await tick()
     expect(woke.map((entry) => entry.name).sort()).toEqual(['coordinator', 'monitor', 'narrator'])
 
-    await board.append({ agent: 'coordinator', text: '@#parser ack' })
+    await board.append({ agent: 'coordinator', to: ['@#parser'], text: '@#parser ack' })
     await tick()
     expect(woke.some((entry) => entry.name === 'alpha')).toBe(true)
     expect(woke.some((entry) => entry.name === 'beta')).toBe(false)
@@ -126,7 +135,7 @@ describe('wake package', () => {
   it('blocks stale since on park when unread mentions exist in (last_read_seq, since]', async () => {
     const { board, engine } = await setupWake()
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha unread mention' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha unread mention' })
     const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(blocked.parked).toBe(false)
     if (!blocked.parked && blocked.blocked) {
@@ -147,12 +156,12 @@ describe('wake package', () => {
 
   it('formats (#a–#b) en-dash, preserves unaddressed posts, and suppresses self-wakes', async () => {
     const { board, engine, woke } = await setupWake()
-    await board.append({ agent: 'coordinator', text: 'first read post' })
+    await board.append({ agent: 'coordinator', to: [], text: 'first read post' })
     board.read('alpha', { since: 0 })
-    await board.append({ agent: 'coordinator', text: 'unaddressed while working' })
+    await board.append({ agent: 'coordinator', to: [], text: 'unaddressed while working' })
     const parked = engine.park('alpha', { since: 2, mentionsOnly: true })
     expect(parked.parked).toBe(true)
-    await board.append({ agent: 'coordinator', text: '@alpha please check' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha please check' })
     await tick()
     expect(woke).toHaveLength(1)
     expect(woke[0]?.delivery.messages.map((m) => m.seq)).toEqual([2, 3])
@@ -160,7 +169,7 @@ describe('wake package', () => {
     expect(board.member('alpha')?.last_nudged_seq).toBe(3)
 
     engine.park('alpha', { since: 3, mentionsOnly: false })
-    await board.append({ agent: 'alpha', text: '@alpha note to self' })
+    await board.append({ agent: 'alpha', to: [], text: '@alpha note to self' })
     await tick()
     expect(woke).toHaveLength(1)
     expect(board.member('alpha')?.last_read_seq).toBe(4)
@@ -171,7 +180,7 @@ describe('wake package', () => {
   it('logs missed-doorbell diagnostic and enforces checkStop park guard', async () => {
     const { board, engine, woke, warnings } = await setupWake()
     board.transitionMember('alpha', { type: 'park', since: 5, mentionsOnly: true })
-    await board.append({ agent: 'coordinator', text: '@alpha missed signal' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha missed signal' })
     await tick()
     expect(woke).toHaveLength(0)
     expect(warnings.some((line) => line.includes('rings no doorbell'))).toBe(true)
@@ -191,7 +200,7 @@ describe('wake package', () => {
     board.close()
   })
 
-  it('evaluates paused-member wakes with concerns(mentionsOnly:false) across channels while ignoring controls, self posts, and foreign unaddressed traffic', async () => {
+  it('only wakes quota-paused workers on directed posts and keeps Narrator channel activity', async () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta', 'narrator'])
     board.transitionMember('narrator', { type: 'resume_working' })
     await board.createChannel({ name: 'design', topic: 'design', by: 'coordinator' })
@@ -206,39 +215,70 @@ describe('wake package', () => {
     expect(board.member('alpha')?.phase).toBe('paused')
 
     await board.createChannel({ name: 'extra', topic: 'extra', by: 'coordinator' })
-    await board.append({ agent: 'alpha', text: 'self post while paused', channel: 'main' })
-    await board.append({ agent: 'beta', text: '@beta unaddressed ops chatter', channel: 'ops' })
+    await board.append({ agent: 'alpha', to: [], text: 'self post while paused', channel: 'main' })
+    await board.append({
+      agent: 'beta',
+      to: [],
+      text: '@beta unaddressed ops chatter',
+      channel: 'ops',
+    })
     await tick()
     expect(woke).toHaveLength(0)
 
-    await board.append({ agent: 'beta', text: '@alpha cross-channel ping', channel: 'ops' })
+    await board.append({
+      agent: 'beta',
+      to: ['@alpha'],
+      text: '@alpha cross-channel ping',
+      channel: 'ops',
+    })
     await tick()
     expect(woke).toHaveLength(1)
     expect(woke[0]?.name).toBe('alpha')
     expect(woke[0]?.delivery.reason).toBe('board_moved')
 
     pauseAlpha()
-    await board.append({ agent: 'beta', text: '@all broadcast from ops', channel: 'ops' })
+    await board.append({
+      agent: 'beta',
+      to: ['@all'],
+      text: '@all broadcast from ops',
+      channel: 'ops',
+    })
     await tick()
     expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(2)
 
     pauseAlpha()
-    await board.append({ agent: 'beta', text: '@#design update from ops', channel: 'ops' })
+    await board.append({
+      agent: 'beta',
+      to: ['@#design'],
+      text: '@#design update from ops',
+      channel: 'ops',
+    })
     await tick()
     expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(3)
 
     pauseAlpha()
-    await board.append({ agent: 'beta', text: 'unaddressed #main update', channel: 'main' })
+    await board.append({ agent: 'beta', to: [], text: 'unaddressed #main update', channel: 'main' })
     await tick()
-    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(4)
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(3)
 
     pauseAlpha()
-    await board.append({ agent: 'beta', text: 'unaddressed #design update', channel: 'design' })
+    await board.append({
+      agent: 'beta',
+      to: [],
+      text: 'unaddressed #design update',
+      channel: 'design',
+    })
     await tick()
-    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(5)
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(3)
+    expect(board.member('alpha')?.paused).toBe(true)
 
     board.transitionMember('narrator', { type: 'pause_quota', waitSince: board.head })
-    await board.append({ agent: 'beta', text: 'ops update for seesAllChannels', channel: 'ops' })
+    await board.append({
+      agent: 'beta',
+      to: [],
+      text: 'ops update for seesAllChannels',
+      channel: 'ops',
+    })
     await tick()
     expect(woke.filter((entry) => entry.name === 'narrator')).toHaveLength(1)
     expect(woke.find((entry) => entry.name === 'narrator')?.delivery.reason).toBe('board_moved')
@@ -293,18 +333,33 @@ describe('wake package', () => {
     engine.park('alpha', { since: 0, mentionsOnly: true })
     engine.park('beta', { since: 0, mentionsOnly: true })
 
-    await board.append({ agent: 'coordinator', text: 'unaddressed parser', channel: 'parser' })
+    await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'unaddressed parser',
+      channel: 'parser',
+    })
     await tick()
     expect(woke).toHaveLength(0)
 
-    await board.append({ agent: 'coordinator', text: '@#parser ping', channel: 'parser' })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@#parser'],
+      text: '@#parser ping',
+      channel: 'parser',
+    })
     await tick()
     expect(woke.map((entry) => entry.name)).toEqual(['alpha'])
 
     board.read('alpha', { since: 0 })
     const repark = engine.park('alpha', { since: board.head, mentionsOnly: false })
     expect(repark.parked).toBe(true)
-    await board.append({ agent: 'coordinator', text: 'second parser update', channel: 'parser' })
+    await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'second parser update',
+      channel: 'parser',
+    })
     await tick()
     expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(2)
 
@@ -322,14 +377,14 @@ describe('wake package', () => {
     })
     board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
 
-    await board.append({ agent: 'art', text: '@coordinator first update' })
+    await board.append({ agent: 'art', to: ['@coordinator'], text: '@coordinator first update' })
     await vi.advanceTimersByTimeAsync(20)
-    await board.append({ agent: 'ai', text: '@coordinator second update' })
+    await board.append({ agent: 'ai', to: ['@coordinator'], text: '@coordinator second update' })
     await vi.advanceTimersByTimeAsync(20)
-    await board.append({ agent: 'core', text: '@coordinator third update' })
+    await board.append({ agent: 'core', to: ['@coordinator'], text: '@coordinator third update' })
     expect(woke).toHaveLength(0)
 
-    await board.append({ agent: 'art', text: '@ai quick peer ping' })
+    await board.append({ agent: 'art', to: ['@ai'], text: '@ai quick peer ping' })
     await vi.advanceTimersByTimeAsync(0)
     expect(woke.filter((entry) => entry.name === 'ai')).toHaveLength(1)
     expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(0)
@@ -343,7 +398,7 @@ describe('wake package', () => {
     expect(coordWakes[0]?.delivery.triggerSeq).toBe(3)
 
     board.transitionMember('coordinator', { type: 'park', since: 4, mentionsOnly: true })
-    await board.append({ agent: 'art', text: '@coordinator before close' })
+    await board.append({ agent: 'art', to: ['@coordinator'], text: '@coordinator before close' })
     engine.close()
     await vi.advanceTimersByTimeAsync(60)
     expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(1)
@@ -355,7 +410,11 @@ describe('wake package', () => {
       since: 0,
       mentionsOnly: true,
     })
-    await finishedCase.board.append({ agent: 'worker', text: '@coordinator right before finish' })
+    await finishedCase.board.append({
+      agent: 'worker',
+      to: ['@coordinator'],
+      text: '@coordinator right before finish',
+    })
     finishedCase.board.setFinished(true)
     await vi.advanceTimersByTimeAsync(55)
     expect(finishedCase.woke).toHaveLength(0)
@@ -370,7 +429,7 @@ describe('wake package', () => {
     engine.park('alpha', { since: 0, mentionsOnly: true })
     expect(board.member('alpha')?.phase).toBe('waiting')
 
-    await board.append({ agent: 'coordinator', text: '@alpha start work' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha start work' })
     await tick()
     expect(board.member('alpha')?.phase).toBe('running')
 
@@ -392,7 +451,7 @@ describe('wake package', () => {
   it('preserves explicit mentions_only:false park on settleAfterTurn and wakes on unaddressed posts', async () => {
     const { board, engine, woke } = await setupWake(['alpha', 'narrator'])
     board.transitionMember('narrator', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha start' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha start' })
     board.read('narrator', { since: 0 })
 
     const parked = engine.park('narrator', { since: board.head, mentionsOnly: false })
@@ -404,7 +463,7 @@ describe('wake package', () => {
     expect(board.member('narrator')?.wake_mode).toBe('anything')
     expect(board.member('narrator')?.wait_since).toBe(1)
 
-    await board.append({ agent: 'alpha', text: 'unaddressed progress post' })
+    await board.append({ agent: 'alpha', to: [], text: 'unaddressed progress post' })
     await tick()
     expect(woke.some((entry) => entry.name === 'narrator')).toBe(true)
 
@@ -415,9 +474,9 @@ describe('wake package', () => {
   it('preserves explicit mentions_only:true park on settleAfterTurn without spurious turn_end wakes', async () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta'])
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha start' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha start' })
     board.read('alpha', { since: 0 })
-    await board.append({ agent: 'beta', text: 'unaddressed peer chatter' })
+    await board.append({ agent: 'beta', to: [], text: 'unaddressed peer chatter' })
 
     const parked = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(parked.parked).toBe(true)
@@ -429,7 +488,7 @@ describe('wake package', () => {
     await tick()
     expect(woke.some((entry) => entry.name === 'alpha')).toBe(false)
 
-    await board.append({ agent: 'beta', text: '@alpha your turn now' })
+    await board.append({ agent: 'beta', to: ['@alpha'], text: '@alpha your turn now' })
     await tick()
     const alphaWakes = woke.filter((entry) => entry.name === 'alpha')
     expect(alphaWakes).toHaveLength(1)
@@ -443,7 +502,11 @@ describe('wake package', () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta'])
     board.transitionMember('alpha', { type: 'resume_working' })
     board.transitionMember('beta', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha @beta unread mention' })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha', '@beta'],
+      text: '@alpha @beta unread mention',
+    })
     board.transitionMember('alpha', { type: 'pause_quota', waitSince: 0 })
     board.transitionMember('beta', { type: 'fail_turn', waitSince: 0 })
 
@@ -466,17 +529,19 @@ describe('wake package', () => {
   it('wakes an explicitly parked member cleanly when a matching mention arrives after wait_since before settleAfterTurn', async () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta'])
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha initial brief' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha initial brief' })
     board.read('alpha', { since: 0 })
 
     const parked = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(parked.parked).toBe(true)
 
-    await board.append({ agent: 'beta', text: '@alpha arrived right after park' })
-    await tick()
-    woke.length = 0
-
-    board.transitionMember('alpha', { type: 'park', since: 1, mentionsOnly: true })
+    vi.useFakeTimers({ toFake: ['queueMicrotask'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    await board.append({ agent: 'beta', to: ['@alpha'], text: '@alpha arrived right after park' })
+    expect(engine.hasPendingWakes()).toBe(true)
+    expect(woke).toHaveLength(0)
     expect(engine.checkStop('alpha').allow).toBe(true)
     expect(board.member('alpha')?.last_park_blocked_seq).toBe(0)
 
@@ -488,6 +553,8 @@ describe('wake package', () => {
     }
     expect(woke).toHaveLength(1)
     expect(woke[0]?.delivery.reason).toBe('mention')
+    vi.runAllTicks()
+    expect(woke).toHaveLength(1)
 
     engine.close()
     board.close()
@@ -496,8 +563,8 @@ describe('wake package', () => {
   it('bounds park and checkStop unread queries by maxSeq without dropping post-wait mentions', async () => {
     const { board, engine } = await setupWake()
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha first mention' })
-    await board.append({ agent: 'coordinator', text: '@alpha second mention' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha first mention' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha second mention' })
 
     const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(blocked.parked).toBe(false)
@@ -527,7 +594,7 @@ describe('wake package', () => {
     const stoppedAlpha = board.member('alpha')!
     expect(resolveWakeReason(stoppedAlpha, 'mention')).toBe('revive')
 
-    await board.append({ agent: 'coordinator', text: '@alpha wake after stop' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha wake after stop' })
     await tick()
     expect(woke).toHaveLength(1)
     expect(woke[0]?.delivery.reason).toBe('revive')
@@ -561,8 +628,8 @@ describe('wake package', () => {
   it('clamps swarm_wait since up to last_read_seq before checking unread or storing wait_since', async () => {
     const { board, engine } = await setupWake()
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha first task' })
-    await board.append({ agent: 'coordinator', text: 'unaddressed status note' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha first task' })
+    await board.append({ agent: 'coordinator', to: [], text: 'unaddressed status note' })
     board.read('alpha', { since: 0 })
     expect(board.member('alpha')?.last_read_seq).toBe(2)
 
@@ -571,10 +638,14 @@ describe('wake package', () => {
     expect(board.member('alpha')?.wait_since).toBe(2)
 
     board.transitionMember('alpha', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: 'second unaddressed note' })
+    await board.append({ agent: 'coordinator', to: [], text: 'second unaddressed note' })
     board.read('alpha', { since: 2 })
     expect(board.member('alpha')?.last_read_seq).toBe(3)
-    await board.append({ agent: 'coordinator', text: '@alpha post after read cursor' })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha post after read cursor',
+    })
 
     const clampedUnread = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(clampedUnread.parked).toBe(false)
@@ -598,8 +669,8 @@ describe('wake package', () => {
     expect(engine.nudge('missing', 3)).toBeNull()
     expect(engine.nudge('ghost', 3)).toBeNull()
 
-    await board.append({ agent: 'coordinator', text: 'msg 1' })
-    await board.append({ agent: 'coordinator', text: 'msg 2' })
+    await board.append({ agent: 'coordinator', to: [], text: 'msg 1' })
+    await board.append({ agent: 'coordinator', to: [], text: 'msg 2' })
     const nudgedWorking = engine.nudge('alpha', 7, true)
     expect(nudgedWorking).toEqual({ name: 'alpha', seq: 7, working: true })
     expect(board.member('alpha')?.last_nudged_seq).toBe(7)
@@ -607,7 +678,7 @@ describe('wake package', () => {
 
     board.transitionMember('alpha', { type: 'park', since: 2, mentionsOnly: true })
     board.transitionMember('coordinator', { type: 'park', since: 2, mentionsOnly: true })
-    await board.append({ agent: 'alpha', text: '@coordinator pending wake' })
+    await board.append({ agent: 'alpha', to: ['@coordinator'], text: '@coordinator pending wake' })
     const nudgedHead = engine.nudge('alpha')
     expect(nudgedHead).toEqual({ name: 'alpha', seq: 3, working: false })
     expect(board.member('alpha')?.last_nudged_seq).toBe(7)
@@ -627,8 +698,16 @@ describe('wake package', () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta'])
     board.transitionMember('alpha', { type: 'resume_working' })
     board.transitionMember('beta', { type: 'resume_working' })
-    await board.append({ agent: 'coordinator', text: '@alpha @beta unread mention' })
-    await board.append({ agent: 'coordinator', text: '@alpha @beta second unread mention' })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha', '@beta'],
+      text: '@alpha @beta unread mention',
+    })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha', '@beta'],
+      text: '@alpha @beta second unread mention',
+    })
 
     const bypassedPark = engine.park('alpha', {
       since: 1,
@@ -654,7 +733,7 @@ describe('wake package', () => {
     expect(woke.filter((entry) => entry.name === 'beta')).toHaveLength(1)
 
     board.read('beta', { since: 0 })
-    await board.append({ agent: 'coordinator', text: 'unaddressed chatter after read' })
+    await board.append({ agent: 'coordinator', to: [], text: 'unaddressed chatter after read' })
     const deferredParked = await engine.settleAfterTurn('beta', {
       deferredPark: true,
       deferredMentionsOnly: true,
@@ -681,7 +760,7 @@ it('keeps an unaccepted wake unread and retries it on the next mention', async (
       if (attempts.length === 1) throw new Error('host unavailable')
     },
   })
-  await board.append({ agent: 'coordinator', text: '@alpha correct the threshold' })
+  await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha correct the threshold' })
   await tick()
   expect(board.member('alpha')).toMatchObject({
     wake_mode: 'mentions',
@@ -689,7 +768,7 @@ it('keeps an unaccepted wake unread and retries it on the next mention', async (
     last_read_seq: 0,
     last_nudged_seq: 0,
   })
-  await board.append({ agent: 'coordinator', text: '@alpha confirm' })
+  await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha confirm' })
   await tick()
   expect(attempts).toEqual([[1], [1, 2]])
   expect(board.member('alpha')?.last_nudged_seq).toBe(2)
@@ -700,7 +779,11 @@ it('wakes a Turn-1 boardToolsLocked member with turn_end rather than park_guard'
   const { board, engine, woke } = await setupWake(['alpha'])
   board.transitionMember('coordinator', { type: 'start_turn' })
   board.transitionMember('alpha', { type: 'start_turn' })
-  await board.append({ agent: 'alpha', text: '@coordinator completed first slice' })
+  await board.append({
+    agent: 'alpha',
+    to: ['@coordinator'],
+    text: '@coordinator completed first slice',
+  })
   expect(board.member('coordinator')?.boardToolsUnlocked).toBe(false)
 
   const settled = await engine.settleAfterTurn('coordinator', { boardToolsLocked: true })

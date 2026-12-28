@@ -6,14 +6,13 @@ import {
   normalizeMemberPhase,
   normalizeMemberStatus,
   parseCanonicalMemberRole,
-  resolvePublicRole,
+  isVerifierMember,
   type NativeMemberRecord,
   type NativeMembersFile,
   type RuntimeMemberRecord,
   type RuntimeStateFile,
   type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
-  type SwarmStallAlert,
 } from '@shared'
 import { copyDefined, nowIso, readJson } from '@host/persistence'
 import { parseRuntimeWorkspaces, type AddMemberInput, type MutableMemberRecord } from '../types.ts'
@@ -137,6 +136,7 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
 }
 
 export function buildRuntimeStatePayload(params: {
+  readonly format: Pick<RuntimeStateFile, 'format_version' | 'legacy_through_seq'>
   readonly swarmId: string
   readonly workspaceRoot: string
   readonly createdAt: string
@@ -144,52 +144,33 @@ export function buildRuntimeStatePayload(params: {
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly promptSuggestion: SwarmPromptSuggestionView | null
   readonly monitorMode?: SwarmMonitorMode | undefined
-  readonly monitorModeExplicit: boolean
   readonly monitorThresholdMs?: number | undefined
-  readonly stallAlert: SwarmStallAlert | null
+  readonly monitorTickKey?: string | undefined
 }): RuntimeStateFile {
   const members: Record<string, RuntimeMemberRecord> = {}
-  let hasV2 =
-    params.monitorModeExplicit ||
-    params.monitorMode !== undefined ||
-    params.monitorThresholdMs !== undefined ||
-    params.stallAlert !== null
   for (const [name, member] of params.membersMap.entries()) {
-    members[name] = pickRuntimeMember(member)
-    if (
-      member.duty !== undefined ||
-      member.public_role !== undefined ||
-      member.confinement !== undefined ||
-      member.legacy_role_origin !== undefined ||
-      member.retired === true
-    ) {
-      hasV2 = true
-    }
-  }
-  if (hasV2) {
-    for (const [name, member] of params.membersMap.entries()) {
-      const publicRole = member.public_role ?? resolvePublicRole(member)
-      members[name] = {
-        ...members[name]!,
-        public_role: publicRole,
-        ...(publicRole === 'verifier' ? { duty: 'verifier' as const } : {}),
-      }
+    const verifier = isVerifierMember(member)
+    members[name] = {
+      ...pickRuntimeMember(member),
+      public_role: verifier ? 'verifier' : member.role,
+      ...(verifier ? { duty: 'verifier' as const } : {}),
     }
   }
   return {
-    ...(hasV2 ? { format_version: 2 } : {}),
+    ...params.format,
     swarm_id: params.swarmId,
     workspace_root: params.workspaceRoot,
     created_at: params.createdAt,
     finished: params.finished,
     members,
     ...(params.promptSuggestion !== null ? { prompt_suggestion: params.promptSuggestion } : {}),
-    ...(params.monitorMode !== undefined ? { monitor_mode: params.monitorMode } : {}),
-    ...(params.monitorModeExplicit ? { monitor_mode_explicit: true } : {}),
+    ...(params.monitorMode
+      ? { monitor_mode: params.monitorMode, monitor_mode_explicit: true }
+      : {}),
     ...(params.monitorThresholdMs !== undefined
       ? { monitor_threshold_ms: params.monitorThresholdMs }
       : {}),
-    ...(params.stallAlert !== null ? { stall_alert: params.stallAlert } : {}),
+    ...(params.monitorTickKey ? { monitor_tick_key: params.monitorTickKey } : {}),
   }
 }
 

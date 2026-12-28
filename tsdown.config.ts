@@ -289,7 +289,7 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
         ? {
             chunkFileNames: 'providers/[name].js',
             codeSplitting: {
-              groups: [{ name: 'shared', test: /src[\\/]host[\\/]providers[\\/]shared[\\/]/ }],
+              groups: [{ name: 'shared', test: /src[\\/]host[\\/]adapter[\\/]shared[\\/]/ }],
             },
           }
         : {}),

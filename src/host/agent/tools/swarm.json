@@ -8,7 +8,7 @@
     "action": {
       "type": "string",
       "required": true,
-      "description": "Required in /swarmit before editing/running: track via swarm_thread/swarm_task, add workers/verifiers, title team. On reopen check status & reuse @name. Never poll status; never kill or close to pause (use interrupt/resume)."
+      "description": "Track tasks before add. On reopen check status and reuse owners. Never poll or kill to pause (use interrupt/resume)."
     },
     "name": {
       "type": "string",
@@ -25,29 +25,40 @@
     },
     "brief": {
       "type": "string",
-      "description": "Required for add: self-contained public brief (workers cannot see user messages—include full requirements, deliverables, off-limits paths, interfaces, and acceptance checks verbatim; leading @mentions route)."
+      "description": "Required for add. Workers cannot see user messages. Include scope, interfaces and checks verbatim. Only the new worker receives it."
     },
     "n": {
       "type": "integer",
-      "description": "Optional copy count (>1 only; omit for single worker)."
+      "description": "Copies (>1)."
     },
     "tasks": {
       "type": "array",
-      "items": { "type": "string" },
-      "description": "Per-worker slice targets."
+      "items": {
+        "type": "string"
+      },
+      "description": "One slice per worker."
     },
     "fork": {
       "type": "string",
-      "description": "Omit for independent work. Pass a live or killed member name only to clone essential ended-turn history (excludes open turn; give a new name)."
+      "description": "Source name (coordinator or member, even killed). Use a new name. Excludes open turn."
     },
     "workspace": {
       "type": "string",
       "enum": ["inherit", "share", "branch"],
-      "description": "Workspace mode."
+      "description": "branch requires Git. Preserve isolation."
+    },
+    "paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Required for fresh share. Relative inputs or [\".\"] for the eligible tree."
     },
     "channels": {
       "type": "array",
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "description": "Worker channels."
     },
     "task_id": {
@@ -60,28 +71,24 @@
     },
     "model": {
       "type": "string",
-      "description": "Full model id (model only)."
+      "description": "Full model id."
     },
     "provider": {
       "type": "string",
-      "description": "Provider id (model only; needs model)."
+      "description": "Model provider id."
     },
     "title": {
-      "type": "string",
-      "description": "Swarm title."
+      "type": "string"
     },
     "op": {
       "type": "string",
-      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"],
-      "description": "Channel op."
+      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"]
     },
     "channel": {
-      "type": "string",
-      "description": "Channel name."
+      "type": "string"
     },
     "topic": {
-      "type": "string",
-      "description": "Channel topic."
+      "type": "string"
     },
     "mode": {
       "type": "string",

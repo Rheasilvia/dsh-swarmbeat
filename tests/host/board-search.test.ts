@@ -32,11 +32,21 @@ describe('Ticket 06 bidirectional member search', () => {
   it('filters authored, addressed, and either directions without advancing read cursor or hiding code mentions', async () => {
     const board = makeBoard()
     try {
-      await board.append({ agent: 'coordinator', text: '@alpha please check parser' })
-      await board.append({ agent: 'beta', text: 'unrelated note with `@alpha` in code' })
-      await board.append({ agent: 'alpha', text: '@coordinator parser looks good' })
-      await board.append({ agent: 'coordinator', text: '@alpha-2 separate worker' })
+      await board.append({
+        agent: 'coordinator',
+        to: ['@alpha'],
+        text: '@alpha-2 please check parser',
+      })
+      await board.append({ agent: 'beta', to: [], text: '@alpha in prose and `@alpha` in code' })
+      await board.append({
+        agent: 'alpha',
+        to: ['@coordinator'],
+        text: '@coordinator parser looks good',
+      })
+      await board.append({ agent: 'coordinator', to: ['@alpha-2'], text: '@alpha separate worker' })
 
+      const byText = board.read('coordinator', { query: 'in prose' })
+      expect(byText.messages.map((m) => m.seq)).toEqual([2])
       const authored = board.read('coordinator', { member: 'alpha', direction: 'authored' })
       expect(authored.messages.map((m) => m.seq)).toEqual([3])
 
@@ -63,10 +73,10 @@ describe('Ticket 06 bidirectional member search', () => {
     const board = makeBoard()
     try {
       expect(() => board.read('coordinator', { direction: 'addressed' })).toThrow(/member/i)
-      await board.append({ agent: 'coordinator', text: '@alpha first' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha first' })
       await board.createChannel({ name: 'ops', topic: 'ops', by: 'coordinator' })
-      await board.append({ agent: 'beta', text: 'noise' })
-      await board.append({ agent: 'coordinator', text: '@alpha second' })
+      await board.append({ agent: 'beta', to: [], text: 'noise' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha second' })
 
       const page1 = board.read('coordinator', {
         since: 0,
@@ -92,7 +102,11 @@ describe('Ticket 06 bidirectional member search', () => {
   it('excludes late joiners from historical @all broadcasts via recorded addressed_members', async () => {
     const board = makeBoard()
     try {
-      const posted = await board.append({ agent: 'coordinator', text: '@all original broadcast' })
+      const posted = await board.append({
+        agent: 'coordinator',
+        to: ['@all'],
+        text: '@all original broadcast',
+      })
       expect(posted.message.addressed_members).toContain('alpha')
       board.addMember({ name: 'late', role: 'worker', conversation_id: 'c4', status: 'waiting' })
       const hostRes = board.read('coordinator', {
