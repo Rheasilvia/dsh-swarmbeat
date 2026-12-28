@@ -110,7 +110,7 @@ export async function executeKillMembers(
         }
         await confirmStopped()
         assertReleasable(board, target, ws)
-        const recheck = await assessHandoff(board.workspaceRoot, board.dir, ws)
+        const recheck = await assessHandoff(workspaces, ws)
         await workspaces.remove(ws, async () => {
           await confirmStopped()
           await recheck()

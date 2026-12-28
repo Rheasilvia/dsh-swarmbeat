@@ -23,4 +23,4 @@ export type {
   WorkspaceManagerOptions,
 }
 export { assessHandoff } from './handoff.ts'
-export { assertWorkspaceOwnership } from './manifest.ts'
+export { assertWorkspaceOwnership, type WorkspaceLocation } from './manifest.ts'

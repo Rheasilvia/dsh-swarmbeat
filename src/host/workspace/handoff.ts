@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import type { WorkspaceDescriptor } from '@shared'
 import { errorMessage, isPathWithin, isSamePath } from '@host/platform'
 import { formatGitStepError, isGitFailure, readStdText, WorkspaceGitClient } from './git.ts'
-import { assertWorkspaceOwnership, readManifest } from './manifest.ts'
+import { assertWorkspaceOwnership, readManifest, type WorkspaceLocation } from './manifest.ts'
 import { Snapshot } from './snapshot.ts'
 
 type Recheck = () => Promise<void>
@@ -71,15 +71,15 @@ async function copyProof(
 }
 
 export async function assessHandoff(
-  root: string,
-  baseDir: string,
+  scope: WorkspaceLocation,
   workspace: WorkspaceDescriptor,
 ): Promise<Recheck> {
+  const { root, baseDir } = scope
   const invalid = (error: unknown) =>
     new Error(`Cannot verify ${workspace.kind} workspace ${workspace.path}: ${errorMessage(error)}`)
   let recheck: Recheck
   try {
-    const { entries } = await readManifest(root, baseDir, workspace)
+    const { entries } = await readManifest(scope, workspace)
     if (workspace.worktree === true) {
       const head = await verifyGit(root, workspace.path)
       recheck = async () => {
@@ -95,7 +95,7 @@ export async function assessHandoff(
   }
   return async () => {
     try {
-      await assertWorkspaceOwnership(root, baseDir, workspace)
+      await assertWorkspaceOwnership(scope, workspace)
       await recheck()
     } catch (error) {
       throw invalid(error)

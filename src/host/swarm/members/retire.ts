@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { Board } from '@host/board'
-import { assessHandoff } from '@host/workspace'
+import { assessHandoff, type WorkspaceLocation } from '@host/workspace'
 import {
   deriveMemberState,
   isCoordinatorMember,
@@ -41,6 +41,7 @@ export class MemberRetireCoordinator {
   async execute(
     deps: {
       readonly board: Board
+      readonly workspaces: WorkspaceLocation
       readonly adapter: SwarmAgentAdapter
       readonly isClosed: () => boolean
       readonly stopMonitorTimer: (name: string) => void
@@ -107,7 +108,7 @@ export class MemberRetireCoordinator {
       await confirmStopped()
       const proofs = []
       for (const ws of owned) {
-        proofs.push(await assessHandoff(deps.board.workspaceRoot, deps.board.dir, ws))
+        proofs.push(await assessHandoff(deps.workspaces, ws))
       }
       if (proofs.length) await confirmStopped()
       for (const recheck of proofs) await recheck()

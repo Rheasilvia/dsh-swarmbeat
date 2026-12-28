@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,7 +23,7 @@ import {
   type SessionHeaderMeta,
   type SessionId,
 } from '@deepseek-ai/dsh-session'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import type {
   DshAllowedExecHost,
@@ -1178,13 +1179,14 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
     const baseDir = join(base, 'board')
     mkdirSync(root)
     const manager = new WorkspaceManager({ root, baseDir })
+    onTestFinished(() => manager.project.close())
     const workspace = await manager.create({ memberName: 'alpha', kind: 'share', paths: ['.'] })
     const harness = createIsolation04Harness({ repoDir: root, omitSandboxResolve })
     const provider = line === '0.3' ? createDsh03RuntimeProvider() : createDsh04RuntimeProvider()
     const sessionId = 'managed-offline' as SessionId
     const member = makeWorkerRecord('alpha', sessionId, [workspace])
     const runtime: DshAdapterRuntime = {
-      workspaceAuthority: { root, baseDir, members: () => [member] },
+      workspaceAuthority: { workspaces: manager, members: () => [member] },
       resolveMember: (name) => (name === 'alpha' ? member : null),
       resolveMemberBySessionId: (id) => (id === sessionId ? member : null),
       assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
@@ -1228,8 +1230,55 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
         triggerSeq: 1,
         seqs: [1],
       })
-    return { workspace, adapter, harness, sessionId, replace, spawn, wake }
+    return { root, baseDir, workspace, adapter, harness, sessionId, replace, spawn, wake }
   }
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s resumes the same private session after another worker writes a project result',
+    async (line) => {
+      const { root, workspace, adapter, harness, sessionId, wake } = await managedWorker(line)
+      try {
+        writeFileSync(join(root, 'verdict.json'), '{}')
+        await wake()
+        expect(harness.resumeCalls).toEqual([sessionId])
+        expect(harness.cwdBySession.get(sessionId)).toBe(workspace.path)
+        expect(existsSync(join(workspace.path, 'verdict.json'))).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s refuses to resume after project replacement, missing copy or damaged manifest',
+    async (line) => {
+      for (const [fault, reason] of [
+        ['project', /ownership or baseline has changed/i],
+        ['copy', /ENOENT|missing|does not exist/i],
+        ['manifest', /baseline does not match/i],
+      ] as const) {
+        const { root, baseDir, workspace, adapter, harness, wake } = await managedWorker(line)
+        try {
+          if (fault === 'project') {
+            renameSync(root, root + '-saved')
+            mkdirSync(root)
+          } else if (fault === 'copy') {
+            rmSync(workspace.path, { recursive: true })
+          } else {
+            const manifest = join(baseDir, 'manifests', workspace.id + '.json')
+            chmodSync(manifest, 0o600)
+            writeFileSync(manifest, '{}')
+          }
+          await expect(wake()).rejects.toThrow(reason)
+          expect(harness.resumeCalls).toEqual([])
+          expect(harness.registeredWritableRoots).toEqual([])
+          expect(existsSync(workspace.path)).toBe(fault !== 'copy')
+        } finally {
+          adapter.dispose()
+        }
+      }
+    },
+  )
 
   it.each(['0.3', '0.4'] as const)(
     'DSH %s rejects invalid private workspace credentials before creation',

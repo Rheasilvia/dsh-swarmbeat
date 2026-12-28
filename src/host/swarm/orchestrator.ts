@@ -360,6 +360,7 @@ export class SwarmOrchestrator {
     this.#stall.onFinishOrClose()
     this.#turns.clearRecoveryNotices()
     this.wake.close()
+    this.workspaces.project.close()
     this.board.close()
   }
 

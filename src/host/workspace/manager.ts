@@ -17,7 +17,12 @@ import {
   type WorkspaceGitSpawnOptions,
   type WorkspaceGitSpawnResult,
 } from './git.ts'
-import { assertWorkspaceOwnership, recordWorkspace, workspaceFingerprint } from './manifest.ts'
+import {
+  assertWorkspaceOwnership,
+  ProjectDirectory,
+  recordWorkspace,
+  workspaceFingerprint,
+} from './manifest.ts'
 
 export type { WorkspaceGitRunner, WorkspaceGitSpawnOptions, WorkspaceGitSpawnResult }
 
@@ -56,6 +61,7 @@ function unsupportedWorkspaceModeError(value: unknown): Error {
 }
 
 export class WorkspaceManager {
+  readonly project = new ProjectDirectory()
   readonly root: string
   readonly baseDir: string
   readonly worktreeRoot: string
@@ -140,7 +146,7 @@ export class WorkspaceManager {
     if (source.kind === 'branch' && source.worktree !== false && !hasWorktreeLink(path))
       throw new Error(`source Git worktree is missing or disconnected: ${path}`)
     if (source.id !== undefined || source.baseline_id !== undefined)
-      await assertWorkspaceOwnership(this.root, this.baseDir, source)
+      await assertWorkspaceOwnership(this, source)
   }
 
   async remove(
@@ -154,7 +160,7 @@ export class WorkspaceManager {
     this.removing.add(key)
     try {
       const ensurePinned = pinRoot(workspace.path)
-      await assertWorkspaceOwnership(this.root, this.baseDir, workspace)
+      await assertWorkspaceOwnership(this, workspace)
       await verify?.()
       ensurePinned()
       await this.removeRoot(workspace.path, workspace.worktree === true, verify === undefined)
@@ -210,8 +216,7 @@ export class WorkspaceManager {
       }
       await verify()
       const descriptor = await recordWorkspace(
-        this.root,
-        this.baseDir,
+        this,
         {
           id,
           path,

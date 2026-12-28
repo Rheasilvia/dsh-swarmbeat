@@ -292,6 +292,7 @@ const SWARM_ACTION_COMMANDS: {
       ctx.retireCoordinator.execute(
         {
           board: ctx.board,
+          workspaces: ctx.workspaces,
           adapter: ctx.adapter,
           isClosed: () => ctx.lifecycle.isClosingOrFinished(),
           stopMonitorTimer: ctx.stopMonitorTimer,

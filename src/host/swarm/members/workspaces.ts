@@ -67,7 +67,7 @@ export async function cleanupFailedMemberSpawn(
   return cleanupMemberWorkspaces(workspaces, allocatedWorkspaces, async (workspace) => {
     if (stopError !== undefined) throw new Error(stopError)
     if (failed?.killed) throw new Error('kill owns the release decision')
-    const check = await assessHandoff(workspaces.root, workspaces.baseDir, workspace)
+    const check = await assessHandoff(workspaces, workspace)
     if (attemptedBrief !== undefined && (!failed || !(await adapter.isMemberStopped?.(failed))))
       throw new Error('cannot confirm writer stopped')
     await check()
@@ -165,8 +165,7 @@ export async function allocateMemberWorkspaces(
       }
       cloned.push(forkedWs)
     }
-    for (const workspace of cloned)
-      await assertWorkspaceOwnership(workspaces.root, workspaces.baseDir, workspace)
+    for (const workspace of cloned) await assertWorkspaceOwnership(workspaces, workspace)
     return cloned
   } catch (cause) {
     const retained = await cleanupMemberWorkspaces(workspaces, cloned)

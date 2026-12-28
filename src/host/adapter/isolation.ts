@@ -4,12 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { lookupOptionalService } from '@host/compat'
 import { isPathWithin, isSamePath } from '@host/platform'
-import { assertWorkspaceOwnership, hasWorktreeLink } from '@host/workspace'
+import { assertWorkspaceOwnership, hasWorktreeLink, type WorkspaceLocation } from '@host/workspace'
 import { memberWorkspacesOf, type SwarmMemberRecord, type WorkspaceDescriptor } from '@shared'
 
 export interface WorkspaceAuthority {
-  readonly root: string
-  readonly baseDir: string
+  readonly workspaces: WorkspaceLocation
   readonly members: () => readonly SwarmMemberRecord[]
 }
 
@@ -62,9 +61,9 @@ export async function authorizeWorkspaces(
     if (managed) {
       if (!authority || !owner)
         throw new Error('Cannot verify workspace ownership without board authority')
-      await assertWorkspaceOwnership(authority.root, authority.baseDir, ws)
+      await assertWorkspaceOwnership(authority.workspaces, ws)
     } else if (owner && authority) {
-      const container = join(authority.baseDir, 'workspaces')
+      const container = join(authority.workspaces.baseDir, 'workspaces')
       if (
         dirname(resolve(ws.path)) !== container ||
         !lstatSync(container).isDirectory() ||
