@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
+import { PostRouteSchema } from '@shared'
 import { transform } from 'lightningcss'
 import { describe, expect, it, vi } from 'vitest'
 import * as zod from 'zod'
@@ -618,6 +619,18 @@ describe('built DSH bundles', () => {
       expect(content).toContain('viewBox="0 0 100 100"')
       expect(content).toContain('cx="74" cy="74" r="18"')
       expect(content).toContain('paint-order="stroke"')
+    }
+  })
+
+  it('keeps the published route enums in the same order as their wire schemas', () => {
+    const declarations = readFileSync(resolve('lib/types/index.d.ts'), 'utf8')
+    const route = declarations.match(/declare const PostRouteSchema:[\s\S]*?type PostRoute =/)?.[0]
+    const { authority, suppressed } = PostRouteSchema.unwrap()
+      .shape.targets.unwrap()
+      .element.unwrap().shape
+    for (const schema of [authority, suppressed.unwrap()]) {
+      const members = schema.options.map((name) => `${name}: "${name}";`).join(' ')
+      expect.soft(route?.replace(/\s+/g, ' ')).toContain(`z.ZodEnum<{ ${members} }>`)
     }
   })
 

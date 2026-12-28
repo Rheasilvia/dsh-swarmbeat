@@ -4,13 +4,36 @@ import { matchGroupMembers } from './mentions.ts'
 const memberName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,23}$/)
 const selector = z.string().regex(/^(?:@#?|group:)[a-z0-9][a-z0-9_-]{0,23}$/)
 
+type RouteTargetShape = {
+  member: z.ZodString
+  authority: z.ZodEnum<{
+    notify: 'notify'
+    coordinator: 'coordinator'
+    collaborator: 'collaborator'
+    review: 'review'
+    monitor: 'monitor'
+  }>
+  assignment_version: z.ZodOptional<z.ZodNumber>
+  via_channel: z.ZodOptional<z.ZodLiteral<true>>
+  suppressed: z.ZodOptional<
+    z.ZodEnum<{
+      broadcast: 'broadcast'
+      no_current_collaboration: 'no_current_collaboration'
+      killed: 'killed'
+      retired: 'retired'
+      manual_pause: 'manual_pause'
+      finished: 'finished'
+    }>
+  >
+}
+
 export const PostRouteSchema = z
   .strictObject({
     selectors: z.array(selector).readonly(),
     targets: z
       .array(
         z
-          .strictObject({
+          .strictObject<RouteTargetShape>({
             member: memberName,
             authority: z.enum(['notify', 'coordinator', 'collaborator', 'review', 'monitor']),
             assignment_version: z.number().int().positive().optional(),
