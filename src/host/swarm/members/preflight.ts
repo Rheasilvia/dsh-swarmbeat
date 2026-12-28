@@ -21,6 +21,7 @@ import type {
 } from '../adapter.ts'
 import { validateBatchAddArgs, type SwarmAddArgs } from '../commands/schemas.ts'
 import { buildPlannedRequests, type PlannedMemberRequest } from '../helpers.ts'
+import { reviewCapacityError } from '../tasks/review.ts'
 import { resolveAddModelSelection } from './models.ts'
 
 export type SwarmAddPreflightErrorCode = Exclude<SwarmAddErrorCode, 'partial_failure'>
@@ -81,31 +82,6 @@ export class SwarmAddCodedError extends Error {
 
 const invalidAdd = (reason: string): SwarmAddFailure => createAddFailure('invalid_request', reason)
 
-function validatePlannedNames(
-  board: Board,
-  reservedWorkerNames: ReadonlySet<string>,
-  requests: readonly PlannedMemberRequest[],
-): SwarmAddFailure | null {
-  const seenPlannedNames = new Set<string>()
-  for (const request of requests) {
-    if (!isValidMemberName(request.name)) {
-      return invalidAdd(
-        `invalid worker name ${JSON.stringify(request.name)}: use lowercase letters, digits, - or _, starting with a letter or digit, at most 24 characters; "all", "coordinator", and "coordinator-*" are reserved`,
-      )
-    }
-    if (seenPlannedNames.has(request.name)) {
-      return invalidAdd(`duplicate planned worker name ${JSON.stringify(request.name)}`)
-    }
-    seenPlannedNames.add(request.name)
-    if (reservedWorkerNames.has(request.name) || board.member(request.name) !== null) {
-      return invalidAdd(
-        `the swarm already has a member named ${JSON.stringify(request.name)}; killed names cannot be reused`,
-      )
-    }
-  }
-  return null
-}
-
 function resolveTargetChannels(
   board: Board,
   adder: SwarmMemberRecord,
@@ -118,9 +94,8 @@ function resolveTargetChannels(
       readonly effectiveChannels: readonly string[]
     }
   | SwarmAddFailure {
-  const requestedChannels =
-    rawChannels !== undefined ? rawChannels.map((ch) => ch.toLowerCase()) : null
-  if (requestedChannels !== null) {
+  const requestedChannels = rawChannels?.map((ch) => ch.toLowerCase())
+  if (requestedChannels !== undefined) {
     if (!channelsEnabled) return invalidAdd('channels are disabled in swarm configuration')
     for (const ch of requestedChannels) {
       const existing = board.getChannel(ch)
@@ -132,7 +107,7 @@ function resolveTargetChannels(
   const homeChannel =
     requestedChannels?.[0] ?? (inheritAdderChannels ? board.homeChannelOf(adder) : 'main')
   const effectiveChannels =
-    requestedChannels !== null
+    requestedChannels !== undefined
       ? [...new Set(requestedChannels.filter((ch) => ch !== 'main'))]
       : inheritAdderChannels
         ? [...adder.channels]
@@ -180,7 +155,7 @@ function resolveForkSource(
 export function validateBoardPreflight(
   board: Board,
   maxLiveWorkers: number,
-  reservedWorkerNames: ReadonlySet<string>,
+  reservations: ValidatedAddPlan['identities'],
   adderName: string,
   args: SwarmAddArgs,
   requests: readonly PlannedMemberRequest[],
@@ -191,10 +166,21 @@ export function validateBoardPreflight(
     return invalidAdd(`member ${JSON.stringify(adderName)} cannot add workers`)
   }
   if (args.brief.trim().length === 0) return invalidAdd('brief cannot be empty')
-  const nameFailure = validatePlannedNames(board, reservedWorkerNames, requests)
-  if (nameFailure !== null) return nameFailure
   const identities = new Map<string, ResolvedAddIdentity>()
   for (const request of requests) {
+    if (!isValidMemberName(request.name)) {
+      return invalidAdd(
+        `invalid worker name ${JSON.stringify(request.name)}: use [a-z0-9][a-z0-9_-]{0,23} and avoid all, coordinator and coordinator-*`,
+      )
+    }
+    if (identities.has(request.name)) {
+      return invalidAdd(`duplicate planned worker name ${JSON.stringify(request.name)}`)
+    }
+    if (reservations.has(request.name) || board.member(request.name) !== null) {
+      return invalidAdd(
+        `the swarm already has a member named ${JSON.stringify(request.name)}; killed names cannot be reused`,
+      )
+    }
     const resolved = resolveRequestedAddIdentity({
       name: request.name,
       ...(args.role !== undefined ? { requestedRole: args.role } : {}),
@@ -228,16 +214,8 @@ export function validateBoardPreflight(
       }
     }
   }
-  const reservedCount = [...reservedWorkerNames].filter(
-    (name) => board.member(name) === null,
-  ).length
-  const liveWorkerCount = board.liveWorkerCount() + reservedCount
-  if (maxLiveWorkers > 0 && liveWorkerCount + requests.length > maxLiveWorkers) {
-    return createAddFailure(
-      'quota_exceeded',
-      `Cannot add ${String(requests.length)}. ${String(liveWorkerCount)} live or reserved (limit ${String(maxLiveWorkers)}). Reuse workers or add fewer. Coordinator can retire idle ones after handoff.`,
-    )
-  }
+  const issue = reviewCapacityError(board, maxLiveWorkers, reservations, identities)
+  if (issue) return createAddFailure('quota_exceeded', issue)
   return {
     ok: true,
     adder: latestAdder,
@@ -287,7 +265,7 @@ export async function preflightAddWorkers(
   board: Board,
   adapter: SwarmAgentAdapter,
   maxLiveWorkers: number,
-  reservedWorkerNames: ReadonlySet<string>,
+  reservations: ValidatedAddPlan['identities'],
   adder: SwarmMemberRecord,
   args: SwarmAddArgs,
   channelsEnabled = true,
@@ -305,7 +283,7 @@ export async function preflightAddWorkers(
   const initial = validateBoardPreflight(
     board,
     maxLiveWorkers,
-    reservedWorkerNames,
+    reservations,
     adder.name,
     args,
     requests,

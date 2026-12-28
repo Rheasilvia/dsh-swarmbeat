@@ -1,3 +1,4 @@
+import { assessReview } from './review.ts'
 import { randomUUID } from 'node:crypto'
 import {
   TaskGoalSchema,
@@ -190,10 +191,11 @@ export function emptyTaskSnapshot(swarmId: string, eventHead: number): TaskBoard
 }
 
 export function findMemberOpenObligations(
-  tasks: readonly TaskRecord[],
+  snapshot: TaskBoardSnapshot,
   name: string,
 ): { readonly ownedTasks: readonly string[]; readonly pendingReviews: readonly string[] } {
   const lower = name.toLowerCase()
+  const { tasks } = snapshot
   return {
     ownedTasks: tasks
       .filter((t) => t.owner?.toLowerCase() === lower && t.state !== 'done')
@@ -203,7 +205,7 @@ export function findMemberOpenObligations(
         (t) =>
           t.reviewer_id?.toLowerCase() === lower &&
           t.review_policy === 'independent' &&
-          t.state === 'review',
+          assessReview(snapshot, t) === 'pending',
       )
       .map((t) => t.id),
   }

@@ -10,8 +10,8 @@ import {
   type TaskEvidenceRef,
 } from '@shared'
 
-import { requireTask, type TaskActionResult } from './assign.ts'
-import { reviewAction } from './review.ts'
+import { type TaskActionResult, type TaskDependencies } from './assign.ts'
+import { reviewAction, reviewerIssue } from './review.ts'
 
 const idStr = z.string().min(1)
 const min1 = z.number().int().min(1)
@@ -63,17 +63,21 @@ function pinEvidenceRef(board: Board, ref: TaskEvidenceRef): TaskEvidenceRef {
 }
 
 export function executeSubmitTask(
-  deps: { readonly board: Board; readonly emitStateChanged: () => void },
+  deps: TaskDependencies,
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
 ): TaskActionResult {
   const { board } = deps
   const parsed = SUBMIT_TASK_SCHEMA.parse(payload)
-  const current = requireTask(board, parsed.task_id)
+  const current = board.tasks.requireTask(parsed.task_id)
   if (resolvePublicRole(actor) !== 'worker' || current.owner !== actor.name) {
     const owner = current.owner ? ' @' + current.owner : ''
     const hint = reviewAction(board, current)
     throw new Error(`only task owner${owner} can submit ${current.id}${hint ? '. ' + hint : ''}`)
+  }
+  if (current.review_policy === 'independent') {
+    const issue = reviewerIssue(board, current.reviewer_id, current.owner, deps.isRetiring)
+    if (issue) throw new Error(issue)
   }
   if (parsed.seq !== undefined) assertEvidencePostExists(board, parsed.seq)
   const pinnedEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
@@ -105,7 +109,7 @@ function assertVerdictEvidenceMatchesSubmission(
 }
 
 export function executeVerdictTask(
-  deps: { readonly board: Board; readonly emitStateChanged: () => void },
+  deps: TaskDependencies,
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
 ): TaskActionResult {
@@ -121,7 +125,7 @@ export function executeVerdictTask(
   if (!getPublicRoleCapabilities(actor).canVerifyTask) {
     throw new Error(`${resolvePublicRole(actor)} cannot issue verdicts`)
   }
-  const current = requireTask(board, parsed.task_id)
+  const current = board.tasks.requireTask(parsed.task_id)
   if (current.owner !== null && current.owner.toLowerCase() === actor.name.toLowerCase()) {
     throw new Error('self-review is forbidden')
   }

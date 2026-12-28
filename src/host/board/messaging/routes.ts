@@ -194,7 +194,7 @@ export function allowsDelivery(
     )
       return false
   }
-  if (member.status !== 'stopped') return true
+  if (member.status !== 'stopped' && target?.authority !== 'review') return true
   if (!post.route || !target || target.authority === 'notify') return false
   const sender = state.roster.membersMap.get(post.agent)
   if (!sender || isMemberWakeBlocked(sender, state.roster.finished)) return false

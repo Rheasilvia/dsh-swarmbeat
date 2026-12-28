@@ -253,12 +253,20 @@ describe('Ticket 01 metadata corruption protection', () => {
       conversation_id: 'c1',
       status: 'waiting',
     })
+    board.addMember({
+      name: 'rev',
+      role: 'worker',
+      duty: 'verifier',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
     board.tasks.createThread('coordinator', { id: 'th', title: 'Main' })
     board.tasks.createTask('coordinator', {
       id: 't1',
       thread_id: 'th',
       title: 'Initial',
       owner: 'author',
+      reviewer_id: 'rev',
       review_policy: 'independent',
     })
     const post = await board.append({ agent: 'coordinator', to: [], text: 'evidence post' })
@@ -269,7 +277,7 @@ describe('Ticket 01 metadata corruption protection', () => {
     })
     const tasksPath = join(dir, 'tasks.json')
     const beforeVerdict = readFileSync(tasksPath, 'utf8')
-    const valid = board.tasks.recordVerdict('coordinator', {
+    const valid = board.tasks.recordVerdict('rev', {
       task_id: 't1',
       submission_id: sub.submission.id,
       expected_revision: sub.task.revision,

@@ -1171,7 +1171,11 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.board.append = origAppend
       await holdAssign
       await verdictExpect
-      expect(swarm.board.tasks.getTask('t-pause')?.state).toBe('review')
+      expect(swarm.board.tasks.getTask('t-pause')).toMatchObject({
+        state: 'in_progress',
+        active_submission_id: null,
+        assignment_version: sub.task.assignment_version + 1,
+      })
       expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
 
       swarm.board.transitionMember('rev', { type: 'release_hold' })
