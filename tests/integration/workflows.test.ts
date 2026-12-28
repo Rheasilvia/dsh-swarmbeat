@@ -395,12 +395,11 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
     const triggers = block(source, 0, 'on')
-    expect(triggers).toContain('  workflow_dispatch:')
+    expect(stripCommentLines(triggers).match(/^  \S.*$/gm)).toEqual(['  workflow_dispatch:'])
     expect(triggers).toContain('      version:')
     expect(triggers).toContain('        required: true')
     expect(triggers).toContain('        type: string')
     expect(triggers).toContain('      bypass_host_cache:')
-    expect(triggers).not.toMatch(/^\s{2}(?:push|pull_request|workflow_call):/m)
 
     const preflight = block(source, 2, 'preflight')
     expect(preflight).not.toMatch(/:\s*write\b/)
