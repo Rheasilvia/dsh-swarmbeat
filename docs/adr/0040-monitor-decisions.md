@@ -16,6 +16,8 @@ Keep passive diagnostics in memory. Store only the last dispatched active incide
 
 Bind permission to the executor, session, current work and one report sequence. Recheck the permission on append and on delivery. Preserve [exact recipients and admission](0036-explicit-board-delivery.md) and [independent review](0039-independent-review.md).
 
+In a Desktop trial, a Monitor subscribed to all activity and spent three Turns on review traffic addressed to other members. The Host dispatched zero Ticks. Limit Monitor waits to addressed posts at the shared wake policy, including previously saved subscriptions. This keeps independent inspections available without making every progress update a reason to inspect.
+
 ## Consequences
 
 An unchanged incident stays quiet even if the Monitor declines to post. New Board evidence or changed work can justify another inspection. A dispatch failure before handoff can retry. DSH and the runtime file do not share a transaction. A crash or storage failure after handoff can lose the checkpoint. An already admitted Turn cannot be recalled.

@@ -1,5 +1,5 @@
 import { SWARM_MEMBER_PHASES } from './constants.ts'
-import { getRoleCapabilities, isNarratorMember } from './roles.ts'
+import { getRoleCapabilities, isMonitorMember, isNarratorMember } from './roles.ts'
 import type {
   ForkSourceState,
   MemberManualPause,
@@ -154,7 +154,7 @@ export function applyMemberLifecycleTransition(
       return transitionResult({
         status: 'waiting',
         phase: 'waiting',
-        wake_mode: transition.mentionsOnly ? 'mentions' : 'anything',
+        wake_mode: resolveWaitMode(member, transition.mentionsOnly),
         wait_since: transition.since,
         paused: false,
       })
@@ -296,6 +296,13 @@ export function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceStat
   return 'active'
 }
 
+export function resolveWaitMode(
+  member: SwarmMemberRecord,
+  mentionsOnly = member.wake_mode !== 'anything',
+): 'mentions' | 'anything' {
+  return mentionsOnly || isMonitorMember(member) ? 'mentions' : 'anything'
+}
+
 export function formatMemberParkedOn(member: SwarmMemberRecord | null | undefined): string {
   if (member?.manual_pause)
     return 'manual ' + member.manual_pause.state + ' (explicit resume required)'
@@ -308,7 +315,7 @@ export function formatMemberParkedOn(member: SwarmMemberRecord | null | undefine
   ) {
     return ''
   }
-  return `${member.wake_mode === 'anything' ? 'anything' : 'mentions'} after #${String(member.wait_since)}`
+  return `${resolveWaitMode(member)} after #${String(member.wait_since)}`
 }
 
 export function isMemberWakeBlocked(member: SwarmMemberRecord, boardFinished: boolean): boolean {
@@ -321,7 +328,7 @@ export function isMemberWakeBlocked(member: SwarmMemberRecord, boardFinished: bo
 export function listensToBoardActivity(member: SwarmMemberRecord): boolean {
   if (deriveMemberState(member) === 'stopped') return false
   return (
-    member.wake_mode === 'anything' ||
+    resolveWaitMode(member) === 'anything' ||
     (isNarratorMember(member) && (member.wake_mode === 'working' || member.paused))
   )
 }
@@ -371,7 +378,7 @@ export function evaluateMemberPostWake(
   if (post.seq > member.wait_since) {
     return {
       action: 'schedule_wake',
-      reason: member.wake_mode === 'anything' ? 'anything' : 'mention',
+      reason: mentionsOnly ? 'mention' : 'anything',
       triggerSeq: post.seq,
     }
   }

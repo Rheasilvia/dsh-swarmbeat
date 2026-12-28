@@ -4,6 +4,7 @@ import {
   isNarratorMember,
   isMemberWakeBlocked,
   listensToBoardActivity,
+  resolveWaitMode,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
@@ -54,7 +55,7 @@ export function parkMember(
   }
   const lastReadSeq = Math.max(Number(member.last_read_seq) || 0, 0)
   const sinceSeq = Math.max(rawSince, lastReadSeq)
-  const mentionsOnly = options.mentionsOnly !== false
+  const mentionsOnly = resolveWaitMode(member, options.mentionsOnly !== false) === 'mentions'
   const bypassWaitCheck = options.bypassWaitCheck === true
 
   const behind = bypassWaitCheck

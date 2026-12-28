@@ -23,11 +23,13 @@ One Host clock serves the selected mode. The passive threshold applies only to p
 
 ## Delivery and recovery
 
+The Monitor can read the whole Board. Only posts whose recorded recipients include the Monitor can wake it through Board delivery. Resolve `swarm_wait` to `mentionsOnly: true` before checking unread posts, even when the Monitor requests all activity. Apply the same rule to earlier `anything` waits. A valid wake can still carry other visible context. The Host schedules Ticks independently.
+
 Recheck the selected executor and incident after attaching the session. Restore the earlier wait state on a canceled or failed attempt only while the Host still owns that wake. Save the dispatched incident on the Board to avoid another Tick on remount.
 
 A report needs a current Tick, one actionable recipient, a stall marker and a real post from this round. Check again inside serialized append. Resolve matching request IDs before checking the report limit. End the unused permission when the Monitor Turn ends. A committed report can still wake its recipient after the Monitor parks.
 
-Recheck each wake before dispatch and after asynchronous restoration. Exclude expired alerts independently from coalesced messages. An expired queued alert with no recorded handoff appears suppressed. A confirmed admission or an unconfirmed Host attempt keeps its delivery evidence. Keep recorded recipients and explicit subscriptions intact. A Monitor report never assigns work, submits evidence, accepts a verdict or closes a round.
+Recheck each wake before dispatch and after asynchronous restoration. Exclude expired alerts independently from coalesced messages. An expired queued alert with no recorded handoff appears suppressed. A confirmed admission or an unconfirmed Host attempt keeps its delivery evidence. Preserve recorded recipients and other roles' explicit subscriptions. A Monitor report never assigns work, submits evidence, accepts a verdict or closes a round.
 
 ## Acceptance
 

@@ -61,6 +61,7 @@ export {
   memberWorkspacesOf,
   normalizeMemberPhase,
   normalizeMemberStatus,
+  resolveWaitMode,
   type MemberLifecyclePatch,
   type MemberLifecycleTransition,
   type MemberPostWakeDecision,

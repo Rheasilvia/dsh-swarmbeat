@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import unittest
 from copy import copy
@@ -10,6 +11,8 @@ import scripted
 
 class MonitorRecovery(scripted.Script):
     alerted = False
+    reading = False
+    waited = False
 
     def coordinator(self):
         yield
@@ -31,8 +34,14 @@ class MonitorRecovery(scripted.Script):
         self.delivery = scripted.last_result(proof)["seq"]
 
     async def next_step(self, request, tools):
-        if not self.alerted and any(m["role"] == "user" and "[monitor] tick:" in str(m["content"])
-                                    for m in request["messages"]):
+        user = [str(m["content"]) for m in request["messages"] if m["role"] == "user"]
+        if not self.waited and any("@watch Watch for stalls." in text for text in user):
+            if not self.reading:
+                self.reading = True
+                return "read_board", {"since": 0}
+            self.waited = True
+            return "swarm_wait", {"since": scripted.last_result(request)["head"], "mentions_only": False}
+        if not self.alerted and any("[monitor] tick:" in text for text in user):
             self.alerted = True
             return "post_message", dict(to=["@coordinator"], kind="stall",
                                         text=f"[stall] Unassigned quota after #{self.delivery}.")
@@ -114,7 +123,19 @@ class ContainerCases(unittest.TestCase):
         ticks = [s["id"] for s in sessions for e in s["events"] if e["type"] == "user/message"
                  and e["data"]["source"].get("reason") == "monitor_tick"]
         members = run.read(agent / "receipt.json")["members"]
-        self.assertEqual(ticks, [next(m["permissions"]["id"] for m in members if m["role"] == "monitor")])
+        watch = next(m["permissions"]["id"] for m in members if m["role"] == "monitor")
+        self.assertEqual(ticks, [watch])
+        events = next(s["events"] for s in sessions if s["id"] == watch)
+        waits = [e["data"]["callId"] for e in events
+                 if e["type"] == "tool/call" and e["data"]["name"] == "swarm_wait"]
+        self.assertEqual(len(waits), 1)
+        result = next(e["data"]["message"] for e in events
+                      if e["type"] == "tool/result" and e["data"]["message"]["toolCallId"] == waits[0])
+        parked = json.loads(result["content"][0]["text"])
+        self.assertIs(parked["parked"], True)
+        self.assertIs(parked["mentionsOnly"], True)
+        self.assertEqual([e["data"]["source"]["reason"] for e in events if e["type"] == "user/message"
+                          and e["data"]["source"].get("kind") == "agy-swarm/board-wake"], ["monitor_tick"])
         posts = run.read(agent / "board.json")
         self.assertEqual([p["agent"] for p in posts[-3:]], ["author", "watch", "coordinator"])
         self.assertEqual(posts[-2]["kind"], "stall")

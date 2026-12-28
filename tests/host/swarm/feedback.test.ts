@@ -181,6 +181,50 @@ it('parks at turn end for passive updates and admits an explicit subscription on
   expect(deliver).toHaveBeenCalledTimes(1)
 })
 
+it.each(['wait', 'backlog', 'legacy'] as const)(
+  'limits Monitor wakeups to addressed posts with an all-activity %s',
+  async (source) => {
+    const { board, swarm, adapter } = setup()
+    board.addMember({
+      name: 'watch',
+      role: 'monitor',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      conversation_id: 'watch',
+    })
+    const deliver = vi.spyOn(adapter, 'deliverTurn').mockImplementation(async () => {})
+    const notices = () => deliver.mock.calls.filter(([member]) => member.name === 'watch')
+    if (source !== 'legacy') {
+      swarm.onTurnStart('watch')
+      if (source === 'backlog')
+        await board.append({ agent: 'arm', to: [], text: 'Visible progress' })
+      expect(
+        await swarm.executeTool('watch', 'swarm_wait', { since: 0, mentions_only: false }),
+      ).toMatchObject({ parked: true, mentionsOnly: true })
+      expect(board.member('watch')?.wake_mode).toBe('mentions')
+    }
+    for (const [agent, to] of [
+      ['head', ['@coordinator']],
+      ['coordinator', ['@head']],
+      ['head', ['@coordinator', '@arm']],
+    ] as const) {
+      await board.append({ agent, to: [...to], text: 'Progress quoting @watch' })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    expect(await swarm.settleAfterTurn('watch')).toMatchObject({ action: 'parked' })
+    expect(notices()).toHaveLength(0)
+    expect(board.member('watch')?.last_read_seq).toBe(0)
+    await board.append({ agent: 'coordinator', to: ['@watch'], text: 'Inspect the handoff' })
+    await vi.waitFor(() => expect(notices()).toHaveLength(1))
+    const seqs = board.posts().map((message) => message.seq)
+    expect(notices()[0]?.[1]).toMatchObject({ reason: 'mention', triggerSeq: board.head, seqs })
+    swarm.recordAdmittedMentions('watch', seqs)
+    await swarm.settleAfterTurn('watch')
+    expect(notices()).toHaveLength(1)
+  },
+)
+
 it('delivers overflow in order over multiple accepted steps and leaves unread protection intact', async () => {
   const { board, swarm, step } = setup()
   for (let i = 0; i < 9; i++)

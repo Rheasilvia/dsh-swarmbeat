@@ -39,7 +39,8 @@ it.each(['generation', 'progress', 'pause', 'unchanged'])(
       mentionsOnly: true,
     })
     swarm.board.addMember({ name: 'monitor', role: 'monitor' })
-    swarm.board.transitionMember('monitor', { type: 'park', since: 0, mentionsOnly: true })
+    swarm.board.transitionMember('monitor', { type: 'park', since: 0, mentionsOnly: false })
+    expect(swarm.board.member('monitor')?.wake_mode).toBe('mentions')
     const activate = () =>
       swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
     await activate()
