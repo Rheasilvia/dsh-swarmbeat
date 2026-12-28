@@ -90,11 +90,87 @@ function makeFakeDshHarness(workspaceRoot: string) {
   return { ctx, rootAgent, followups, tools }
 }
 
+function bindRuntime(adapter: DshAgentAdapter, swarm: SwarmOrchestrator) {
+  adapter.bindRuntime({
+    channelsEnabled: swarm.channelsEnabled,
+    resolveMember: (name) => swarm.board.member(name),
+    assembleMemberPrompt: (target) => swarm.assembleMemberPrompt(target),
+    recordLastTurnEnd: (name, end) => swarm.recordLastTurnEnd(name, end),
+    onTurnStart: (name) => swarm.onTurnStart(name),
+    onTurnEnd: (name, turn, aborted) => swarm.onTurnEnd(name, turn, aborted),
+    onHandoff: (name, kind, id, detail) => swarm.wake.handleHandoff(name, kind, id, detail),
+    onMentionsAdmitted: (name, seqs, inTurn, id) =>
+      swarm.recordAdmittedMentions(name, seqs, inTurn, id),
+    onTurnStopping: () => Promise.resolve(),
+    onTurnError: (name, err) => swarm.handleTurnError(name, err),
+    onTurnAborted: (name) => swarm.handleTurnAborted(name),
+    executeTool: (name, tool, args) => swarm.executeTool(name, tool, args),
+  })
+}
+
 function messageText(msg: UserMessage): string {
   return msg.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
 }
 
 describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts', () => {
+  it.each(['read', 'pause', 'reopen', 'admission'])(
+    'rechecks %s after asynchronous attachment and before DSH followup',
+    async (change) => {
+      const root = makeTempDir()
+      const { ctx, rootAgent, followups } = makeFakeDshHarness(root)
+      const adapter = new DshAgentAdapter(ctx, rootAgent)
+      const swarm = new SwarmOrchestrator({
+        dir: join(root, 'board'),
+        swarmId: 'refresh',
+        workspaceRoot: root,
+        adapter,
+      })
+      const board = swarm.board
+      bindRuntime(adapter, swarm)
+      try {
+        swarm.ensureCoordinator({
+          model: 'mock-fast',
+          conversationId: rootAgent.id,
+          dshSessionId: rootAgent.id,
+        })
+        board.addMember({ name: 'lead', role: 'worker' })
+        const original = adapter.deliverTurn.bind(adapter)
+        let changed = false
+        vi.spyOn(adapter, 'deliverTurn').mockImplementation((...args) => {
+          queueMicrotask(() => {
+            if (change === 'read')
+              board.read('coordinator', { seqs: [2], acknowledgeMentions: 'tool' })
+            if (change === 'pause')
+              board.transitionMember('coordinator', { type: 'pause_quota', waitSince: 2 })
+            if (change === 'reopen') {
+              board.setFinished(true)
+              board.setFinished(false)
+              board.transitionMember('coordinator', { type: 'reopen' })
+            }
+            if (change === 'admission') swarm.recordAdmittedMentions('coordinator', [2])
+            changed = true
+          })
+          return original(...args)
+        })
+        const context = { agent: 'lead', text: 'context', to: [] }
+        const trigger = { agent: 'lead', text: '@coordinator request', to: ['@coordinator'] }
+        await board.append(context)
+        await board.append(trigger)
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(changed).toBe(true)
+        expect(followups).toEqual([])
+        expect(board.member('coordinator')?.last_nudged_seq).toBe(0)
+        expect(board.member('coordinator')?.status).toBe(
+          change === 'reopen' ? 'working' : 'waiting',
+        )
+        expect(board.member('coordinator')?.paused).toBe(change === 'pause')
+      } finally {
+        adapter.dispose()
+        swarm.close()
+      }
+    },
+  )
+
   it('bounds 14,563 B single-post wake UserMessage to <= 1,300 B across ASCII, Chinese, and emoji via DshAgentAdapter', async () => {
     const cases = [
       { label: 'ascii', body: 'A'.repeat(14_563) },
@@ -112,21 +188,7 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
         workspaceRoot: root,
         adapter,
       })
-      adapter.bindRuntime({
-        channelsEnabled: swarm.channelsEnabled,
-        resolveMember: (name) => swarm.board.member(name),
-        assembleMemberPrompt: (target) => swarm.assembleMemberPrompt(target),
-        recordLastTurnEnd: (name, end) => swarm.recordLastTurnEnd(name, end),
-        onTurnStart: (name) => swarm.onTurnStart(name),
-        onTurnEnd: (name, turn, aborted) => swarm.onTurnEnd(name, turn, aborted),
-        onHandoff: (name, kind, id, detail) => swarm.wake.handleHandoff(name, kind, id, detail),
-        onMentionsAdmitted: (name, seqs, inTurn, id) =>
-          swarm.recordAdmittedMentions(name, seqs, inTurn, id),
-        onTurnStopping: () => Promise.resolve(),
-        onTurnError: (name, err) => swarm.handleTurnError(name, err),
-        onTurnAborted: (name) => swarm.handleTurnAborted(name),
-        executeTool: (name, tool, args) => swarm.executeTool(name, tool, args),
-      })
+      bindRuntime(adapter, swarm)
       try {
         swarm.ensureCoordinator({
           model: 'mock-fast',
@@ -135,7 +197,11 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
         })
         swarm.board.addMember({ name: 'alpha', role: 'worker', model: 'mock-fast' })
         swarm.board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
-        const posted = await swarm.board.append({ agent: 'alpha', text: `@coordinator ${c.body}` })
+        const posted = await swarm.board.append({
+          agent: 'alpha',
+          to: ['@coordinator'],
+          text: `@coordinator ${c.body}`,
+        })
         await vi.waitFor(() => expect(followups).toHaveLength(1))
         const userMessage = followups[0]!
         const serializedBytes = Buffer.byteLength(JSON.stringify(userMessage), 'utf8')
@@ -178,18 +244,18 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
       board.addMember({ name: 'coordinator', role: 'coordinator', model: 'm' })
       board.addMember({ name: 'alpha', role: 'worker', model: 'm' })
       board.addMember({ name: 'beta', role: 'worker', model: 'm' })
-      await board.append({ agent: 'coordinator', text: 'seed' })
+      await board.append({ agent: 'coordinator', to: [], text: 'seed' })
       board.markRead('alpha', 1)
       board.transitionMember('alpha', { type: 'park', since: 1, mentionsOnly: true })
       for (let i = 2; i <= 5; i += 1) {
-        await board.append({ agent: 'beta', text: 'x'.repeat(880) })
+        await board.append({ agent: 'beta', to: [], text: 'x'.repeat(880) })
       }
-      await board.append({ agent: 'coordinator', text: '@alpha urgent check #6' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha urgent check #6' })
       await vi.waitFor(() => expect(wakes).toHaveLength(1))
       expect(wakes[0]?.omittedSeqs).toContain(6)
       expect(wakes[0]?.text).toContain('#6')
 
-      await board.append({ agent: 'alpha', text: 'replied #7 before reading' })
+      await board.append({ agent: 'alpha', to: [], text: 'replied #7 before reading' })
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(board.member('alpha')?.last_read_seq).toBe(1)
       expect(board.isOmittedNotice(6, 'alpha')).toBe(true)
@@ -208,11 +274,11 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
 
       board.markRead('alpha', 7)
       board.transitionMember('alpha', { type: 'park', since: 7, mentionsOnly: true })
-      await board.append({ agent: 'coordinator', text: '@alpha short ping' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha short ping' })
       await vi.waitFor(() => expect(wakes).toHaveLength(2))
       expect(wakes[1]?.omittedSeqs).toBeUndefined()
       expect(wakes[1]?.text).toContain('@alpha short ping')
-      await board.append({ agent: 'alpha', text: 'reply after short notice' })
+      await board.append({ agent: 'alpha', to: [], text: 'reply after short notice' })
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(board.member('alpha')?.last_read_seq).toBe(9)
     } finally {
@@ -243,13 +309,13 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
       board.addMember({ name: 'coordinator', role: 'coordinator', model: 'm' })
       board.addMember({ name: 'alpha', role: 'worker', model: 'm' })
       for (let i = 1; i <= 30; i += 1) {
-        await board.append({ agent: 'coordinator', text: `msg ${String(i)}` })
+        await board.append({ agent: 'coordinator', to: [], text: `msg ${String(i)}` })
       }
       board.markRead('alpha', 30)
       const park = engine.park('alpha', { since: 30, mentionsOnly: true })
       expect(park.parked).toBe(true)
 
-      await board.append({ agent: 'coordinator', text: '@alpha task #31' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha task #31' })
       await vi.waitFor(() => expect(wakes).toHaveLength(1))
       const firstWake = wakes[0]!
       expect(firstWake.seqs).toEqual([31])
@@ -260,32 +326,32 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
       expect(settled.action).toBe('parked')
       expect(wakes).toHaveLength(1)
 
-      await board.append({ agent: 'coordinator', text: 'ordinary #32 without mention' })
+      await board.append({ agent: 'coordinator', to: [], text: 'ordinary #32 without mention' })
       await new Promise((resolve) => setTimeout(resolve, 20))
       board.transitionMember('alpha', { type: 'resume_working' })
       const settledWith32 = await engine.settleAfterTurn('alpha')
-      expect(settledWith32.action).toBe('woke')
-      expect(wakes).toHaveLength(2)
-      expect(wakes[1]?.seqs).toEqual([32])
+      expect(settledWith32.action).toBe('parked')
+      expect(wakes).toHaveLength(1)
 
       engine.handleHandoff('alpha', 'turn_end', undefined, 1)
       turn = 2
       engine.handleHandoff('alpha', 'discarded', firstWake.deliveryId!, true)
-      await vi.waitFor(() => expect(wakes).toHaveLength(3))
-      expect(wakes[2]?.seqs).toContain(31)
+      await vi.waitFor(() => expect(wakes).toHaveLength(2))
+      expect(wakes[1]?.seqs).toEqual([31, 32])
 
-      engine.handleHandoff('alpha', 'claimed', wakes[2]!.deliveryId!, 2)
+      engine.handleHandoff('alpha', 'claimed', wakes[1]!.deliveryId!, 2)
       engine.handleHandoff('alpha', 'turn_end', undefined, 2)
-      await vi.waitFor(() => expect(wakes).toHaveLength(4))
+      await vi.waitFor(() => expect(wakes).toHaveLength(3))
+      expect(wakes[2]?.seqs).toEqual([31, 32])
       expect(board.deliveryDetail(31).recipients[0]?.status).toBe('queued')
 
-      engine.confirmHandoffAdmitted('alpha', wakes[3]?.deliveryId, [31])
+      engine.confirmHandoffAdmitted('alpha', wakes[2]?.deliveryId, [31, 32])
       expect(board.deliveryDetail(31).recipients[0]?.status).toBe('admitted')
 
       board.markRead('alpha', 32)
       board.transitionMember('alpha', { type: 'park', since: 32, mentionsOnly: true })
       failNext = true
-      await board.append({ agent: 'coordinator', text: '@alpha post #33' })
+      await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha post #33' })
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(board.deliveryDetail(33).recipients[0]?.status).toBe('failed')
     } finally {
@@ -310,7 +376,7 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
       board.addMember({ name: 'coordinator', role: 'coordinator', model: 'm' })
       board.addMember({ name: 'scribe', role: 'narrator', model: 'm' })
       engine.park('scribe', { since: 0, mentionsOnly: false })
-      await board.append({ agent: 'coordinator', text: 'ordinary update without mention' })
+      await board.append({ agent: 'coordinator', to: [], text: 'ordinary update without mention' })
       await vi.waitFor(() => expect(wakes).toHaveLength(1))
       engine.handleHandoff('scribe', 'discarded', wakes[0]!.deliveryId!, true)
       await vi.waitFor(() => expect(wakes).toHaveLength(2))
@@ -340,6 +406,7 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
 
       const longPost = await board.append({
         agent: 'worker-a',
+        to: ['@coordinator'],
         text: `@coordinator ${'详情内容'.repeat(400)}`,
       })
       await vi.waitFor(() => expect(wakes).toHaveLength(1))
@@ -363,6 +430,7 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
 
       const secondLong = await board.append({
         agent: 'coordinator',
+        to: ['@worker-a'],
         text: `@worker-a ${'更新内容'.repeat(400)}`,
       })
       await vi.waitFor(() => expect(wakes).toHaveLength(2))
@@ -430,13 +498,14 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
       swarm.board.transitionMember('alpha', { type: 'resume_working' })
 
       const posted = await swarm.executeTool('coordinator', 'post_message', {
-        text: '@alpha @paused @ghost hello',
+        to: ['@alpha', '@paused'],
+        text: '@alpha @paused hello',
         request_id: 'post-key-1',
       })
       expect(posted.read_seq).toBeTypeOf('number')
       expect(posted.queued).toEqual(['alpha'])
       expect(posted.suppressed).toEqual(['paused'])
-      expect(posted.unresolved).toEqual(['ghost'])
+      expect(posted.unresolved).toBeUndefined()
 
       swarm.board.recordDeliveryOutcome({
         seq: posted.seq,
@@ -445,16 +514,18 @@ describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts'
         path: 'in_turn',
       })
       const replay = await swarm.executeTool('coordinator', 'post_message', {
-        text: '@alpha @paused @ghost hello',
+        to: ['@alpha', '@paused'],
+        text: '@alpha @paused hello',
         request_id: 'post-key-1',
       })
       expect(replay.duplicate).toBe(true)
       expect(replay.seq).toBe(posted.seq)
       expect(replay.queued).toBeUndefined()
       expect(replay.suppressed).toEqual(['paused'])
-      expect(replay.unresolved).toEqual(['ghost'])
+      expect(replay.unresolved).toBeUndefined()
 
       const plain = await swarm.executeTool('coordinator', 'post_message', {
+        to: [],
         text: 'plain note',
       })
       expect(plain.queued).toBeUndefined()

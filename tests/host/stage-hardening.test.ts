@@ -1,4 +1,5 @@
 import { mockLlm } from '@fixtures/llm'
+import { randomUUID, createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
@@ -66,6 +67,7 @@ function createHarness(ctx: Context, workspaceDir: string) {
         ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
       }),
       entries: () => [],
+      snapshotEvents: () => [],
     } as unknown as Session
 
     const agentCtx = {
@@ -100,6 +102,8 @@ function createHarness(ctx: Context, workspaceDir: string) {
         followups.push(msg)
       },
       inject: () => undefined,
+      cancel: () => undefined,
+      whenIdle: async () => undefined,
     } as unknown as Agent
 
     const handle: MockAgentHandle = { agent, tools, followups }
@@ -255,6 +259,187 @@ describe('host stage & runtime hardening', () => {
     }
   })
 
+  async function stageOrigins() {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-origin-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createHarness(ctx, ws)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+    const swarmId = 'stage-origins'
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-origins' as never,
+      agent: mock.createMockAgent(swarmId).agent,
+      rawInput: 'verify stage origins',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const swarm = ctx.agySwarm.getSwarm(swarmId)!
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'builder',
+      brief: 'stage views',
+      workspace: 'inherit',
+    })
+    const createRoot = (body: string) => {
+      const path = join(root, body)
+      mkdirSync(path)
+      writeFileSync(join(path, 'output.html'), body)
+      writeFileSync(join(path, 'script.js'), body + '-script')
+      return { kind: 'share' as const, owned: true, path, id: randomUUID() }
+    }
+    const a = createRoot('A')
+    const b = createRoot('B')
+    const { board } = swarm
+    board.updateMemberMetadata('builder', { workspace: a, workspaces: [a, b] })
+    const publish = (path: string) => swarm.executeTool('builder', 'stage_artifact', { path })
+    const content = (id: string, asset = '') =>
+      mock.routes
+        .get('/api/agy-swarm/stage/content')!
+        .fetch(
+          new Request(
+            `http://localhost/api/agy-swarm/stage/content?swarmId=${swarmId}&artifactId=${id}${asset}`,
+          ),
+        )
+    return { a, b, board, swarm, publish, content, ws }
+  }
+
+  it('binds absolute stage publication, evidence and HTTP bytes to the requested private root', async () => {
+    const { a, b, board, publish, content } = await stageOrigins()
+    const first = await publish(join(a.path, 'output.html'))
+    const second = await publish(join(b.path, 'output.html'))
+    expect.soft(second.artifactId).not.toBe(first.artifactId)
+    expect.soft(second.unchanged).not.toBe(true)
+    expect.soft(await (await content(first.artifactId!)).text()).toBe('A')
+    expect.soft(await (await content(second.artifactId!)).text()).toBe('B')
+    expect
+      .soft(await (await content(second.artifactId!, '&asset=script.js')).text())
+      .toBe('B-script')
+    expect
+      .soft(board.stageArtifactFingerprint(second.artifactId!)?.sha256)
+      .toBe(createHash('sha256').update('B').digest('hex'))
+    await expect(publish('output.html')).rejects.toThrow(/ambiguous.*absolute/i)
+  })
+
+  it('pins a private origin through restart, descriptor reordering, loss and replacement', async () => {
+    const { a, b, board, ws, publish, content } = await stageOrigins()
+    const published = await publish(join(b.path, 'output.html'))
+    const id = published.artifactId!
+    board.updateMemberMetadata('builder', { workspaces: [b, a] })
+    const cold = new Board({ swarmId: board.swarmId, dir: board.dir, readOnly: true })
+    try {
+      const sha256 = createHash('sha256').update('B').digest('hex')
+      expect(cold.stageArtifact(id)).toMatchObject({
+        workspaceId: b.id,
+        dedupeKey: `${b.id}:output.html`,
+      })
+      expect(cold.stageArtifactFingerprint(id)?.sha256).toBe(sha256)
+      expect(cold.verifyStageEvidence({ artifact_id: id, content_sha256: sha256 })?.id).toBe(id)
+      expect(await (await content(id)).text()).toBe('B')
+      rmSync(join(b.path, 'script.js'))
+      expect((await content(id, '&asset=script.js')).status).toBe(404)
+      writeFileSync(join(ws, 'output.html'), 'old-project-file')
+      renameSync(b.path, b.path + '-moved')
+      expect((await content(id)).status).toBe(404)
+      mkdirSync(b.path)
+      writeFileSync(join(b.path, 'output.html'), 'unrelated replacement')
+      expect((await content(id)).status).toBe(404)
+      expect(cold.stageArtifact(id)).toBeNull()
+      expect(board.stageArtifactFingerprint(id)).toBeNull()
+      expect(() => board.verifyStageEvidence({ artifact_id: id })).toThrow(/missing|stale/)
+      await expect(publish(join(b.path, 'output.html'))).rejects.toThrow(/origin/)
+    } finally {
+      cold.close()
+    }
+  })
+
+  it('distinguishes new publications from legacy roots and suppresses old ambiguous entries', async () => {
+    const { a, b, board, publish, content } = await stageOrigins()
+    const legacyA = { path: a.path, kind: a.kind, owned: true }
+    const legacyB = { path: b.path, kind: b.kind, owned: true }
+    board.updateMemberMetadata('builder', { workspace: legacyA, workspaces: [legacyA, legacyB] })
+    const prior = board.upsertStageArtifact({
+      member: 'builder',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@builder:output.html',
+      target: 'output.html',
+      kind: 'html',
+    })
+    const first = await publish(join(a.path, 'output.html'))
+    const second = await publish(join(b.path, 'output.html'))
+    expect(first.artifactId).not.toBe(second.artifactId)
+    expect((await content(prior.artifact.id)).status).toBe(404)
+    expect(await (await content(second.artifactId!)).text()).toBe('B')
+    const cold = new Board({ swarmId: board.swarmId, dir: board.dir, readOnly: true })
+    try {
+      expect(cold.stageArtifact(prior.artifact.id)).toBeNull()
+      expect(cold.stageSnapshot().artifacts.map((artifact) => artifact.id)).toEqual([
+        first.artifactId,
+        second.artifactId,
+      ])
+      expect(cold.stageArtifactFingerprint(second.artifactId!)?.sha256).toBe(
+        createHash('sha256').update('B').digest('hex'),
+      )
+    } finally {
+      cold.close()
+    }
+  })
+
+  it('skips ambiguous done-post references and watches each private root independently', async () => {
+    const { a, b, board, swarm, content } = await stageOrigins()
+    writeFileSync(join(b.path, 'only-b.svg'), '<svg>B</svg>')
+    await swarm.executeTool('builder', 'post_message', {
+      to: ['@coordinator'],
+      text: '[done] output.html and only-b.svg',
+    })
+    expect(board.stageSnapshot().artifacts).toMatchObject([
+      { workspaceId: b.id, target: 'only-b.svg' },
+    ])
+    swarm.onTurnStart('builder')
+    writeFileSync(join(a.path, 'fresh.png'), 'first')
+    writeFileSync(join(b.path, 'fresh.png'), 'second')
+    const fresh = () =>
+      board.stageSnapshot().artifacts.filter((artifact) => artifact.target === 'fresh.png')
+    await vi.waitFor(() => expect(fresh()).toHaveLength(2))
+    const first = fresh().find((artifact) => artifact.workspaceId === a.id)!
+    const second = fresh().find((artifact) => artifact.workspaceId === b.id)!
+    expect(await (await content(first.id)).text()).toBe('first')
+    expect(await (await content(second.id)).text()).toBe('second')
+    writeFileSync(join(b.path, 'fresh.png'), 'second updated')
+    await vi.waitFor(() =>
+      expect(board.stageArtifact(second.id)?.revision).toBe(second.revision + 1),
+    )
+    expect(board.stageArtifact(first.id)?.revision).toBe(first.revision)
+    expect(await (await content(second.id)).text()).toBe('second updated')
+  })
+
+  it('never redirects a killed private Stage link to an unrelated project file', async () => {
+    const { a, board, swarm, ws, publish, content } = await stageOrigins()
+    board.updateMemberMetadata('builder', { workspaces: [a] })
+    writeFileSync(join(ws, 'output.html'), 'old-project-file')
+    const staged = await publish(join(a.path, 'output.html'))
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'builder' })
+    const response = await content(staged.artifactId!)
+    expect.soft(await response.text()).not.toBe('old-project-file')
+    expect.soft(response.status).toBe(404)
+    expect(board.stageArtifact(staged.artifactId!)).toBeNull()
+    expect(
+      board.events.all().find((event) => event.object_id === staged.artifactId)?.data,
+    ).toMatchObject({
+      workspace_id: a.id,
+      content_sha256: createHash('sha256').update('A').digest('hex'),
+    })
+  })
+
   it('isolates exceptions in flushFile, board.onPost reconciliation, and reconcileOverview with logger warnings', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-exc-'))
     const ws = join(root, 'ws')
@@ -307,6 +492,7 @@ describe('host stage & runtime hardening', () => {
     orch.onTurnStart('worker')
     await expect(
       orch.executeTool('worker', 'post_message', {
+        to: ['@coordinator'],
         text: '@coordinator [done] Check boom.png',
       }),
     ).resolves.toMatchObject({ ok: true })
@@ -845,7 +1031,7 @@ describe('host stage & runtime hardening', () => {
     await orch.executeTool('monitor', 'swarm_wait', { since: orch.board.head })
     await orch.settleAfterTurn('monitor')
     orch.onTurnStart('worker')
-    await orch.executeTool('worker', 'post_message', { text: '[done] stalled work' })
+    await orch.executeTool('worker', 'post_message', { to: [], text: '[done] stalled work' })
     await orch.settleAfterTurn('worker')
 
     const deliveriesBefore = deliveries.length
@@ -856,7 +1042,7 @@ describe('host stage & runtime hardening', () => {
     expect(deliveries.length).toBe(deliveriesBefore + 1)
 
     orch.onTurnStart('coordinator')
-    await orch.executeTool('coordinator', 'post_message', { text: '[done] finish round' })
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: '[done] finish round' })
     await orch.reopen({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'read_board', { since: 0 })

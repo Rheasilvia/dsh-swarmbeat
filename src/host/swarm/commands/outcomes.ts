@@ -58,6 +58,12 @@ export type SwarmAddToolOutcome =
 export type SwarmKillToolOutcome = {
   readonly ok: true
   readonly killed: readonly string[]
+  readonly retained: readonly {
+    readonly member: string
+    readonly path: string
+    readonly reason: string
+  }[]
+  readonly stop_failed: readonly { readonly member: string; readonly reason: string }[]
   readonly open_board: string
 }
 

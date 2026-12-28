@@ -33,13 +33,56 @@ import { pluginRecordOf, SessionStore, validateSessionLog } from '@deepseek-ai/d
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { memberWorkspacesOf } from '@shared'
+import type { Board } from '@host/board'
 import * as commandsEntry from '@host/commands'
 import * as hostEntry from '@host'
 import * as toolsEntry from '@host/tools'
+
+function expectOnlyRegisteredRoots(board: Board) {
+  const directory = join(board.dir, 'workspaces')
+  const allocated = existsSync(directory)
+    ? readdirSync(directory).map((entry) => join(directory, entry))
+    : []
+  const registered = board
+    .allMembers()
+    .flatMap(memberWorkspacesOf)
+    .filter((workspace) => workspace.owned)
+    .map((workspace) => workspace.path)
+  expect(allocated.sort()).toEqual(registered.sort())
+}
+
+function initBranchFixture(cwd: string) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  )
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' })
+  git('init')
+  git(
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'user.name=Test',
+    'commit',
+    '--no-gpg-sign',
+    '--allow-empty',
+    '-m',
+    'Fixture',
+  )
+}
 
 type DshHostVersion = '0.3.0-rc.5' | '0.4.0-rc.1'
 
@@ -319,34 +362,26 @@ async function createDualHostHarness(
   }
 
   ctx.provide('sandboxPolicy', {
-    ...(hooks.defaultSandboxMode !== undefined || profile.line === '0.4'
-      ? {
-          defaultMode: hooks.defaultSandboxMode ?? 'workspace-write',
-          resolve: (request?: { readonly session?: SessionInterface }) => {
-            const session = request?.session
-            const mode =
-              (session !== undefined ? resolveSandboxOverride(session) : undefined) ??
-              hooks.defaultSandboxMode ??
-              'workspace-write'
-            const workspaceRoot = session !== undefined ? readSessionCwd(session) : wsDir
-            const additionalWritableRoots =
-              session === undefined
-                ? []
-                : writableRoots
-                    .filter((entry) => !entry.disposed && entry.sessionId === session.id)
-                    .map((entry) => entry.directory)
-            return {
-              mode,
-              ...(profile.line === '0.4'
-                ? {
-                    workspaceRoot,
-                    ...(additionalWritableRoots.length > 0 ? { additionalWritableRoots } : {}),
-                  }
-                : {}),
-            }
-          },
-        }
-      : {}),
+    defaultMode: hooks.defaultSandboxMode ?? 'workspace-write',
+    resolve: (request?: { readonly session?: SessionInterface }) => {
+      const session = request?.session
+      const mode =
+        (session !== undefined ? resolveSandboxOverride(session) : undefined) ??
+        hooks.defaultSandboxMode ??
+        'workspace-write'
+      const workspaceRoot = session !== undefined ? readSessionCwd(session) : wsDir
+      const additionalWritableRoots =
+        session === undefined
+          ? []
+          : writableRoots
+              .filter((entry) => !entry.disposed && entry.sessionId === session.id)
+              .map((entry) => entry.directory)
+      return {
+        mode,
+        workspaceRoot,
+        ...(additionalWritableRoots.length > 0 ? { additionalWritableRoots } : {}),
+      }
+    },
     overrideOf: resolveSandboxOverride,
     registerWritableRoot: (session: SessionInterface, directory: string) => {
       const entry = { sessionId: session.id, directory, disposed: false }
@@ -1194,7 +1229,12 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         assistantText: 'handoff',
         closeTurn: true,
       })
-      expect(await add('writer', { fork: 'alpha', workspace })).toMatchObject({ ok: true })
+      if (workspace === 'branch') initBranchFixture(ws)
+      const options = workspace === 'share' ? { workspace, paths: ['.'] } : { workspace }
+      expect(await add('writer', { fork: 'alpha', ...options })).toMatchObject({ ok: true })
+      expect(swarm.board.member('writer')!.workspace!.kind).toBe(workspace)
+      if (workspace === 'branch')
+        expect(swarm.board.member('writer')!.workspace!.worktree).toBe(true)
       const session = child('writer').agent.session
       const planned = swarm.board.member('writer')!.workspace!.path
       const actual = harness.workingDirectory.get(session)
@@ -1218,7 +1258,10 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(swarm.checkStop('coordinator')).toEqual({ allow: true })
     swarm.onTurnStart('successor')
     expect(
-      await swarm.executeTool('successor', 'post_message', { text: '@coordinator need help' }),
+      await swarm.executeTool('successor', 'post_message', {
+        to: ['@coordinator'],
+        text: '@coordinator need help',
+      }),
     ).toMatchObject({ ok: true })
     expect(swarm.checkStop('coordinator')).toMatchObject({
       allow: false,
@@ -1320,7 +1363,10 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       } else {
         swarm.onTurnStart('coordinator')
         expect(
-          await swarm.executeTool('coordinator', 'post_message', { text: '[done] checked' }),
+          await swarm.executeTool('coordinator', 'post_message', {
+            to: [],
+            text: '[done] checked',
+          }),
         ).toMatchObject({ ok: true })
         await swarm.reopen()
       }
@@ -1993,7 +2039,10 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(harness.agents.get(alphaId)).toBeUndefined()
 
     const coordPost = rootHandle.tools.get('post_message')!
-    await coordPost.execute({ text: '[done] pausing round for stop persistence test' }, rootExec)
+    await coordPost.execute(
+      { to: [], text: '[done] pausing round for stop persistence test' },
+      rootExec,
+    )
     expect(harness.durableLogs.has(betaId)).toBe(true)
     expect(harness.agents.get(betaId)).toBeUndefined()
 
@@ -2694,6 +2743,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
           fork: 'coordinator',
           brief: 'must fail closed',
           workspace: 'share',
+          paths: ['.'],
         },
         rootExec,
       )) as Record<string, unknown>
@@ -2703,7 +2753,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       expect(res['code']).toBe('fork_boundary_unsupported')
       expect(orchestrator.board.member('blocked-perm')).toBeNull()
       expect(orchestrator.board.head).toBe(headBefore)
-      expect(existsSync(join(root, 'data', 'root-perms', 'workspaces', 'blocked-perm'))).toBe(false)
+      expectOnlyRegisteredRoots(orchestrator.board)
       for (const created of harness.agentCreates.slice(createsBefore)) {
         expect(harness.agents.get(created.sessionId)).toBeUndefined()
         const roots = harness.writableRoots.filter((entry) => entry.sessionId === created.sessionId)
@@ -2752,6 +2802,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coordinator',
         brief: 'succeeds cleanly after recovery',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -2877,6 +2928,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'elevated-dfa',
         brief: 'downgrade danger-full-access peer to caller default workspace-write',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -2905,6 +2957,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'elevated-auto',
         brief: 'downgrade auto peer without auto restore crash',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -2938,6 +2991,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'elevated-auto',
         brief: 'pin caller explicit read-only over peer auto',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -2965,6 +3019,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'elevated-auto',
         brief: 'custom caller fails closed when peer preset is auto and auto is inactive',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3018,6 +3073,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coordinator',
         brief: 'must fail closed if unexpected sandbox override appears',
         workspace: 'share',
+        paths: ['.'],
       },
       unpinnedExec,
     )) as Record<string, unknown>
@@ -3026,9 +3082,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(leakedSandboxRes['code']).toBe('fork_boundary_unsupported')
     expect(unpinnedOrch.board.member('leaked-child')).toBeNull()
     expect(unpinnedOrch.board.head).toBe(headBeforeLeak)
-    expect(
-      existsSync(join(root, 'data-unpinned', 'root-unpinned', 'workspaces', 'leaked-child')),
-    ).toBe(false)
+    expectOnlyRegisteredRoots(unpinnedOrch.board)
     const leakedCreate = unpinnedHarness.agentCreates[createsBeforeLeak]!
     expect(unpinnedHarness.agents.get(leakedCreate.sessionId)).toBeUndefined()
     expect(
@@ -3080,6 +3134,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'peer-elev',
         brief: 'cannot bridge sandbox without caller override or defaultMode',
         workspace: 'share',
+        paths: ['.'],
       },
       unpinnedExec,
     )) as Record<string, unknown>
@@ -3088,9 +3143,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(noDefaultSandboxRes['code']).toBe('fork_boundary_unsupported')
     expect(unpinnedOrch.board.member('blocked-no-default')).toBeNull()
     expect(unpinnedOrch.board.head).toBe(headBeforeNoDefault)
-    expect(
-      existsSync(join(root, 'data-unpinned', 'root-unpinned', 'workspaces', 'blocked-no-default')),
-    ).toBe(false)
+    expectOnlyRegisteredRoots(unpinnedOrch.board)
 
     ;(unpinnedRoot.agent.session as unknown as { append(t: string, d: unknown): void }).append(
       'sandbox/mode',
@@ -3104,6 +3157,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'peer-elev',
         brief: 'default/custom caller fails closed when child preset stays danger-full-access',
         workspace: 'share',
+        paths: ['.'],
       },
       unpinnedExec,
     )) as Record<string, unknown>
@@ -3132,6 +3186,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'peer-elev',
         brief: 'succeeds and downgrades cleanly once caller has workspace-write preset',
         workspace: 'share',
+        paths: ['.'],
       },
       unpinnedExec,
     )) as Record<string, unknown>
@@ -3193,6 +3248,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'peer-approval',
         brief: 'must fail closed without approval service',
         workspace: 'share',
+        paths: ['.'],
       },
       noApprovalExec,
     )) as Record<string, unknown>
@@ -3285,7 +3341,14 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       .filter((record) => record?.type === 'plugin:agy-swarm/state').length
 
     const zeroStartedRes = (await coordSwarm.execute(
-      { action: 'add', name: 'coldzero', n: 2, brief: 'fail on first', workspace: 'share' },
+      {
+        action: 'add',
+        name: 'coldzero',
+        n: 2,
+        brief: 'fail on first',
+        workspace: 'share',
+        paths: ['.'],
+      },
       rootExec,
     )) as Record<string, unknown>
     expect(Object.keys(zeroStartedRes).sort()).toEqual([
@@ -3299,6 +3362,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(zeroStartedRes['ok']).toBe(false)
     expect(zeroStartedRes['code']).toBe('partial_failure')
     expect(zeroStartedRes['started']).toEqual([])
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(zeroStartedRes['failed']).toEqual(['coldzero-1'])
     expect(zeroStartedRes['unattempted']).toEqual(['coldzero-2'])
     expect(
@@ -3317,6 +3381,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         tasks: ['slice 1', 'slice 2', 'slice 3'],
         brief: 'turn 1 partial failure batch',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3341,8 +3406,8 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(orchestrator.board.member('coldbatch-1')).not.toBeNull()
     expect(orchestrator.board.member('coldbatch-2')).toBeNull()
     expect(orchestrator.board.member('coldbatch-3')).toBeNull()
-    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'coldbatch-1'))).toBe(true)
-    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'coldbatch-2'))).toBe(false)
+    expect(existsSync(orchestrator.board.member('coldbatch-1')!.workspace!.path)).toBe(true)
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(
       harness.writableRoots
         .filter((entry) => entry.sessionId === cold2FailedId)
@@ -3404,6 +3469,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coldbatch-1',
         brief: 'fork batch partial failure',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3429,7 +3495,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     const fork1Handle = harness.agents.get(fork1Create.sessionId)!
     expect(fork1Handle).toBeDefined()
     expect(harness.agents.get(fork2FailedCreate.sessionId)).toBeUndefined()
-    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'forkbatch-2'))).toBe(false)
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(
       harness.writableRoots
         .filter((entry) => entry.sessionId === fork2FailedCreate.sessionId)
@@ -3452,6 +3518,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coldbatch-1',
         brief: 'retry slice B',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3463,6 +3530,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coldbatch-1',
         brief: 'retry slice C',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3719,6 +3787,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coldbatch-1',
         brief: 'rollback after board.append fails on #2',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3733,7 +3802,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     const appendFail2Id = harness.agentCreates[createsBeforeAppendFail + 1]!.sessionId
     expect(harness.agents.get(appendFail2Id)).toBeUndefined()
     expect(orchestrator.board.member('appendfail-2')).toBeNull()
-    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'appendfail-2'))).toBe(false)
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(
       harness.writableRoots
         .filter((entry) => entry.sessionId === appendFail2Id)
@@ -3821,6 +3890,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coordinator',
         brief: 'single worker count mismatch',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3830,9 +3900,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(orchestrator.board.member('mismatch-single')).toBeNull()
     expect(orchestrator.board.head).toBe(headBeforeSingle)
     expect(harness.activations).toHaveLength(activationsBefore)
-    expect(existsSync(join(root, 'data', 'root-mismatch', 'workspaces', 'mismatch-single'))).toBe(
-      false,
-    )
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(
       rootHandle.agent.session
         .snapshotEvents()
@@ -3849,6 +3917,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         fork: 'coordinator',
         brief: 'batch count mismatch on #2',
         workspace: 'share',
+        paths: ['.'],
       },
       rootExec,
     )) as Record<string, unknown>
@@ -3869,7 +3938,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(orchestrator.board.member('mismatch-1')).not.toBeNull()
     expect(orchestrator.board.member('mismatch-2')).toBeNull()
     expect(orchestrator.board.member('mismatch-3')).toBeNull()
-    expect(existsSync(join(root, 'data', 'root-mismatch', 'workspaces', 'mismatch-2'))).toBe(false)
+    expectOnlyRegisteredRoots(orchestrator.board)
     expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
     expect(
       rootHandle.agent.session

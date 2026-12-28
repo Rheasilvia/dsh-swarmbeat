@@ -1,9 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { NativeMembersFile, RuntimeStateFile } from '@shared'
+import type { BoardRecord, NativeMembersFile, RuntimeStateFile } from '@shared'
 import { BoardStorageError } from '../core/diagnostics.ts'
 import { isMigrationId, isPlainObject, resolveVersionStepChain } from '../core/files.ts'
+import { WORKSPACE_MANIFEST_PATTERN, type WorkspaceManifestIndex } from './manifests.ts'
+import { DEFAULT_BOARD_FORMAT_READERS } from './metadata.ts'
+import { upgradeBoardDelivery } from './upgrade.ts'
 
 export const BOARD_MANAGED_FILES = [
   'members.json',
@@ -24,7 +27,7 @@ export const BOARD_MANAGED_FILE_SET: ReadonlySet<string> = new Set(BOARD_MANAGED
 export const BOARD_MIGRATION_DIR = '.migration'
 export const BOARD_MIGRATION_JOURNAL_REL = '.migration/journal.json'
 export const BOARD_MIGRATION_LATEST_BACKUP_REL = '.migration/latest-backup.json'
-export const DEFAULT_BOARD_FORMAT_VERSIONS = [1, 2] as const
+export const DEFAULT_BOARD_FORMAT_VERSIONS = [1, 2, 3] as const
 
 const BOARD_INDICATOR_FILES = [
   'members.json',
@@ -37,6 +40,7 @@ const BOARD_INDICATOR_FILES = [
 ] as const
 
 export interface BoardMetadataLoadInput {
+  readonly records?: readonly BoardRecord[]
   readonly dir: string
   readonly membersFile: string
   readonly runtimeFile: string
@@ -113,15 +117,21 @@ export interface BoardMigrationJournal {
   readonly affectedFiles: readonly BoardManagedFileName[]
   readonly backupManifest: Readonly<Record<string, BoardBackupFileEntry>>
   readonly stagedManifest: Readonly<Record<string, BoardStagedFileEntry>>
+  readonly workspaceManifests?: WorkspaceManifestIndex
   readonly sourceStageArtifactIds?: readonly string[]
   readonly error?: string
 }
 
 export const DEFAULT_BOARD_FORMAT_POLICY: BoardFormatPolicy = {
   readableVersions: new Set<number>(DEFAULT_BOARD_FORMAT_VERSIONS),
-  compatibleVersions: new Set<number>(DEFAULT_BOARD_FORMAT_VERSIONS),
-  readers: new Map<number, BoardFormatReader>(),
-  converters: [],
+  compatibleVersions: new Set([3]),
+  readers: new Map(DEFAULT_BOARD_FORMAT_READERS.map((reader) => [reader.version, reader])),
+  converters: [1, 2].map((fromVersion) => ({
+    fromVersion,
+    toVersion: 3,
+    affectedFiles: BOARD_MANAGED_FILES,
+    convert: upgradeBoardDelivery,
+  })),
 }
 
 export function boardMigrationJournalPath(dir: string): string {
@@ -173,6 +183,16 @@ const BoardMigrationJournalSchema = z.object({
   affectedFiles: z.array(z.enum(BOARD_MANAGED_FILES)).min(1),
   backupManifest: z.record(z.string(), BoardBackupFileEntrySchema),
   stagedManifest: z.record(z.string(), BoardStagedFileEntrySchema),
+  workspaceManifests: z
+    .record(
+      z.string().regex(WORKSPACE_MANIFEST_PATTERN),
+      z.object({
+        existed: z.literal(true),
+        sha256: SHA256_HEX_SCHEMA,
+        size: NON_NEGATIVE_INT_SCHEMA,
+      }),
+    )
+    .optional(),
   sourceStageArtifactIds: z.array(z.string()).optional(),
   error: z.string().optional(),
 })
@@ -195,6 +215,7 @@ export function inspectInterruptedBoardMigration(dir: string): {
       data.backupDir !== `${run}/backup` ||
       data.stagedDir !== `${run}/staged` ||
       files.size !== data.affectedFiles.length ||
+      (data.toVersion === 3 && data.workspaceManifests === undefined) ||
       [data.backupManifest, data.stagedManifest].some(
         (manifest) =>
           Object.keys(manifest).length !== files.size ||
@@ -217,6 +238,7 @@ export function inspectInterruptedBoardMigration(dir: string): {
       affectedFiles: data.affectedFiles,
       backupManifest: data.backupManifest,
       stagedManifest: data.stagedManifest,
+      ...(data.workspaceManifests ? { workspaceManifests: data.workspaceManifests } : {}),
       ...(data.sourceStageArtifactIds !== undefined
         ? { sourceStageArtifactIds: data.sourceStageArtifactIds }
         : {}),

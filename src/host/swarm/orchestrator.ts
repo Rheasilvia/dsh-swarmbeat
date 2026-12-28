@@ -15,7 +15,6 @@ import {
   type PromptCapabilities,
 } from '@host/agent'
 import {
-  resolveWakeReason,
   WakeEngine,
   type SettleTurnResult,
   type StopCheckResult,
@@ -23,12 +22,7 @@ import {
   type WakeLogger,
 } from '@host/wake'
 import { WorkspaceManager } from '@host/workspace'
-import type {
-  SwarmAgentAdapter,
-  SwarmMemberPrompt,
-  SwarmPromptTarget,
-  SwarmTurnDelivery,
-} from './adapter.ts'
+import type { SwarmAgentAdapter, SwarmMemberPrompt, SwarmPromptTarget } from './adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands/dispatch.ts'
 import {
   buildMemberPromptAssembly,
@@ -124,7 +118,7 @@ export class SwarmOrchestrator {
       logger: this.#logger,
       getCurrentTurn: (m) => this.adapter.memberTurn?.(m) ?? null,
       tracksHandoffAdmission: this.adapter.tracksHandoffAdmission === true,
-      onWake: (m, d) => this.#forwardWake(m, d),
+      onWake: (m, d, refresh) => this.#forwardWake(m, d, refresh),
     })
     const isClosed = () => this.#closed
     const emit = () => this.#emitStateChanged()
@@ -287,7 +281,7 @@ export class SwarmOrchestrator {
   }
 
   recordAdmittedMentions(n: string, s: readonly number[], inTurn = true, id?: string): void {
-    if (!inTurn) this.wake.confirmHandoffAdmitted(n, id, s)
+    if (!inTurn && !this.wake.confirmHandoffAdmitted(n, id, s)) return
     if (!this.#isBlocked(n)) recordAdmittedMentions(this.board, n, s, inTurn)
   }
 
@@ -369,21 +363,19 @@ export class SwarmOrchestrator {
     this.board.close()
   }
 
-  async #forwardWake(memberBeforeWake: SwarmMemberRecord, delivery: WakeDelivery): Promise<void> {
+  async #forwardWake(
+    before: SwarmMemberRecord,
+    delivery: WakeDelivery,
+    refresh: () => WakeDelivery | null,
+  ): Promise<void> {
     if (this.#closed) return
-    const latest = this.board.member(memberBeforeWake.name)
+    const latest = this.board.member(before.name)
     if (latest === null || latest.killed || latest.retired === true) return
-    const turnDelivery: SwarmTurnDelivery = {
-      kind: 'wake',
-      reason: resolveWakeReason(memberBeforeWake, delivery.reason),
-      text: delivery.text,
-      messages: delivery.messages,
-      triggerSeq: delivery.triggerSeq,
-      seqs: delivery.seqs,
-      ...(delivery.deliveryId !== undefined ? { deliveryId: delivery.deliveryId } : {}),
-    }
     this.#emitStateChanged()
-    await this.adapter.deliverTurn(latest, turnDelivery)
+    await this.adapter.deliverTurn(latest, { kind: 'wake', ...delivery }, () => {
+      const current = refresh()
+      return current && { kind: 'wake', ...current }
+    })
   }
 
   #emitStateChanged(): void {

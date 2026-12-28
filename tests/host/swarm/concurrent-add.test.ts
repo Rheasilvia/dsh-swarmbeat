@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -58,13 +58,17 @@ it('requires a task worker even for a simple goal and rejects the former solo ac
   expect(await add('coordinator', 'editor')).toMatchObject({ ok: true })
   swarm.onTurnStart('coordinator')
   await expect(finish()).rejects.toThrow(/unknown swarm action/)
-  await swarm.executeTool('coordinator', 'post_message', { text: '[done] Verified typo fix' })
+  await swarm.executeTool('coordinator', 'post_message', {
+    to: [],
+    text: '[done] Verified typo fix',
+  })
   expect(swarm.board.finished).toBe(true)
 })
 
 it('excludes observers and allows closing after a task worker has been cleaned up', async () => {
   const { swarm, add } = setup()
-  const close = () => swarm.executeTool('coordinator', 'post_message', { text: '[done] Verified' })
+  const close = () =>
+    swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] Verified' })
   await add('coordinator', 'monitor')
   await add('coordinator', 'narrator')
   swarm.onTurnStart('coordinator')
@@ -80,12 +84,13 @@ it('requires delegation again on reopen and allows reusing a stopped owner', asy
   const { swarm, add } = setup()
   await add('coordinator', 'owner')
   swarm.onTurnStart('coordinator')
-  const post = (text: string) => swarm.executeTool('coordinator', 'post_message', { text })
+  const post = (text: string, to: string[] = []) =>
+    swarm.executeTool('coordinator', 'post_message', { to, text })
   await post('[done] First round')
   await swarm.reopen()
   await expect(post('[done] No assignment')).rejects.toThrow(/task worker/)
   expect(swarm.board.finished).toBe(false)
-  await post('@owner check the follow-up')
+  await post('check the follow-up', ['@owner'])
   await vi.waitFor(() => expect(swarm.board.member('owner')?.last_nudged_seq).toBe(4))
   await expect(post('[done] Second round')).resolves.toMatchObject({ ok: true })
   expect(swarm.board.memberNames()).toEqual(['coordinator', 'owner'])
@@ -95,13 +100,14 @@ it('closes a team once, after pending assignments, on an unaddressed coordinator
   const { swarm, add } = setup()
   await add('coordinator', 'alpha')
   swarm.onTurnStart('coordinator')
-  const post = (text: string) => swarm.executeTool('coordinator', 'post_message', { text })
+  const post = (text: string, to: string[] = []) =>
+    swarm.executeTool('coordinator', 'post_message', { to, text })
   await swarm.executeTool('coordinator', 'swarm', {
     action: 'channel',
     op: 'create',
     channel: 'api',
   })
-  await post('[done] @#api check the change')
+  await post('[done] @#api check the change', ['@#api'])
   expect(swarm.board.finished).toBe(false)
   const pending = add('coordinator', 'beta')
   await expect(post('[done] Too early')).rejects.toThrow(/adding/)
@@ -198,8 +204,14 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
   swarm.onTurnStart('alpha')
   swarm.onTurnStart('coordinator')
-  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
-  await swarm.executeTool('alpha', 'post_message', { text: '[checkpoint] editing the retry loop' })
+  await swarm.executeTool('coordinator', 'post_message', {
+    to: ['@alpha'],
+    text: '@alpha use two retries',
+  })
+  await swarm.executeTool('alpha', 'post_message', {
+    to: [],
+    text: '[checkpoint] editing the retry loop',
+  })
 
   const stop = swarm.checkStop('alpha')
   expect(stop).toMatchObject({
@@ -230,7 +242,10 @@ it('keeps a pending correction when a rejected assignment is retried by name', a
   const create = adapter.createMember.bind(adapter)
   vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
     const binding = create(spec)
-    await swarm.executeTool('alpha', 'post_message', { text: '@helper use only two' })
+    await swarm.executeTool('alpha', 'post_message', {
+      to: ['@helper'],
+      text: '@helper use only two',
+    })
     return binding
   })
   vi.spyOn(swarm.adapter, 'deliverTurn').mockRejectedValueOnce(new Error('offline'))
@@ -254,7 +269,10 @@ it('delivers corrections received while starting a fork once with its initial as
   const create = adapter.createMember.bind(adapter)
   vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
     const binding = create(spec)
-    await swarm.executeTool('alpha', 'post_message', { text: '@helper use two retries' })
+    await swarm.executeTool('alpha', 'post_message', {
+      to: ['@helper'],
+      text: '@helper use two retries',
+    })
     return binding
   })
 
@@ -279,33 +297,47 @@ it('reports a rejected initial dispatch, releases all unstarted slots and retrie
   const deliver = adapter.deliverTurn.bind(adapter)
   let reject = true
   let readAtDispatch: number | undefined
+  let retainedPath: string | undefined
   vi.spyOn(swarm.adapter, 'deliverTurn').mockImplementation(async (member, delivery) => {
     if (member.name === 'pair-2' && delivery.kind === 'assignment' && reject) {
       readAtDispatch = member.last_read_seq
+      retainedPath = member.workspace?.path
       reject = false
       throw new Error('host refused the assignment')
     }
     await deliver(member, delivery)
   })
 
-  expect(await add('coordinator', 'pair', { fork: 'alpha', n: 3, workspace: 'share' })).toEqual({
+  const rejected = await add('coordinator', 'pair', {
+    fork: 'alpha',
+    n: 3,
+    workspace: 'share',
+    paths: ['.'],
+  })
+  expect(rejected).toEqual({
     ok: false,
     code: 'partial_failure',
-    reason: 'host refused the assignment',
+    reason: `host refused the assignment; retained private workspaces for review: ${retainedPath!} (cannot confirm writer stopped)`,
     started: ['pair-1'],
     failed: ['pair-2'],
     unattempted: ['pair-3'],
   })
   expect(readAtDispatch).toBe(2)
+  expect(retainedPath).toBeDefined()
+  expect(existsSync(retainedPath!)).toBe(true)
   expect(swarm.board.member('pair-2')).toBeNull()
   expect(swarm.board.member('pair-3')).toBeNull()
   expect(adapter.getConversationsSnapshot()['pair-2']).toBeUndefined()
   expect(swarm.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
   for (const name of ['pair-2', 'pair-3']) {
-    expect(await add('coordinator', name, { fork: 'alpha', workspace: 'share' })).toMatchObject({
+    expect(
+      await add('coordinator', name, { fork: 'alpha', workspace: 'share', paths: ['.'] }),
+    ).toMatchObject({
       ok: true,
     })
   }
+  expect(swarm.board.member('pair-2')!.workspace!.path).not.toBe(retainedPath)
+  expect(existsSync(retainedPath!)).toBe(true)
   for (const name of ['pair-1', 'pair-2', 'pair-3']) {
     const child = adapter.getConversationsSnapshot()[name]!
     expect(
@@ -353,8 +385,14 @@ it.each([{ limit: 1 }, { since: 2 }, { seqs: [3] }])(
     await add('coordinator', 'alpha')
     swarm.onTurnStart('alpha')
     swarm.onTurnStart('coordinator')
-    await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
-    await swarm.executeTool('coordinator', 'post_message', { text: '[checkpoint] reviewing' })
+    await swarm.executeTool('coordinator', 'post_message', {
+      to: ['@alpha'],
+      text: '@alpha use two retries',
+    })
+    await swarm.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[checkpoint] reviewing',
+    })
 
     const latest = await swarm.executeTool('alpha', 'read_board', args)
     expect(latest).toMatchObject({ messages: [{ seq: 3 }], tail_from_seq: 3 })
@@ -377,8 +415,14 @@ it('points a sparse board read back to the first omitted mention without blockin
   await add('coordinator', 'alpha')
   swarm.onTurnStart('alpha')
   swarm.onTurnStart('coordinator')
-  for (const text of ['progress', '@alpha check API', 'progress', '@all use v2', 'ready']) {
-    await swarm.executeTool('coordinator', 'post_message', { text })
+  for (const [to, text] of [
+    [[], 'progress'],
+    [['@alpha'], 'check API'],
+    [[], 'progress'],
+    [['@all'], 'use v2'],
+    [[], 'ready'],
+  ] as const) {
+    await swarm.executeTool('coordinator', 'post_message', { to, text })
   }
 
   const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
@@ -429,11 +473,11 @@ it('keeps channel mentions readable across filtered pages and subscription chang
   swarm.onTurnStart('alpha')
   swarm.onTurnStart('coordinator')
   const post = (text: string) =>
-    swarm.executeTool('coordinator', 'post_message', { text, channel: 'api' })
+    swarm.executeTool('coordinator', 'post_message', { to: ['@#api'], text, channel: 'api' })
   await post('@#api use two retries')
   await channel('unsubscribe')
   await post('@#api this is for current subscribers')
-  await swarm.executeTool('coordinator', 'post_message', { text: 'progress' })
+  await swarm.executeTool('coordinator', 'post_message', { to: [], text: 'progress' })
 
   const main = await swarm.executeTool('alpha', 'read_board', { channel: 'main' })
   expect(main).toMatchObject({ messages: [{ seq: 7 }], tail_from_seq: 7 })
@@ -496,7 +540,10 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   await add('coordinator', 'alpha')
   swarm.onTurnStart('alpha')
   swarm.onTurnStart('coordinator')
-  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+  await swarm.executeTool('coordinator', 'post_message', {
+    to: ['@alpha'],
+    text: '@alpha use two retries',
+  })
 
   const expectedMissed =
     'Unread #2 calls on you and is not on this page; more after it may too. Read on from it with since=1 until you reach the head before you swarm_wait.'
@@ -529,7 +576,7 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
-  await swarm.executeTool('alpha', 'post_message', { text: '[checkpoint] editing retries' })
+  await swarm.executeTool('alpha', 'post_message', { to: [], text: '[checkpoint] editing retries' })
   const skippedSelfHead = await swarm.executeTool('alpha', 'read_board', { since: 3 })
   expect(skippedSelfHead).toMatchObject({
     messages: [],
@@ -547,7 +594,7 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
     note: null,
   })
 
-  await swarm.executeTool('coordinator', 'post_message', { text: 'ordinary status update' })
+  await swarm.executeTool('coordinator', 'post_message', { to: [], text: 'ordinary status update' })
   expect(await swarm.executeTool('alpha', 'read_board', { since: 4 })).toMatchObject({
     messages: [],
     tail_from_seq: 4,
@@ -561,9 +608,13 @@ it('warns on post_message when earlier mentions are still unread', async () => {
   await add('coordinator', 'alpha')
   swarm.onTurnStart('alpha')
   swarm.onTurnStart('coordinator')
-  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+  await swarm.executeTool('coordinator', 'post_message', {
+    to: ['@alpha'],
+    text: '@alpha use two retries',
+  })
 
   const skippedPost = await swarm.executeTool('alpha', 'post_message', {
+    to: [],
     text: '[checkpoint] editing retries',
   })
   expect(skippedPost).toMatchObject({
@@ -577,12 +628,14 @@ it('warns on post_message when earlier mentions are still unread', async () => {
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(3)
 
   const caughtUpPost = await swarm.executeTool('alpha', 'post_message', {
+    to: [],
     text: '[checkpoint] caught up',
   })
   expect(caughtUpPost).toMatchObject({ ok: true, warnings: [] })
 
-  await swarm.executeTool('coordinator', 'post_message', { text: 'ordinary status update' })
+  await swarm.executeTool('coordinator', 'post_message', { to: [], text: 'ordinary status update' })
   const pastOrdinaryPost = await swarm.executeTool('alpha', 'post_message', {
+    to: [],
     text: '[checkpoint] past ordinary post',
   })
   expect(pastOrdinaryPost).toMatchObject({ ok: true, warnings: [] })
@@ -629,7 +682,7 @@ it('relaxes the task-assignment close guard only for variant sizing while keepin
     await swarm.settleAfterTurn('coordinator')
     swarm.onTurnEnd('coordinator')
     await expect(
-      swarm.executeTool('coordinator', 'post_message', { text: '[done] Completed solo' }),
+      swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] Completed solo' }),
     ).rejects.toThrow(/task worker/)
     expect(swarm.board.finished).toBe(false)
   }
@@ -638,12 +691,16 @@ it('relaxes the task-assignment close guard only for variant sizing while keepin
   await swarm.settleAfterTurn('coordinator')
   swarm.onTurnEnd('coordinator')
   await swarm.executeTool('coordinator', 'post_message', {
+    to: ['@all'],
     text: '[done] @all keep open when mentioning',
   })
   expect(swarm.board.finished).toBe(false)
 
   await expect(
-    swarm.executeTool('coordinator', 'post_message', { text: '[done] Fixed small issue directly' }),
+    swarm.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] Fixed small issue directly',
+    }),
   ).resolves.toMatchObject({ ok: true })
   expect(swarm.board.finished).toBe(true)
 
@@ -651,7 +708,10 @@ it('relaxes the task-assignment close guard only for variant sizing while keepin
   await add('coordinator', 'monitor')
   swarm.onTurnStart('coordinator')
   await expect(
-    swarm.executeTool('coordinator', 'post_message', { text: '[done] Reopened solo close' }),
+    swarm.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] Reopened solo close',
+    }),
   ).resolves.toMatchObject({ ok: true })
   expect(swarm.board.finished).toBe(true)
   expect(swarm.board.member('monitor')?.status).toBe('stopped')

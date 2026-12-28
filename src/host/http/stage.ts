@@ -1,15 +1,9 @@
 import { closeSync, createReadStream } from 'node:fs'
-import { extname, posix, resolve } from 'node:path'
+import { extname, posix } from 'node:path'
 import { Readable } from 'node:stream'
-import type { Board } from '@host/board'
-import {
-  excludeDirsForRoot,
-  inspectWorkspaceFile,
-  isExistingDirectory,
-  openContainedFile,
-  type WorkspaceFileOpenResult,
-} from '@host/platform'
-import { memberWorkspacesOf, normalizeStageRelativePath, type StageArtifactView } from '@shared'
+import { resolveStageOrigin, type Board } from '@host/board'
+import { excludeDirsForRoot, openContainedFile } from '@host/platform'
+import { normalizeStageRelativePath, type StageArtifactView } from '@shared'
 import { jsonResponse } from './response.ts'
 
 const U8 = '; charset=utf-8'
@@ -89,45 +83,6 @@ function resolveRequestedRelativePath(
     return normalizeStageRelativePath(combined)
   } catch {
     return null
-  }
-}
-
-function resolveWorkspaceCandidates(
-  board: Board,
-  artifact: StageArtifactView,
-): { readonly roots: readonly string[]; readonly isReleasedOrGone: boolean } {
-  const seen = new Set<string>()
-  const roots: string[] = []
-  const push = (raw: string | undefined, requireDir = false): void => {
-    if (!raw || !raw.trim()) return
-    const p = requireDir ? raw : resolve(raw)
-    if (seen.has(p) || (requireDir && !isExistingDirectory(p))) return
-    seen.add(p)
-    roots.push(p)
-  }
-  if (artifact.workspaceMode === 'inherit') {
-    push(board.workspaceRoot)
-    for (const m of [board.member(artifact.member), board.coordinator()]) {
-      if (m) {
-        for (const ws of memberWorkspacesOf(m)) if (ws.kind === 'inherit') push(ws.path)
-      }
-    }
-    return { roots, isReleasedOrGone: false }
-  }
-  const owner = board.member(artifact.member)
-  if (owner && !owner.killed) {
-    const ordered = memberWorkspacesOf(owner)
-    for (const ws of [
-      ...ordered.filter((w) => w.kind === artifact.workspaceMode),
-      ...ordered.filter((w) => w.kind !== artifact.workspaceMode),
-    ]) {
-      push(ws.path, true)
-    }
-    if (roots.length > 0) return { roots, isReleasedOrGone: false }
-  }
-  return {
-    roots: board.workspaceRoot.length > 0 ? [board.workspaceRoot] : [],
-    isReleasedOrGone: true,
   }
 }
 
@@ -222,30 +177,6 @@ function buildContentHeaders(
   return headers
 }
 
-function missingArtifactResponse(
-  board: Board,
-  artifact: StageArtifactView,
-  rawAsset: string | null,
-  isReleasedOrGone: boolean,
-  method: string,
-): Response {
-  if (!isReleasedOrGone) return jsonError(404, 'stage asset file not found', method)
-  if (rawAsset !== null && board.workspaceRoot.length > 0) {
-    const baseTarget = resolveRequestedRelativePath(artifact, null)
-    if (baseTarget !== null) {
-      const baseInspect = inspectWorkspaceFile(board.workspaceRoot, baseTarget, {
-        excludeDirs: excludeDirsForRoot(board.workspaceRoot, board.dir),
-        rejectDotSegments: false,
-      })
-      if (baseInspect.kind === 'escape' || baseInspect.kind === 'excluded') {
-        return jsonError(403, 'stage asset path is not allowed', method)
-      }
-      if (baseInspect.kind === 'file') return jsonError(404, 'stage asset file not found', method)
-    }
-  }
-  return jsonError(410, 'workspace released', method)
-}
-
 export function serveStageContent(board: Board, request: Request, url: URL): Response {
   if (request.signal.aborted) return jsonError(499, 'request aborted', request.method)
   const artifactId = url.searchParams.get('artifactId')?.trim() ?? ''
@@ -273,24 +204,16 @@ export function serveStageContent(board: Board, request: Request, url: URL): Res
     return jsonError(403, 'stage asset MIME type is not allowed', request.method)
   }
 
-  const { roots, isReleasedOrGone } = resolveWorkspaceCandidates(board, artifact)
-  let opened: Extract<WorkspaceFileOpenResult, { readonly kind: 'open' }> | null = null
-  for (const root of roots) {
-    const result = openContainedFile(root, relPath, {
-      excludeDirs: excludeDirsForRoot(root, board.dir),
-      rejectDotSegments: hasAssetParam,
-    })
-    if (result.kind === 'escape' || result.kind === 'excluded') {
-      return jsonError(403, 'stage asset path is not allowed', request.method)
-    }
-    if (result.kind === 'open') {
-      opened = result
-      break
-    }
+  const origin = resolveStageOrigin(artifact, board.workspaceRoot, board.member(artifact.member))
+  if (!origin) return jsonError(404, 'stage artifact not found', request.method)
+  const opened = openContainedFile(origin.root, relPath, {
+    excludeDirs: excludeDirsForRoot(origin.root, board.dir),
+    rejectDotSegments: hasAssetParam,
+  })
+  if (opened.kind === 'escape' || opened.kind === 'excluded') {
+    return jsonError(403, 'stage asset path is not allowed', request.method)
   }
-  if (opened === null) {
-    return missingArtifactResponse(board, artifact, rawAsset, isReleasedOrGone, request.method)
-  }
+  if (opened.kind !== 'open') return jsonError(404, 'stage asset file not found', request.method)
 
   let fdTransferredToStream = false
   try {

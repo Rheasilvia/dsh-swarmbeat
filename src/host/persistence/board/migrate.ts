@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { writeBytesAtomic, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError, isBoardStorageError } from '../core/diagnostics.ts'
 import { nowIso } from '../core/files.ts'
-import { fileMatchesHash, recordFailedBoardRun, sha256Hex } from './backup.ts'
+import { fileMatchesHash, recordFailedBoardRun, sha256Hex, verifyManifestFiles } from './backup.ts'
 import {
   BOARD_MANAGED_FILES,
   BOARD_MIGRATION_DIR,
@@ -21,6 +21,11 @@ import {
   type BoardStagedFileEntry,
 } from './format.ts'
 import type { BoardWriterLease } from './lock.ts'
+import {
+  backupWorkspaceManifests,
+  verifyWorkspaceManifests,
+  type WorkspaceManifestIndex,
+} from './manifests.ts'
 import {
   applyBoardFileReplacements,
   finalizeBoardMigration,
@@ -170,12 +175,13 @@ export function migrateBoardUnderLease(options: {
   const stagedRel = `${runRel}/staged`
   const backupDir = join(migRoot, backupRel)
   const stagedDir = join(migRoot, stagedRel)
-  const sourceFinished =
-    parseRuntimeVersionHeader(join(dir, 'runtime.json')).raw?.['finished'] === true
+  const runtime = parseRuntimeVersionHeader(join(dir, 'runtime.json')).raw
+  const sourceFinished = runtime?.['finished'] === true
   const sourceStageArtifactIds = readStageArtifactIdsFromPath(join(dir, 'stage.json'))
 
   const backupManifest: Record<string, BoardBackupFileEntry> = {}
   const workingFiles: Record<string, Buffer> = {}
+  let workspaceManifests: WorkspaceManifestIndex
 
   try {
     mkdirSync(backupDir, { recursive: true })
@@ -203,13 +209,14 @@ export function migrateBoardUnderLease(options: {
       }
       backupManifest[fileName] = { existed: true, sha256: origHash, size: original.length }
     }
+    workspaceManifests = backupWorkspaceManifests(dir, backupDir, runtime)
     writeJsonAtomic(join(backupDir, 'manifest.json'), {
       schemaVersion: 1,
       migrationId,
       fromVersion: detected.version,
       toVersion: targetVersion,
       createdAt: nowIso(),
-      files: backupManifest,
+      files: { ...backupManifest, ...workspaceManifests },
     })
     faultHooks?.onAfterBackupVerified?.()
   } catch (error) {
@@ -257,11 +264,16 @@ export function migrateBoardUnderLease(options: {
     stagedDir: stagedRel,
     affectedFiles,
     backupManifest,
+    workspaceManifests,
     stagedManifest,
     sourceStageArtifactIds,
   }
 
   lease.assertHeld()
+  verifyWorkspaceManifests(dir, workspaceManifests)
+  if (!verifyManifestFiles(dir, affectedFiles, backupManifest)) {
+    throw new BoardStorageError('migration_failed', 'migration', 'Board changed during migration.')
+  }
   writeJsonAtomic(boardMigrationJournalPath(dir), journal)
   faultHooks?.onAfterWriteJournal?.(journal)
 

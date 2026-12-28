@@ -9,10 +9,13 @@ import {
 } from '@shared'
 import {
   BOARD_MIGRATION_JOURNAL_REL,
+  DEFAULT_BOARD_FORMAT_POLICY,
+  detectBoardFormat,
+  type BoardMetadataLoadInput,
   hasBoardMigrationJournal,
   type BoardFormatPolicy,
 } from './format.ts'
-import { loadValidatedBoardMetadata } from './metadata.ts'
+import { loadBuiltInBoardMetadata, type LoadedBoardMetadata } from './metadata.ts'
 import { isBoardStorageError, type BoardDiagnostic } from '../core/diagnostics.ts'
 import { isPlainObject, nowIso, readJsonStrict } from '../core/files.ts'
 
@@ -61,6 +64,25 @@ function safeNormalizeRole(raw: unknown): SwarmMemberRole {
 
 function hasPersistedBoardFiles(dir: string): boolean {
   return hasBoardMigrationJournal(dir) || BOARD_PRESENCE_FILES.some((f) => existsSync(join(dir, f)))
+}
+
+export function loadValidatedBoardMetadata(
+  options: BoardMetadataLoadInput & {
+    readonly policy?: BoardFormatPolicy
+    readonly allowInterruptedJournal?: boolean
+  },
+): LoadedBoardMetadata {
+  const policy = options.policy ?? DEFAULT_BOARD_FORMAT_POLICY
+  const detected = detectBoardFormat(options.dir, policy, {
+    ...(options.allowInterruptedJournal !== undefined
+      ? { allowInterruptedJournal: options.allowInterruptedJournal }
+      : {}),
+  })
+  const customReader = policy.readers.get(detected.version)
+  if (customReader !== undefined) {
+    return customReader.readMetadata(options)
+  }
+  return loadBuiltInBoardMetadata(options)
 }
 
 function loadBoardMetadataForInspection(dir: string, swarmId: string, policy?: BoardFormatPolicy) {

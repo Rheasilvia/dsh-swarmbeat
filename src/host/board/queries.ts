@@ -28,6 +28,30 @@ export function decorateBoardMessage(
 ): DecoratedBoardMessage {
   const { records, membersMap, channelsMap } = state
   const seq = Number(msg.seq) || 0
+  if (msg.route) {
+    const { selectors, targets } = msg.route
+    const channelMentions = selectors.filter((s) => s.startsWith('@#')).map((s) => s.slice(2))
+    const all = selectors.includes('@all')
+    return {
+      seq: msg.seq,
+      agent: msg.agent,
+      text: msg.text,
+      time: msg.time,
+      channel: msg.channel ?? 'main',
+      mentions: targets
+        .filter((t) => !t.via_channel && (!all || selectors.includes('@' + t.member)))
+        .map((t) => t.member),
+      addressed_members: targets.map((t) => t.member),
+      ...(all ? { all: true as const } : {}),
+      ...(channelMentions.length
+        ? {
+            channel_mentions: channelMentions,
+            via_channel: targets.filter((t) => t.via_channel).map((t) => t.member),
+          }
+        : {}),
+      ...copyDefined(msg, ['kind', 'task_id', 'thread_id']),
+    }
+  }
   const parsed = parseMentions(addressText(msg), {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
@@ -104,6 +128,9 @@ export function visibleMessagesForMember(
         const seq = Number(msg.seq) || 0
         const subscribed = new Set(channelsForMemberAt(records, member, seq))
         if (subscribed.has('*') || subscribed.has(ch)) return true
+        if (msg.route) return msg.route.targets.some((target) => target.member === member.name)
+        const recorded = state.getRecordedTargets?.(seq)
+        if (recorded != null) return recorded.includes(member.name)
         let parsed = parsedCache.get(seq)
         if (parsed === undefined) {
           parsed = parseMentions(addressText(msg), {
@@ -140,8 +167,18 @@ export function messageConcernsMember(
   if (msg.agent === member.name) return false
   const mentionsOnly = options.mentionsOnly !== false
   const message = 'mentions' in msg ? msg : decorateBoardMessage(state, msg)
-  if (addressesMember({ names: message.mentions, all: message.all === true }, member)) return true
-  if (message.via_channel?.includes(member.name)) return true
+  if (
+    message.seq <= (state.roundStartSeq ?? 0) ||
+    state.allowsDelivery?.(member, message.seq) === false
+  )
+    return false
+  if (message.addressed_members !== undefined) {
+    if (message.addressed_members.includes(member.name)) return true
+  } else if (
+    addressesMember({ names: message.mentions, all: message.all === true }, member) ||
+    message.via_channel?.includes(member.name)
+  )
+    return true
   if (seesAllChannels(member)) {
     return !mentionsOnly
   }
@@ -306,6 +343,7 @@ export function readMemberBoard(
     for (const post of returned) {
       if (
         messageConcernsMember(state, member, post) ||
+        (hasSeqs && post.addressed_members?.includes(member.name) !== false) ||
         receiptStore?.isOmitted(post.seq, member.name)
       ) {
         receiptStore?.acknowledgeRead(
@@ -332,12 +370,16 @@ export function readMemberBoard(
     filter.member !== null &&
     filter.direction !== 'authored' &&
     receiptStore !== undefined &&
-    returned.some((msg) => !receiptStore.hasTargetsFor(msg.seq))
+    returned.some(
+      (msg) => msg.addressed_members === undefined && !receiptStore.hasTargetsFor(msg.seq),
+    )
 
   return {
     messages: targetingIncomplete
       ? returned.map((msg) =>
-          !receiptStore.hasTargetsFor(msg.seq) ? { ...msg, targeting_incomplete: true } : msg,
+          msg.addressed_members === undefined && !receiptStore.hasTargetsFor(msg.seq)
+            ? { ...msg, targeting_incomplete: true }
+            : msg,
         )
       : returned,
     head: state.head,

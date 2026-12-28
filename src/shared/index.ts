@@ -1,4 +1,10 @@
 export {
+  normalizedSelectors,
+  PostRouteSchema,
+  type PostRoute,
+  type RouteTarget,
+} from './delivery.ts'
+export {
   formatTurnIndexKey,
   isSafeSwarmId,
   isSwarmRegisteredCommand,
@@ -51,6 +57,7 @@ export {
   isLegacyInactiveStatus,
   isMemberStarting,
   isMemberWakeBlocked,
+  listensToBoardActivity,
   memberWorkspacesOf,
   normalizeMemberPhase,
   normalizeMemberStatus,
@@ -94,6 +101,7 @@ export {
   getRoleCapabilities,
   isAuxiliaryMember,
   isCoordinatorMember,
+  activeMonitorExecutor,
   isMonitorMember,
   isMonitorName,
   isNarratorMember,

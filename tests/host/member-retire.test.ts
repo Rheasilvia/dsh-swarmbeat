@@ -1,14 +1,43 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  symlinkSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { inspectPersistedSwarmMemberBySession } from '@host/board'
-import { SwarmOrchestrator } from '@host/swarm'
+import { SwarmOrchestrator, type SwarmKillToolOutcome } from '@host/swarm'
 import { isMemberWakeBlocked, type BoardEventRecord, type SwarmMemberRecord } from '@shared'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
 const tempDirs: string[] = []
+
+function gitFixture() {
+  const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  )
+  const runGit = (cwd: string, args: readonly string[]) => {
+    execFileSync('git', args, { cwd, env: cleanEnv })
+  }
+  const repo = mkdtempSync(join(tmpdir(), 'swarmbeat-t10-git-'))
+  tempDirs.push(repo)
+  runGit(repo, ['init', '-q'])
+  runGit(repo, ['config', 'user.email', 'test@example.com'])
+  runGit(repo, ['config', 'user.name', 'Test'])
+  writeFileSync(join(repo, 'README.md'), 'init\n', 'utf8')
+  writeFileSync(join(repo, '.gitignore'), 'local.tmp\n')
+  runGit(repo, ['add', '.'])
+  runGit(repo, ['commit', '-m', 'init'])
+
+  return { repo, runGit }
+}
 
 function makeHarness(
   options: {
@@ -185,28 +214,15 @@ describe('Ticket 10 graceful member retirement', () => {
   })
 
   it('rejects retiring a member with uncommitted changes in an owned share workspace without deleting files', async () => {
-    const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-    )
-    const runGit = (cwd: string, args: readonly string[]) => {
-      execFileSync('git', args, { cwd, env: cleanEnv })
-    }
-    const repo = mkdtempSync(join(tmpdir(), 'swarmbeat-t10-git-'))
-    tempDirs.push(repo)
-    runGit(repo, ['init'])
-    runGit(repo, ['config', 'user.email', 'test@example.com'])
-    runGit(repo, ['config', 'user.name', 'Test'])
-    writeFileSync(join(repo, 'README.md'), 'init\n', 'utf8')
-    runGit(repo, ['add', '.'])
-    runGit(repo, ['commit', '-m', 'init'])
-
-    const { swarm } = makeHarness({ root: repo, maxLiveWorkers: 2 })
+    const { repo, runGit } = gitFixture()
+    const { swarm } = makeHarness({ root: repo, maxLiveWorkers: 2, isMemberStopped: () => true })
     try {
       await swarm.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'worker-ws',
         role: 'worker',
         workspace: 'share',
+        paths: ['README.md'],
         brief: 'Edit files',
       })
       swarm.onTurnStart('coordinator')
@@ -262,7 +278,7 @@ describe('Ticket 10 graceful member retirement', () => {
         brief: 'Complete slice A',
       })
       swarm.onTurnStart('coordinator')
-      await swarm.executeTool('worker-a', 'post_message', { text: 'slice A delivered' })
+      await swarm.executeTool('worker-a', 'post_message', { to: [], text: 'slice A delivered' })
       swarm.board.transitionMember('worker-a', {
         type: 'park',
         since: swarm.board.head,
@@ -309,6 +325,7 @@ describe('Ticket 10 graceful member retirement', () => {
 
       const deliveriesBefore = deliveries.filter((d) => d.member === 'worker-a').length
       const postRes = await swarm.executeTool('coordinator', 'post_message', {
+        to: ['@worker-a', '@all'],
         text: '@worker-a @all check after retire',
       })
       expect(postRes.ok).toBe(true)
@@ -321,7 +338,7 @@ describe('Ticket 10 graceful member retirement', () => {
       expect(deliveries.filter((d) => d.member === 'worker-a').length).toBe(deliveriesBefore)
 
       await expect(
-        swarm.executeTool('worker-a', 'post_message', { text: 'ghost post' }),
+        swarm.executeTool('worker-a', 'post_message', { to: [], text: 'ghost post' }),
       ).rejects.toThrow(/retired|no active/i)
       await expect(
         swarm.executeTool('coordinator', 'swarm', { action: 'resume', name: 'worker-a' }),
@@ -420,4 +437,353 @@ describe('Ticket 10 graceful member retirement', () => {
       s2.close()
     }
   })
+})
+
+describe('private workspace handoff', () => {
+  it('kills the member while preserving unmerged private work and reporting the retained path', async () => {
+    const { swarm, root } = makeHarness({ isMemberStopped: () => true })
+    try {
+      writeFileSync(join(root, 'draft.txt'), 'original')
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'writer',
+        workspace: 'share',
+        paths: ['draft.txt'],
+        brief: 'Edit files',
+      })
+      const path = swarm.board.member('writer')!.workspace!.path
+      writeFileSync(join(path, 'draft.txt'), 'private')
+      const result = await swarm.executeTool('coordinator', 'swarm', {
+        action: 'kill',
+        name: 'writer',
+      })
+      expect((result as SwarmKillToolOutcome).retained[0]?.reason).toMatch(/draft.txt/)
+      expect(swarm.board.member('writer')?.killed).toBe(true)
+      expect(readFileSync(join(path, 'draft.txt'), 'utf8')).toBe('private')
+      expect(readFileSync(join(root, 'draft.txt'), 'utf8')).toBe('original')
+      expect(result).toMatchObject({
+        killed: ['writer'],
+        retained: [{ path }],
+      })
+    } finally {
+      swarm.close()
+    }
+  })
+})
+
+async function privateCopy(stopped: () => boolean = () => true) {
+  const harness = makeHarness({ isMemberStopped: stopped })
+  const { swarm, root } = harness
+  const source = join(root, 'input')
+  writeFileSync(source, 'before')
+  expect(
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'author',
+      workspace: 'share',
+      paths: ['input'],
+      brief: 'Edit private copy',
+    }),
+  ).toMatchObject({ ok: true })
+  const workspace = swarm.board.member('author')!.workspace!
+  swarm.board.transitionMember('author', {
+    type: 'park',
+    since: swarm.board.head,
+    mentionsOnly: true,
+  })
+  const retire = (name = 'author') =>
+    swarm.executeTool('coordinator', 'swarm', { action: 'retire', name })
+  const kill = () =>
+    swarm.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'author',
+    }) as Promise<SwarmKillToolOutcome>
+  return { ...harness, retire, kill, source, workspace, copy: join(workspace.path, 'input') }
+}
+
+describe('handoff proof before retirement or release', () => {
+  it('detects deletion-only work until the destination also loses that path', async () => {
+    const { swarm, source, copy, retire } = await privateCopy()
+    try {
+      rmSync(copy)
+      await expect(retire()).rejects.toThrow(/input/)
+      expect(swarm.board.member('author')?.retired).not.toBe(true)
+      rmSync(source)
+      await expect(retire()).resolves.toMatchObject({ retired: true })
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('ignores destination drift on unchanged copy paths', async () => {
+    const { swarm, source, retire } = await privateCopy()
+    try {
+      writeFileSync(source, 'new root content')
+      await expect(retire()).resolves.toMatchObject({ retired: true })
+      expect(readFileSync(source, 'utf8')).toBe('new root content')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('requires a baseline from original creation when a fork inherits outstanding work', async () => {
+    const { swarm, adapter, source, copy, retire } = await privateCopy()
+    try {
+      writeFileSync(copy, 'pending')
+      adapter.recordCompletedTurn('author')
+      expect(
+        await swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'child',
+          fork: 'author',
+          brief: 'Continue',
+        }),
+      ).toMatchObject({ ok: true })
+      swarm.board.transitionMember('child', {
+        type: 'park',
+        since: swarm.board.head,
+        mentionsOnly: true,
+      })
+      await expect(retire('child')).rejects.toThrow(/input/)
+      writeFileSync(source, 'pending')
+      await expect(retire('child')).resolves.toMatchObject({ retired: true })
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it.each(['legacy', 'missing', 'replaced', 'tampered', 'symlink'] as const)(
+    'blocks %s workspace evidence',
+    async (fault) => {
+      const { swarm, workspace, root, dir, retire, kill } = await privateCopy()
+      const path = workspace.path
+      try {
+        if (fault === 'legacy')
+          swarm.board.updateMemberMetadata('author', {
+            workspace: { kind: 'branch', path, worktree: false, owned: true },
+          })
+        if (fault === 'missing' || fault === 'replaced') rmSync(path, { recursive: true })
+        if (fault === 'replaced') {
+          mkdirSync(path)
+          writeFileSync(join(path, 'input'), 'before')
+        }
+        if (fault === 'tampered') {
+          const manifest = join(dir, 'manifests', String(workspace.id) + '.json')
+          chmodSync(manifest, 0o600)
+          writeFileSync(manifest, '{}')
+        }
+        if (fault === 'symlink')
+          symlinkSync(root, join(path, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+        await expect(retire()).rejects.toThrow(/workspace/i)
+        await expect(kill()).resolves.toMatchObject({ retained: [{ path }] })
+        expect(existsSync(path)).toBe(fault !== 'missing')
+      } finally {
+        swarm.close()
+      }
+    },
+  )
+
+  it.runIf(process.platform !== 'win32')(
+    'checks mode changes even when file contents match',
+    async () => {
+      const { swarm, source, copy, retire } = await privateCopy()
+      try {
+        chmodSync(copy, 0o711)
+        await expect(retire()).rejects.toThrow(/input/)
+        chmodSync(source, 0o711)
+        await expect(retire()).resolves.toMatchObject({ retired: true })
+      } finally {
+        swarm.close()
+      }
+    },
+  )
+
+  it('checks newly created files even under names omitted during copy', async () => {
+    const { swarm, workspace, kill } = await privateCopy()
+    try {
+      const path = join(workspace.path, 'node_modules')
+      mkdirSync(path)
+      writeFileSync(join(path, 'draft'), 'must survive')
+      expect((await kill()).retained[0]?.reason).toContain('node_modules')
+      expect(readFileSync(join(path, 'draft'), 'utf8')).toBe('must survive')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('reports stop failures, preserves the clean copy and still terminates participation', async () => {
+    const { swarm, adapter, workspace, kill } = await privateCopy()
+    try {
+      adapter.stopMember = () => {
+        throw new Error('stop failed')
+      }
+      const result = await kill()
+      expect(result.retained[0]?.reason).toMatch(/stop failed/i)
+      expect(result).toMatchObject({
+        killed: ['author'],
+        stop_failed: [{ member: 'author' }],
+        retained: [{ path: workspace.path }],
+      })
+      expect(swarm.board.member('author')?.killed).toBe(true)
+      expect(existsSync(workspace.path)).toBe(true)
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('retains a workspace with an unconfirmed stop', async () => {
+    const { swarm, workspace, kill } = await privateCopy(() => false)
+    try {
+      const result = await kill()
+      expect(result.retained[0]?.reason).toMatch(/stop/i)
+      expect(result).toMatchObject({
+        retained: [{ path: workspace.path }],
+      })
+      expect(existsSync(workspace.path)).toBe(true)
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('retains a clean workspace referenced by another member', async () => {
+    const { swarm, workspace, kill } = await privateCopy()
+    try {
+      swarm.board.addMember({ name: 'other', workspace })
+      const result = await kill()
+      expect(result.retained[0]?.reason).toMatch(/other/)
+      expect(result).toMatchObject({
+        retained: [{ path: workspace.path }],
+      })
+      expect(existsSync(workspace.path)).toBe(true)
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('releases a stopped, unreferenced private copy after verified handoff', async () => {
+    const { swarm, workspace, source, copy, kill } = await privateCopy()
+    try {
+      writeFileSync(source, 'merged')
+      writeFileSync(copy, 'merged')
+      await expect(kill()).resolves.toMatchObject({ retained: [], killed: ['author'] })
+      expect(existsSync(workspace.path)).toBe(false)
+      expect(readFileSync(source, 'utf8')).toBe('merged')
+    } finally {
+      swarm.close()
+    }
+  })
+})
+
+describe('revalidation of private workspace handoff', () => {
+  it.each(['copy', 'destination', 'reference', 'writer'] as const)(
+    'preserves work if %s changes during release',
+    async (change) => {
+      let checks = 0
+      const harness = await privateCopy(() => {
+        checks++
+        if (checks === 2) {
+          if (change === 'writer') return false
+          if (change === 'copy') writeFileSync(harness.copy, 'changed')
+          if (change === 'destination') writeFileSync(harness.source, 'changed')
+          if (change === 'reference')
+            harness.swarm.board.addMember({ name: 'peer', workspace: harness.workspace })
+        }
+        return true
+      })
+      const { swarm, source, copy, kill, workspace } = harness
+      try {
+        writeFileSync(copy, 'merged')
+        writeFileSync(source, 'merged')
+        await expect(kill()).resolves.toMatchObject({ retained: [{ path: workspace.path }] })
+        expect(checks).toBeGreaterThan(1)
+        expect(readFileSync(copy, 'utf8')).toBe(change === 'copy' ? 'changed' : 'merged')
+      } finally {
+        swarm.close()
+      }
+    },
+  )
+
+  it('uses the persisted baseline on restart, even when the original drifts', async () => {
+    const { swarm, root, dir, source, copy } = await privateCopy()
+    swarm.close()
+    writeFileSync(source, 'destination edit')
+    const restarted = makeHarness({ root, dir, isMemberStopped: () => true })
+    try {
+      await expect(
+        restarted.swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'author' }),
+      ).resolves.toMatchObject({ retired: true })
+      expect(readFileSync(copy, 'utf8')).toBe('before')
+    } finally {
+      restarted.swarm.close()
+    }
+  })
+
+  it('retires only after a file-to-directory replacement and its nested file land', async () => {
+    const { swarm, source, copy, retire } = await privateCopy()
+    try {
+      rmSync(copy)
+      mkdirSync(copy)
+      writeFileSync(join(copy, 'result'), 'new')
+      await expect(retire()).rejects.toThrow(/input/)
+      rmSync(source)
+      mkdirSync(source)
+      await expect(retire()).rejects.toThrow(/result/)
+      writeFileSync(join(source, 'result'), 'new')
+      await expect(retire()).resolves.toMatchObject({ retired: true })
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('releases only independently verified roots of a multi-root member', async () => {
+    const { swarm, workspace, copy, kill } = await privateCopy()
+    try {
+      const other = await swarm.workspaces.create({
+        memberName: 'other',
+        kind: 'share',
+        paths: ['input'],
+      })
+      swarm.board.updateMemberMetadata('author', { workspaces: [workspace, other] })
+      writeFileSync(copy, 'unmerged')
+      await expect(kill()).resolves.toMatchObject({ retained: [{ path: workspace.path }] })
+      expect(readFileSync(copy, 'utf8')).toBe('unmerged')
+      expect(existsSync(other.path)).toBe(false)
+    } finally {
+      swarm.close()
+    }
+  })
+})
+
+describe('Git worktree release', () => {
+  it.each(['clean', 'staged', 'stash', 'ignored', 'assume-unchanged', 'skip-worktree'] as const)(
+    'checks %s at kill',
+    async (state) => {
+      const { repo, runGit } = gitFixture()
+      const { swarm } = makeHarness({ root: repo, isMemberStopped: () => true })
+      try {
+        await swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'brancher',
+          workspace: 'branch',
+          brief: 'worktree',
+        })
+        const path = swarm.board.member('brancher')!.workspace!.path
+        if (state === 'assume-unchanged' || state === 'skip-worktree')
+          runGit(path, ['update-index', '--' + state, 'README.md'])
+        if (state !== 'clean')
+          writeFileSync(join(path, state === 'ignored' ? 'local.tmp' : 'README.md'), 'work')
+        if (state === 'staged') runGit(path, ['add', 'README.md'])
+        if (state === 'stash') runGit(path, ['stash', 'push', '-m', 'pending'])
+        const result = (await swarm.executeTool('coordinator', 'swarm', {
+          action: 'kill',
+          name: 'brancher',
+        })) as SwarmKillToolOutcome
+        expect(existsSync(path)).toBe(state !== 'clean')
+        expect(result.retained).toMatchObject(state === 'clean' ? [] : [{ path }])
+        if (state === 'stash') expect(result.retained[0]?.reason).toMatch(/stash/i)
+      } finally {
+        swarm.close()
+      }
+    },
+  )
 })

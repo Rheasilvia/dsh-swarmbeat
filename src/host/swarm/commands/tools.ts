@@ -116,11 +116,7 @@ export function buildBoardToolCommands(helpers: {
           )
         }
       },
-      execute: (ctx, actor, input) => {
-        if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null)
-          throw new Error('channels are disabled: post_message does not accept channel')
-        return executeBoardPost(ctx, actor, input)
-      },
+      execute: executeBoardPost,
     }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,
 
     read_board: defineOpenBoardCommand({

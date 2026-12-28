@@ -171,7 +171,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
         members: Record<string, Record<string, unknown>>
       }
 
-      expect(rawRuntime.format_version).toBe(2)
+      expect(rawRuntime.format_version).toBe(3)
 
       for (const [name, entry] of Object.entries(rawMembers.members)) {
         expect(Object.keys(entry).sort(), `${name} keys`).toEqual([...NATIVE_MEMBER_KEYS].sort())
@@ -356,7 +356,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       ).rejects.toThrow()
 
       await expect(
-        swarm.executeTool('progress-reporter', 'post_message', { text: 'hello' }),
+        swarm.executeTool('progress-reporter', 'post_message', { to: [], text: 'hello' }),
       ).rejects.toThrow(/narrator|read-only/i)
       await expect(
         swarm.executeTool('progress-reporter', 'stage_artifact', { path: 'README.md' }),
@@ -738,7 +738,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       swarm.onTurnStart('coordinator')
       swarm.board.markRead('api-reviewer', swarm.board.head)
       await expect(
-        swarm.executeTool('coordinator', 'post_message', { text: '[done] finished' }),
+        swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] finished' }),
       ).rejects.toThrow(/task worker|delegate|verifier/i)
     } finally {
       swarm.close()

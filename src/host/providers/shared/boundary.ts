@@ -51,7 +51,12 @@ export function pinAssignedWorkspaces(
     const gitWorktree = ws.kind === 'branch' && ws.worktree === true
     const checked = toolkit.isolation.inspectAssignedWorkspace(ws.path, gitWorktree)
     if (!checked.ok) return checked
-    pinned.push({ declaredPath: resolve(ws.path), physicalPath: checked.physicalPath, gitWorktree })
+    pinned.push({
+      identity: checked.identity,
+      declaredPath: resolve(ws.path),
+      physicalPath: checked.physicalPath,
+      gitWorktree,
+    })
   }
   return { ok: true, pinned }
 }
@@ -101,16 +106,20 @@ export function installWorkingDirectoryAccessGuard(
           `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(current)} is unavailable for @${boundary.memberName}; refusing fallback to ${JSON.stringify(agent.session.header.cwd ?? 'default directory')}`,
         )
       }
-      for (const ws of boundary.assignedWorkspaces) {
-        const wsCheck = toolkit.isolation.inspectAssignedWorkspace(ws.declaredPath, ws.gitWorktree)
-        if (!wsCheck.ok || !toolkit.isSamePath(wsCheck.physicalPath, ws.physicalPath)) {
-          throw new Error(
-            `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(ws.declaredPath)} is unavailable or changed for @${boundary.memberName}`,
-          )
-        }
-      }
-      return next()
     }
+    for (const ws of boundary.assignedWorkspaces) {
+      const wsCheck = toolkit.isolation.inspectAssignedWorkspace(ws.declaredPath, ws.gitWorktree)
+      if (
+        !wsCheck.ok ||
+        wsCheck.identity !== ws.identity ||
+        !toolkit.isSamePath(wsCheck.physicalPath, ws.physicalPath)
+      ) {
+        throw new Error(
+          `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(ws.declaredPath)} is unavailable or changed for @${boundary.memberName}`,
+        )
+      }
+    }
+    if (request.path === null) return next()
     const candidate =
       request.path.length === 0
         ? ''

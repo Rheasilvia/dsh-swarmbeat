@@ -234,6 +234,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     }
 
     const post1 = await swarm.executeTool('builder', 'post_message', {
+      to: ['@checker'],
       text: 'Initial attempt ready for @checker',
     })
     const t1Rev1 = swarm.board.tasks.getTask(t1Created.task!.id)!
@@ -261,6 +262,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     })
 
     const post2 = await swarm.executeTool('builder', 'post_message', {
+      to: ['@checker'],
       text: 'Resubmitted attempt for @checker',
     })
     const t1AfterReturn = swarm.board.tasks.getTask(t1Rev1.id)!
@@ -346,11 +348,12 @@ describe('PR-1 integrated lifecycle verification', () => {
       swarm.board.addMember({ name: 'worker-a', role: 'worker' })
       swarm.board.transitionMember('coordinator', { type: 'unlock_board_tools' })
       for (let i = 1; i <= 12; i += 1) {
-        await swarm.board.append({ agent: 'worker-a', text: `prep ${String(i)}` })
+        await swarm.board.append({ agent: 'worker-a', to: [], text: `prep ${String(i)}` })
       }
       swarm.board.markRead('coordinator', 12)
       swarm.board.transitionMember('coordinator', { type: 'park', since: 12, mentionsOnly: true })
       const posted = await swarm.executeTool('worker-a', 'post_message', {
+        to: ['@coordinator'],
         text: `@coordinator ${c.body}`,
       })
       expect(posted.seq).toBe(13)
@@ -382,7 +385,13 @@ describe('PR-1 integrated lifecycle verification', () => {
     cleanups.push(() => swarm.close())
     bindSwarmToAdapter(adapter, swarm)
     swarm.ensureCoordinator({ model: 'mock-fast' })
-    swarm.board.addMember({ name: 'sender', role: 'worker' })
+    swarm.board.addMember({
+      name: 'sender',
+      role: 'worker',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+    })
     swarm.board.addMember({ name: 'paused-w', role: 'worker' })
     swarm.board.transitionMember('coordinator', { type: 'unlock_board_tools' })
     swarm.board.transitionMember('paused-w', {
@@ -390,24 +399,36 @@ describe('PR-1 integrated lifecycle verification', () => {
       retiredAt: new Date().toISOString(),
       retiredSeq: 0,
     })
-    await swarm.board.append({ agent: 'sender', text: 'seed #1' })
+    await swarm.board.append({ agent: 'sender', to: [], text: 'seed #1' })
     swarm.board.markRead('coordinator', 1)
     swarm.board.transitionMember('coordinator', { type: 'park', since: 1, mentionsOnly: true })
     for (let i = 2; i <= 5; i += 1) {
       await swarm.board.append({
         agent: 'sender',
+        to: ['@coordinator'],
         text: `@coordinator ${String(i)}-${'m'.repeat(878)}`,
       })
     }
+    const text = '@coordinator @paused-w @ghost sixth important note'
+    await expect(
+      swarm.executeTool('sender', 'post_message', {
+        to: ['@coordinator', '@paused-w', '@ghost'],
+        text,
+      }),
+    ).rejects.toThrow(/unknown recipient.*@ghost/i)
+    expect(swarm.board.head).toBe(5)
     const post6 = await swarm.executeTool('sender', 'post_message', {
-      text: '@coordinator @paused-w @ghost sixth important note',
+      to: ['@coordinator', '@paused-w'],
+      text,
     })
     expect(post6.seq).toBe(6)
     expect(post6.suppressed).toContain('paused-w')
-    expect(post6.unresolved).toContain('ghost')
+    expect(post6.unresolved).toBeUndefined()
+    expect(swarm.board.deliveryDetail(6).unresolved).toEqual([])
     await new Promise((r) => setTimeout(r, 20))
     expect(post6.read_seq).toBe(6)
     const post7 = await swarm.executeTool('coordinator', 'post_message', {
+      to: ['@sender'],
       text: '@sender ack before reading',
     })
     expect(post7.seq).toBe(7)
@@ -448,7 +469,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     swarm.board.addMember({ name: 'peer', role: 'worker' })
     swarm.board.transitionMember('coordinator', { type: 'unlock_board_tools' })
     for (let i = 1; i <= 30; i += 1) {
-      await swarm.board.append({ agent: 'peer', text: `msg ${String(i)}` })
+      await swarm.board.append({ agent: 'peer', to: [], text: `msg ${String(i)}` })
     }
     swarm.board.markRead('coordinator', 30)
     mutableAgent.status = 'running'
@@ -460,6 +481,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     expect(waitRes.parked).toBe(true)
 
     const p31 = await swarm.executeTool('peer', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator #31 critical boundary update',
     })
     expect(p31.seq).toBe(31)
@@ -497,8 +519,9 @@ describe('PR-1 integrated lifecycle verification', () => {
 
     swarm.board.markRead('coordinator', 31)
     await swarm.executeTool('coordinator', 'swarm_wait', { since: 31, mentions_only: true })
-    const p32 = await swarm.board.append({ agent: 'peer', text: 'ordinary neighbor #32' })
+    const p32 = await swarm.board.append({ agent: 'peer', to: [], text: 'ordinary neighbor #32' })
     const p33 = await swarm.executeTool('peer', 'post_message', {
+      to: ['@coordinator'],
       text: '@coordinator addressed neighbor #33',
     })
     await new Promise((r) => setTimeout(r, 20))
@@ -626,6 +649,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     expect(repeat.unchanged).toBe(true)
     expect(repeat.revision).toBe(art1.revision)
     const closed = await s1.executeTool('coordinator', 'post_message', {
+      to: [],
       text: '[done] Complete',
       request_id: 'close-same',
     })
@@ -640,6 +664,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     const e2 = editCase.mount()
     await expect(
       e2.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] Should fail',
         request_id: 'close-edit',
       }),
@@ -663,6 +688,7 @@ describe('PR-1 integrated lifecycle verification', () => {
     const r2 = replaceCase.mount()
     await expect(
       r2.executeTool('coordinator', 'post_message', {
+        to: [],
         text: '[done] Should fail after replace',
         request_id: 'close-replace',
       }),

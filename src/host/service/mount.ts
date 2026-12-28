@@ -170,6 +170,11 @@ export function assertUnmountedMemberResumeAllowed(
 
 function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
   return {
+    workspaceAuthority: {
+      root: orchestrator.workspaces.root,
+      baseDir: orchestrator.workspaces.baseDir,
+      members: () => orchestrator.board.allMembers(),
+    },
     channelsEnabled: orchestrator.channelsEnabled,
     isFinished: () => orchestrator.board.finished,
     resolveMember: (memberName) => orchestrator.board.member(memberName),

@@ -21,6 +21,7 @@ export function buildCoordinatorBootstrapCalls(spec: ScenarioSpec): readonly Pol
         name: slice.name,
         brief: slice.brief,
         workspace: slice.workspace ?? 'inherit',
+        ...(slice.workspace === 'share' ? { paths: ['.'] } : {}),
         ...(slice.fork !== undefined ? { fork: slice.fork } : {}),
         ...(slice.model !== undefined ? { model: slice.model } : {}),
       },
@@ -157,6 +158,7 @@ export function decideMonitorTurn(
         {
           name: 'post_message',
           args: {
+            to: ['@coordinator'],
             text: `@coordinator [stall] everyone is waiting (${waiting}); no one is coming.${cite}`,
           },
         },
@@ -224,6 +226,7 @@ export function decideStandardSliceWorkerTurn(
           {
             name: 'post_message',
             args: {
+              to: [],
               text: `[checkpoint] @${member.name} landed ${slice?.label ?? member.name}; artifact ${artifact}.`,
             },
           },
@@ -238,6 +241,7 @@ export function decideStandardSliceWorkerTurn(
         {
           name: 'post_message',
           args: {
+            to: ['@coordinator'],
             text: `@coordinator [done] ${slice?.label ?? member.name} complete. Artifact: ${artifact}. Check: ${slice?.check ?? 'pass'}.`,
           },
         },
@@ -265,6 +269,7 @@ export function decideStandardSliceWorkerTurn(
           {
             name: 'post_message',
             args: {
+              to: [],
               text: `[checkpoint] @${member.name} resumed after interruption; artifact ${artifact}.`,
             },
           },
@@ -279,6 +284,7 @@ export function decideStandardSliceWorkerTurn(
         {
           name: 'post_message',
           args: {
+            to: ['@coordinator'],
             text: `@coordinator [done] ${slice.label ?? member.name} complete after resuming. Artifact: ${artifact}.`,
           },
         },
@@ -329,7 +335,7 @@ export function decideVerifierTurn(
   return {
     text: '',
     calls: [
-      { name: 'post_message', args: { text } },
+      { name: 'post_message', args: { to: ['@coordinator'], text } },
       { name: 'swarm_wait', args: { since: member.last_read_seq, mentions_only: true } },
     ],
     done: false,

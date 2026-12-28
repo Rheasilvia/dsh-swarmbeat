@@ -634,7 +634,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const alphaExec = makeExecCtx(alphaHandle.agent)
     await alphaHandle.tools
       .get('post_message')!
-      .execute({ text: '@coordinator ready for review' }, alphaExec.execCtx)
+      .execute({ to: ['@coordinator'], text: '@coordinator ready for review' }, alphaExec.execCtx)
     await vi.waitFor(
       () => {
         expect(rootHandle.followups.length).toBeGreaterThan(1)
@@ -779,7 +779,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const { board } = orchestrator
     const cursor = board.member('alpha')!.last_read_seq
     const text = '@alpha ' + '总'.repeat(1300) + ' verify the revised sum'
-    const first = await board.append({ agent: 'coordinator', text })
+    const first = await board.append({ agent: 'coordinator', to: ['@alpha'], text })
     await emitTurnStopping(worker, 1)
     const note = worker.steered.at(-1)!
     expect(note.source).toMatchObject({ reason: 'park_guard' })
@@ -791,6 +791,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(read.content[0]).toHaveProperty('text', expect.stringContaining(text))
     const later = await board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: '@alpha check an additional figure',
     })
     const pending = () => orchestrator.wake.unreadMentions(board.member('alpha')!).map((m) => m.seq)
@@ -814,7 +815,11 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
   it('retains the original unread post after failed recovery or a stale admission in another turn', async () => {
     const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
     const { board } = orchestrator
-    const first = await board.append({ agent: 'coordinator', text: '@alpha inspect inputs' })
+    const first = await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha inspect inputs',
+    })
     await emitTurnStopping(worker, 1)
     admit(worker, worker.steered.at(-1)!)
     vi.spyOn(worker.agent, 'steer').mockImplementationOnce(() => {
@@ -838,6 +843,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
     const post = await orchestrator.board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: '@alpha revise mask',
     })
     const step = { step: 2, messages: [] }
@@ -1125,7 +1131,10 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     await rootHandle.tools
       .get('post_message')!
-      .execute({ text: '@alpha unread mention 1' }, makeExecCtx(rootHandle.agent).execCtx)
+      .execute(
+        { to: ['@alpha'], text: '@alpha unread mention 1' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
 
     const blockedCtx = makeExecCtx(alphaHandle.agent)
     const blockedRes = await alphaHandle.tools
@@ -1152,7 +1161,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await rootHandle.tools
       .get('post_message')!
       .execute(
-        { text: '@alpha wake for turn-stopping bypass check' },
+        { to: ['@alpha'], text: '@alpha wake for turn-stopping bypass check' },
         makeExecCtx(rootHandle.agent).execCtx,
       )
     await vi.waitFor(() => {
@@ -1256,7 +1265,10 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const alphaHandle = mock.agents.get(alphaId)!
     await alphaHandle.tools
       .get('post_message')!
-      .execute({ text: '@coordinator update #2' }, makeExecCtx(alphaHandle.agent).execCtx)
+      .execute(
+        { to: ['@coordinator'], text: '@coordinator update #2' },
+        makeExecCtx(alphaHandle.agent).execCtx,
+      )
 
     await vi.waitFor(
       () => {
@@ -1310,7 +1322,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     await alphaHandle.tools
       .get('post_message')!
-      .execute({ text: 'unaddressed update #3' }, makeExecCtx(alphaHandle.agent).execCtx)
+      .execute({ to: [], text: 'unaddressed update #3' }, makeExecCtx(alphaHandle.agent).execCtx)
     emitTurnStart(rootHandle, 3)
 
     const rejectedPreStep = await runPreStep(rootHandle, {
@@ -1358,7 +1370,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       .execute({ since: 1 }, makeExecCtx(rootHandle.agent).execCtx)
     await rootHandle.tools
       .get('post_message')!
-      .execute({ text: '[done] finished' }, makeExecCtx(rootHandle.agent).execCtx)
+      .execute({ to: [], text: '[done] finished' }, makeExecCtx(rootHandle.agent).execCtx)
     emitTurnEnd(rootHandle, 3)
 
     emitTurnStart(rootHandle, 4)
@@ -1415,7 +1427,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await rootHandle.tools
       .get('post_message')!
       .execute(
-        { text: 'unaddressed update after worker spawns' },
+        { to: [], text: 'unaddressed update after worker spawns' },
         makeExecCtx(rootHandle.agent).execCtx,
       )
     const headBeforeWorkers = orchestrator.board.head
@@ -1574,7 +1586,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(orchestrator.board.member('delta')!.last_nudged_seq).toBe(headBeforeWorkers)
   })
 
-  it('steers once with reason unaddressed_post when a worker stops after an untagged unaddressed post', async () => {
+  it('parks without prompting the worker again after an intentional board-only post', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unaddressed-hook-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -1623,22 +1635,12 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const postRes = await alphaHandle.tools
       .get('post_message')!
       .execute(
-        { text: 'Historical decision recorded without mention' },
+        { to: [], text: 'Historical decision recorded without mention' },
         makeExecCtx(alphaHandle.agent).execCtx,
       )
     expect(postRes).toMatchObject({ ok: true, warnings: [] })
-
     await emitTurnStopping(alphaHandle, 1)
-    expect(alphaHandle.steered).toHaveLength(1)
-    expect(alphaHandle.steered[0]?.source).toMatchObject({
-      kind: 'agy-swarm/board-wake',
-      form: 'notice',
-      reason: 'unaddressed_post',
-    })
-    expect(orchestrator.board.member('alpha')?.status).toBe('working')
-
-    await emitTurnStopping(alphaHandle, 1)
-    expect(alphaHandle.steered).toHaveLength(1)
+    expect(alphaHandle.steered).toHaveLength(0)
     expect(orchestrator.board.member('alpha')?.status).toBe('waiting')
   })
 
@@ -1763,7 +1765,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await root2.tools.get('read_board')!.execute({ since: 0 }, makeExecCtx(root2.agent).execCtx)
     await root2.tools
       .get('post_message')!
-      .execute({ text: '[done] round 1 closed' }, makeExecCtx(root2.agent).execCtx)
+      .execute({ to: [], text: '[done] round 1 closed' }, makeExecCtx(root2.agent).execCtx)
     emitTurnEnd(root2, 2)
 
     await mock2.commands.get('swarmit')!.handler({
@@ -2224,7 +2226,10 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
 
     await alphaHandle.tools
       .get('post_message')!
-      .execute({ text: 'FYI passive note without mention' }, makeExecCtx(alphaHandle.agent).execCtx)
+      .execute(
+        { to: [], text: 'FYI passive note without mention' },
+        makeExecCtx(alphaHandle.agent).execCtx,
+      )
     expect(orchestrator.board.head).toBeGreaterThan(readThroughSeq)
 
     const waitStampCtx = makeExecCtx(rootHandle.agent)
@@ -2317,7 +2322,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await rootHandle.tools
       .get('post_message')!
       .execute(
-        { text: '[done] Complete', suggest_prompt: 'Follow up after done' },
+        { to: [], text: '[done] Complete', suggest_prompt: 'Follow up after done' },
         makeExecCtx(rootHandle.agent).execCtx,
       )
     const settleAfterDone = await orchestrator.settleAfterTurn('coordinator')
@@ -2393,7 +2398,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await alphaHandle.tools
       .get('post_message')!
       .execute(
-        { text: '@coordinator [blocked] Need deploy target approval' },
+        { to: ['@coordinator'], text: '@coordinator [blocked] Need deploy target approval' },
         makeExecCtx(alphaHandle.agent).execCtx,
       )
 
@@ -2407,7 +2412,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await rootHandle.tools
       .get('post_message')!
       .execute(
-        { text: '[blocked] Waiting for user deploy target choice' },
+        { to: [], text: '[blocked] Waiting for user deploy target choice' },
         makeExecCtx(rootHandle.agent).execCtx,
       )
     const parkAfterBlocker = await rootHandle.tools

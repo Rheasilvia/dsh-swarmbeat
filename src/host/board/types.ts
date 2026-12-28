@@ -49,6 +49,8 @@ export interface BoardOptions {
 }
 
 export interface BoardRosterOptions {
+  readonly readOnly: boolean
+  readonly records: readonly BoardRecord[]
   readonly swarmId: string
   readonly workspaceRoot: string
   readonly membersFile: string
@@ -157,11 +159,12 @@ export interface MemberMetadataPatch {
 }
 
 export interface AppendPostInput {
+  readonly to: readonly string[]
+  readonly monitorAlert?: true
   readonly agent: string
   readonly text: string
   readonly channel?: string | null
   readonly system?: boolean
-  readonly validateMentions?: boolean
   readonly request_id?: string | null
   readonly suggest_prompt?: string | null
   readonly kind?: BoardPostKind | null
@@ -263,7 +266,6 @@ export interface ValidatePostInput {
   readonly agent: string
   readonly text: string
   readonly channel?: string | null
-  readonly additionalRosterNames?: readonly string[]
 }
 
 export interface BoardReadView {
@@ -279,6 +281,7 @@ export interface BoardReadView {
   readonly taskVersion?: number
   readonly eventHead?: number
   readonly firstMissingSeq?: number | null
+  readonly allowsDelivery?: (member: SwarmMemberRecord, seq: number) => boolean
   readonly getRecordedTargets?: (seq: number) => readonly string[] | null
   readonly roundStartSeq?: number
   readonly isUnread: (seq: number, name: string, cursor: number) => boolean
@@ -301,6 +304,8 @@ export function summarizePostText(text: string): string {
 }
 
 export interface LookupRequestInput {
+  readonly to?: readonly string[]
+  readonly directed_brief?: true
   readonly agent: string
   readonly request_id?: string | null
   readonly text: string
@@ -315,6 +320,7 @@ export interface LookupRequestInput {
 }
 
 export interface RecordDeliveryInput {
+  readonly delivery_id?: string
   readonly seq: number
   readonly recipient: string
   readonly status: DeliveryOutcomeStatus

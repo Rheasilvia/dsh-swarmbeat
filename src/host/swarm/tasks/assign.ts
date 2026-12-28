@@ -187,6 +187,7 @@ export async function executeAssignTask(
       const briefText = `@${owner.name} ${parsed.brief}`
       const postReq = {
         agent: actor.name,
+        to: [`@${owner.name}`],
         text: briefText,
         kind: 'brief' as const,
         directed_brief: true as const,

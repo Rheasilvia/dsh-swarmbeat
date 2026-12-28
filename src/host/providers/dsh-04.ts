@@ -19,11 +19,28 @@ export function createDsh04RuntimeProviderWithToolkit(
     line: '0.4',
     canActivateViaSubagent: (ctx, spec, parentAgent) =>
       canActivateMemberViaSubagent(toolkit, ctx, spec, parentAgent),
-    createMemberSession: (input) => createDsh04MemberSession(toolkit, boundaries, input),
-    resumeMemberSession: (input) => resumeDsh04MemberSession(toolkit, boundaries, input),
+    createMemberSession: async (input) => {
+      await toolkit.isolation.authorizeWorkspaces(
+        input.workspaceAuthority,
+        input.spec.name,
+        input.spec,
+      )
+      return createDsh04MemberSession(toolkit, boundaries, input)
+    },
+    resumeMemberSession: async (input) => {
+      await toolkit.isolation.authorizeWorkspaces(
+        input.workspaceAuthority,
+        input.member.name,
+        input.member,
+      )
+      return resumeDsh04MemberSession(toolkit, boundaries, input)
+    },
     resolveVerifierConfinement: (ctx, session) =>
       resolveDsh04VerifierConfinement(toolkit, ctx, session),
-    bindMemberWorkspaces: (input) => bindDsh04MemberWorkspaces(toolkit, boundaries, input),
+    bindMemberWorkspaces: async (input) => {
+      await toolkit.isolation.authorizeWorkspaces(input.workspaceAuthority, input.memberName, input)
+      return bindDsh04MemberWorkspaces(toolkit, boundaries, input)
+    },
     registerRequestFailureHook: registerDsh04RequestFailureHook,
     verifyPreStepBoundary: ({ ctx, agent }) => {
       const result = boundaries.verify(toolkit, ctx, agent.session)

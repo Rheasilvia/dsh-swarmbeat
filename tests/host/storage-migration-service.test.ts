@@ -32,6 +32,7 @@ import {
   StorageMigrationService,
   type BoardFormatConverter,
 } from '@host/persistence'
+import { saveV1Fixture } from './storage-migration-fixture.ts'
 
 const dirs: string[] = []
 const contexts: Context[] = []
@@ -203,12 +204,8 @@ function seedV1Swarm(
     dsh_session_id: `${swarmId}-alpha`,
     status: 'waiting',
   })
-  board.close()
-  if (options.finished) {
-    const reopen = new Board({ dir, swarmId, workspaceRoot: ws })
-    reopen.setFinished(true)
-    reopen.close()
-  }
+  if (options.finished) board.setFinished(true)
+  saveV1Fixture(board)
 }
 
 afterEach(async () => {
@@ -447,19 +444,6 @@ describe('Common Cordis StorageMigrationService and end-to-end host storage isol
       list: () => allRoots,
     })
 
-    await ctx.plugin(hostPlugin.HostIoService)
-    await ctx.plugin(StorageMigrationService)
-    ctx.agySwarmMigration!.registerBoardFormatConverter(createV1ToV2Converter())
-    ctx.agySwarmMigration!.setBoardCompatibleVersions([2])
-
-    const origPlugin = ctx.plugin.bind(ctx)
-    vi.spyOn(ctx, 'plugin').mockImplementation(((plugin: unknown, ...rest: unknown[]) => {
-      if (plugin === hostPlugin.HostIoService || plugin === StorageMigrationService) {
-        return Promise.resolve() as unknown as ReturnType<typeof origPlugin>
-      }
-      return origPlugin(plugin as never, ...(rest as [never]))
-    }) as typeof ctx.plugin)
-
     await ctx.plugin(hostPlugin, { enabled: true, dataDir })
     await new Promise((r) => setTimeout(r, 40))
 
@@ -467,7 +451,7 @@ describe('Common Cordis StorageMigrationService and end-to-end host storage isol
     const unfinishedRt = JSON.parse(readFileSync(join(unfinishedDir, 'runtime.json'), 'utf8')) as {
       format_version: number
     }
-    expect(unfinishedRt.format_version).toBe(2)
+    expect(unfinishedRt).toMatchObject({ format_version: 3, legacy_through_seq: 0 })
     expect(existsSync(join(unfinishedDir, BOARD_MIGRATION_DIR))).toBe(true)
 
     expect(ctx.agySwarm.getSwarm('root-finished')).toBeNull()

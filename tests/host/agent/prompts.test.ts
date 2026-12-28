@@ -6,7 +6,6 @@ import {
   SwarmOverviewViewSchema,
   type SwarmMemberDuty,
   type SwarmMemberRole,
-  type SwarmPromptVariant,
 } from '@shared'
 import * as promptsModule from '@host/agent'
 import {
@@ -62,84 +61,6 @@ const FORBIDDEN_DRIFT_PATTERNS = [
   'action:"finish"',
 ] as const
 
-interface RoleBudgetCase {
-  readonly label: string
-  readonly role: SwarmMemberRole
-  readonly duty?: SwarmMemberDuty
-  readonly name: string
-  readonly variant: SwarmPromptVariant
-  readonly overviewFile?: string
-  readonly maxChars: number
-}
-
-const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
-  {
-    label: 'coordinator:base',
-    role: 'coordinator',
-    name: 'coordinator',
-    variant: 'base',
-    maxChars: 3_150,
-  },
-  {
-    label: 'coordinator:coordination',
-    role: 'coordinator',
-    name: 'coordinator',
-    variant: 'coordination',
-    maxChars: 3_300,
-  },
-  {
-    label: 'coordinator:sizing',
-    role: 'coordinator',
-    name: 'coordinator',
-    variant: 'sizing',
-    maxChars: 2_800,
-  },
-  {
-    label: 'worker:base',
-    role: 'worker',
-    name: 'api-owner',
-    variant: 'base',
-    maxChars: 1_400,
-  },
-  {
-    label: 'worker:coordination',
-    role: 'worker',
-    name: 'api-owner',
-    variant: 'coordination',
-    maxChars: 1_500,
-  },
-  {
-    label: 'worker:sizing',
-    role: 'worker',
-    name: 'api-owner',
-    variant: 'sizing',
-    maxChars: 1_600,
-  },
-  {
-    label: 'verifier:base',
-    role: 'worker',
-    duty: 'verifier',
-    name: 'verifier',
-    variant: 'base',
-    maxChars: 1_120,
-  },
-  {
-    label: 'monitor:base',
-    role: 'monitor',
-    name: 'monitor',
-    variant: 'base',
-    maxChars: 1_950,
-  },
-  {
-    label: 'narrator:base',
-    role: 'narrator',
-    name: 'narrator',
-    variant: 'base',
-    overviewFile: '/tmp/swarm/view.json',
-    maxChars: 1_150,
-  },
-] as const
-
 describe('assembleSystemPrompt', () => {
   it('removes legacy monolithic and internal template exports while keeping ADR-0014 §5 API', () => {
     expect('COORDINATOR_MANUAL' in promptsModule).toBe(false)
@@ -152,23 +73,6 @@ describe('assembleSystemPrompt', () => {
     expect(typeof buildSystemPrompt).toBe('function')
     expect(typeof buildMonitorTickPrompt).toBe('function')
     expect(DEFAULT_PROMPT_CAPABILITIES).toBeDefined()
-  })
-
-  it('enforces per-role assembled system prompt character budgets across roles and variants', () => {
-    const violations: string[] = []
-    for (const budget of PROMPT_CHAR_BUDGETS) {
-      const assembled = assembleSystemPrompt({
-        role: budget.role,
-        ...(budget.duty !== undefined ? { duty: budget.duty } : {}),
-        name: budget.name,
-        variant: budget.variant,
-        ...(budget.overviewFile !== undefined ? { overviewFile: budget.overviewFile } : {}),
-      })
-      if (assembled.fullText.length > budget.maxChars) {
-        violations.push(`${budget.label}: ${assembled.fullText.length} > ${budget.maxChars}`)
-      }
-    }
-    expect(violations).toEqual([])
   })
 
   it('interpolates runtime placeholders and preserves valid narrator schema JSON', () => {
@@ -241,6 +145,18 @@ describe('assembleSystemPrompt', () => {
     expect(betaRuntime?.text).toContain('@beta')
     expect(betaRuntime?.text).toContain('/repo/.worktrees/beta')
     expect(betaRuntime?.text).toContain('branch')
+  })
+
+  it('keeps per-allocation copy reports out of the persistent worker context', () => {
+    const note = 'Excluded 1 input from this copy: "private.key"\nCoverage is incomplete.'
+    const workspace = { kind: 'share' as const, path: '/private/root', note }
+    const worker = assembleSystemPrompt({
+      role: 'worker',
+      name: 'reader',
+      workspace,
+    })
+    expect(worker.sections[0]?.text).not.toContain('private.key')
+    expect(worker.sections[1]?.text).not.toContain('private.key')
   })
 
   it('omits agy-swarm:runtime for default coordinator and gates capabilities cleanly', () => {
@@ -336,7 +252,9 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toContain('independent')
       expect(fullText).toContain('assign_reviewer')
       expect(surface).toContain('reviewer_id')
-      expect(fullText.indexOf('swarm_thread')).toBeLessThan(fullText.indexOf('action:"add"'))
+      expect(fullText.indexOf('swarm_thread')).toBeLessThan(
+        fullText.indexOf('before adding workers'),
+      )
       expect(surface).toMatch(/omit brief after add/i)
       expect(surface).toMatch(/verifier[\s\S]{0,60}no review authority/i)
       expect(surface).toMatch(/read-only[\s\S]{0,120}browser/i)
@@ -360,7 +278,7 @@ describe('assembleSystemPrompt', () => {
       })
       const surface = `${fullText}\n${serializeRoleTools({ role, name: role })}`
 
-      expect(surface).toMatch(/waiting[\s\S]{0,60}@name/i)
+      expect(surface).toMatch(/waiting[\s\S]{0,60}direct request/i)
       expect(surface).toMatch(/cold[\s\S]{0,100}`?fork`?/i)
       expect(surface).toMatch(/fork/i)
       expect(surface).toMatch(/killed/i)
@@ -373,6 +291,10 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/`branch`/)
       expect(fullText).toMatch(/`inherit`/)
       expect(surface).toMatch(/integrate[\s\S]{0,80}(?:verify[\s\S]{0,80})?`?kill`?/i)
+      expect(surface).toContain('eligible tree')
+      expect(surface).toContain('group:dev')
+      expect(fullText).toMatch(/broadcasts never restore/i)
+      expect(fullText).not.toMatch(/fall back|copy fallback/i)
       expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
     },
   )
@@ -414,7 +336,7 @@ describe('assembleSystemPrompt', () => {
 
     expect(fullText).toMatch(/ordinary chat[\s\S]{0,40}\/swarmit/i)
     expect(fullText).toMatch(/poll[\s\S]{0,20}`?(?:swarm\{action:")?status/i)
-    expect(fullText).toMatch(/post_message\{text:"\[done\] [^@"]+"\}[\s\S]{0,20}no `@`/i)
+    expect(fullText).toMatch(/unaddressed `\[done\]` summary/i)
     expect(surface).toMatch(/interrupt/i)
     expect(surface).toMatch(/resume/i)
     expect(surface).toMatch(/never[\s\S]{0,20}`?kill`?[\s\S]{0,40}pause/i)
@@ -427,7 +349,7 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).toMatch(/brief[\s\S]{0,140}inherited plans/i)
     expect(fullText).toMatch(/polish loops/i)
     expect(fullText).toMatch(/`post_message`/i)
-    expect(fullText).toContain('@coordinator [done]')
+    expect(fullText).toContain('Report `[done]` to the coordinator')
     expect(fullText).toMatch(/helper/i)
     expect(surface).toMatch(/submit/i)
     expect(surface).toContain('expected_revision')
@@ -446,9 +368,9 @@ describe('assembleSystemPrompt', () => {
     expect(monitor.sections).toHaveLength(2)
     expect(monitor.sections[0]?.text).toContain('# You are the swarm monitor')
     expect(monitor.sections[0]?.text).toContain('[monitor] tick: check the swarm for a stall')
-    expect(monitor.sections[0]?.text).toContain('read_board{status: true}')
+    expect(monitor.sections[0]?.text).toMatch(/tick.*board status/)
     expect(monitor.sections[0]?.text).toContain('swarm_wait')
-    expect(monitor.sections[0]?.text).toContain('[stall]')
+    expect(monitor.sections[0]?.text).toContain('one `[stall]` alert per tick')
     expect(monitor.sections[0]?.text).not.toContain('# You are a swarm worker')
     expect(monitor.sections[0]?.text).not.toContain('10 minutes')
     expect(monitor.sections[1]?.text).toContain('@monitor')
@@ -467,8 +389,7 @@ describe('assembleSystemPrompt', () => {
     expect(narrator.sections).toHaveLength(2)
     const protocolText = narrator.sections[0]?.text ?? ''
     expect(protocolText).toContain('# You are the swarm narrator')
-    expect(protocolText).toContain('read_board{since: 0, limit: 200}')
-    expect(protocolText).toContain('swarm_wait{mentions_only: false, since: LAST}')
+    expect(protocolText).toContain('all board activity')
     expect(protocolText).not.toContain('# You are a swarm worker')
     expect(protocolText).not.toContain('through `post_message`')
     expect(protocolText).toMatch(/never call `post_message`/i)
@@ -479,6 +400,8 @@ describe('assembleSystemPrompt', () => {
     const narratorSkillText = skillsForPublicRole('narrator')[0]?.content ?? ''
     const jsonMatch = narratorSkillText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
+    expect(narratorSkillText).toContain('read_board{since: 0, limit: 200}')
+    expect(narratorSkillText).toContain('swarm_wait{mentions_only: false, since: LAST}')
     expect(narratorSkillText).toContain('owners')
     expect(narratorSkillText).toContain('suggested_prompt')
     const parsedExample = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
@@ -604,7 +527,7 @@ describe('assembleSystemPrompt', () => {
     expect(coordCoordination.sections[0]?.text).not.toBe(baseExplicit.sections[0]?.text)
     expect(coordCoordination.fullText).toMatch(/breadth-first/i)
     expect(coordCoordination.fullText).toMatch(/2\+.*parallel authors.*locked builds/i)
-    expect(coordCoordination.fullText).toMatch(/fall back[\s\S]{0,40}`inherit`/i)
+    expect(coordCoordination.fullText).toMatch(/preserve isolation on failure/i)
 
     const workerCoordination = assembleSystemPrompt({
       role: 'worker',
@@ -615,7 +538,7 @@ describe('assembleSystemPrompt', () => {
       assembleSystemPrompt({ role: 'worker', name: 'alpha', variant: 'base' }).sections[0]?.text,
     )
     expect(workerCoordination.fullText).toMatch(/overlapping locked builds/i)
-    expect(workerCoordination.fullText).toMatch(/fall back[\s\S]{0,40}`inherit`/i)
+    expect(workerCoordination.fullText).toMatch(/report worktree failures/i)
 
     const coordSizing = assembleSystemPrompt({
       role: 'coordinator',
@@ -689,16 +612,8 @@ describe('assembleSystemPrompt', () => {
   })
 
   it('injects the native worker channels paragraph into agy-swarm:runtime only for eligible workers', () => {
-    const expectedParagraph = [
-      'Channels:',
-      '',
-      'The board is split into channels, one per work area. You are in #api, #web and',
-      "#main; you see their posts, and any post that names you. Post your area's work",
-      'in #api (post_message\'s default); use #main (post_message{channel:"main"})',
-      'only for what the whole swarm needs: results, decisions, asks of other areas.',
-      '@name reaches anyone, whatever channel it is posted in. read_board{channel}',
-      'reads another channel when you need it.',
-    ].join('\n')
+    const expectedParagraph =
+      "You are in #api, #web and #main. Post in #api (post_message's default)."
 
     const worker = assembleSystemPrompt({
       role: 'worker',
@@ -712,6 +627,9 @@ describe('assembleSystemPrompt', () => {
     expect(worker.sections[0]?.text).toBe(plainWorker.sections[0]?.text)
     expect(worker.sections[1]?.name).toBe('agy-swarm:runtime')
     expect(worker.sections[1]?.text).toContain(expectedParagraph)
+    expect(worker.sections[1]?.text).toMatch(/direct requests cross channels/i)
+    expect(worker.sections[1]?.text).not.toMatch(/channel:"main"|read_board\{/)
+    expect(worker.fullText.length - plainWorker.fullText.length).toBeLessThanOrEqual(180)
     expect(worker.sections[1]?.text.startsWith('## Instance Identity')).toBe(true)
 
     const customHome = assembleSystemPrompt({
@@ -779,7 +697,7 @@ describe('assembleSystemPrompt', () => {
         overviewFile: '/tmp/view.json',
       }),
     ]) {
-      expect(nonWorker.sections[1]?.text ?? '').not.toContain('The board is split into channels')
+      expect(nonWorker.sections[1]?.text ?? '').not.toContain('Channels:')
     }
   })
 

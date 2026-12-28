@@ -1,5 +1,5 @@
 import { SWARM_MEMBER_PHASES } from './constants.ts'
-import { getRoleCapabilities } from './roles.ts'
+import { getRoleCapabilities, isNarratorMember } from './roles.ts'
 import type {
   ForkSourceState,
   MemberManualPause,
@@ -318,6 +318,14 @@ export function isMemberWakeBlocked(member: SwarmMemberRecord, boardFinished: bo
   return boardFinished && !getRoleCapabilities(member).wakeableAfterFinish
 }
 
+export function listensToBoardActivity(member: SwarmMemberRecord): boolean {
+  if (deriveMemberState(member) === 'stopped') return false
+  return (
+    member.wake_mode === 'anything' ||
+    (isNarratorMember(member) && (member.wake_mode === 'working' || member.paused))
+  )
+}
+
 export type MemberPostWakeDecision =
   | { readonly action: 'ignore' }
   | { readonly action: 'self_read'; readonly seq: number }
@@ -348,7 +356,7 @@ export function evaluateMemberPostWake(
     return { action: 'self_read', seq: Math.max(member.last_read_seq, post.seq) }
   }
   if (member.paused) {
-    if (checks.concernsMember(false) && post.seq > member.wait_since) {
+    if (checks.concernsMember(!listensToBoardActivity(member)) && post.seq > member.wait_since) {
       return { action: 'schedule_wake', reason: 'board_moved', triggerSeq: post.seq }
     }
     return { action: 'ignore' }
@@ -356,7 +364,7 @@ export function evaluateMemberPostWake(
   if (member.wake_mode === 'working') {
     return { action: 'ignore' }
   }
-  const mentionsOnly = member.wake_mode !== 'anything'
+  const mentionsOnly = !listensToBoardActivity(member)
   if (!checks.concernsMember(mentionsOnly)) {
     return { action: 'ignore' }
   }

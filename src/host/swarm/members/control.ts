@@ -169,16 +169,16 @@ export class MemberControl {
       return this.#report(pending, name)
     }
     const task = brief ?? pause.brief
-    const updates = collectPendingMentions(this.wake, member)
-    const text = [
-      '[board] Explicitly resumed by the coordinator.',
-      task || 'Continue the interrupted assignment.',
-      updates?.text,
-    ]
-      .filter(Boolean)
-      .join('\n')
     this.board.transitionMember(name, { type: 'release_hold' })
     try {
+      const updates = collectPendingMentions(this.wake, member)
+      const text = [
+        '[board] Explicitly resumed by the coordinator.',
+        task || 'Continue the interrupted assignment.',
+        updates?.text,
+      ]
+        .filter(Boolean)
+        .join('\n')
       await this.adapter.deliverTurn(member, {
         kind: 'wake',
         reason: 'manual_resume',

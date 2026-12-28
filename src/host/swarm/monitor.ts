@@ -1,6 +1,6 @@
 import type { Board } from '@host/board'
 import { errorMessage } from '@host/platform'
-import { deriveMemberState, type SwarmMemberRecord } from '@shared'
+import { deriveMemberState, isMemberWakeBlocked, type SwarmMemberRecord } from '@shared'
 import { buildMonitorTickPrompt } from '@host/agent'
 import type { WakeLogger } from '@host/wake'
 import type { SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
@@ -18,8 +18,7 @@ export interface MonitorTimerRegistryDeps {
 
 function isMonitorStoppedOrBusy(member: SwarmMemberRecord): boolean {
   return (
-    member.killed ||
-    member.retired === true ||
+    isMemberWakeBlocked(member, false) ||
     member.paused ||
     member.phase === 'failed' ||
     deriveMemberState(member) === 'working'
@@ -86,16 +85,40 @@ export class MonitorTimerRegistry {
     const d = this.#deps
     const token = Symbol('monitor-tick')
     this.#ticks.set(lower, token)
-    let transitioned = false
-    const genValid = () => d.getGeneration === undefined || d.getGeneration() === tickGen
+    const epoch = d.board.roundEpoch
+    const origin = d.adapter.memberTurn?.(before)
+    let woken: SwarmMemberRecord | undefined
+    const genValid = () =>
+      this.#ticks.get(lower) === token &&
+      (d.getGeneration === undefined || d.getGeneration() === tickGen)
+    const ownsWake = () => {
+      if (
+        !woken ||
+        d.isClosed() ||
+        d.board.finished ||
+        d.board.roundEpoch !== epoch ||
+        d.board.member(lower) !== woken ||
+        isMemberWakeBlocked(woken, d.board.finished) ||
+        woken.paused ||
+        deriveMemberState(woken) !== 'working' ||
+        woken.dsh_session_id !== before.dsh_session_id ||
+        woken.conversation_id !== before.conversation_id
+      )
+        return false
+      const turn = d.adapter.memberTurn?.(woken)
+      const activeTick = this.#ticks.get(lower)
+      return (
+        (activeTick === undefined || activeTick === token) &&
+        (origin == null || turn == null || origin === turn)
+      )
+    }
     try {
       if (!this.#canRun() || !genValid()) return
       const latest = d.board.member(lower)
       if (latest === null || isMonitorStoppedOrBusy(latest)) return
-      const woken = d.board.transitionMember(lower, { type: 'wake' })
-      transitioned = true
+      woken = d.board.transitionMember(lower, { type: 'wake' })
       if (!this.#canRun() || !genValid()) {
-        this.#rollbackWake(lower, before)
+        if (ownsWake()) this.#rollbackWake(lower, before)
         return
       }
       const delivery: SwarmTurnDelivery = {
@@ -106,10 +129,16 @@ export class MonitorTimerRegistry {
         triggerSeq: null,
         seqs: [],
       }
-      await d.adapter.deliverTurn(woken, delivery)
+      await d.adapter.deliverTurn(woken, delivery, () => {
+        if (!ownsWake()) return null
+        if (this.#canRun() && genValid() && isSwarmStalledForMonitor(d.board.allMembers()))
+          return delivery
+        this.#rollbackWake(lower, before)
+        return null
+      })
     } catch (error: unknown) {
       d.logger.error(`monitor ${lower} tick failed: ${errorMessage(error)}`)
-      if (transitioned && !d.isClosed() && !d.board.finished) this.#rollbackWake(lower, before)
+      if (ownsWake()) this.#rollbackWake(lower, before)
     } finally {
       if (this.#ticks.get(lower) === token) this.#ticks.delete(lower)
     }
@@ -118,17 +147,6 @@ export class MonitorTimerRegistry {
   #rollbackWake(lower: string, before: SwarmMemberRecord): void {
     const d = this.#deps
     try {
-      const latest = d.board.member(lower)
-      if (
-        latest === null ||
-        latest.killed ||
-        latest.finished ||
-        latest.paused ||
-        latest.phase === 'failed' ||
-        deriveMemberState(latest) !== 'working'
-      ) {
-        return
-      }
       if (deriveMemberState(before) === 'stopped') {
         d.board.transitionMember(lower, { type: 'stop', waitSince: before.wait_since })
       } else {

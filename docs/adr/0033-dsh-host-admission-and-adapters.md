@@ -46,3 +46,5 @@ Splitting host execution into lazy provider chunks (`lib/providers/dsh-03.js`, `
 | Packed `.tgz` archive     | ~330–345 KB  | —               | `MAX_TARBALL_BYTES = 348_000` B | —                     | Covers minified JS, bundled `.d.ts`, `lib/prompts.br`, locales, docs, and lazy providers with zero `.map` files. |
 
 All [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md) structural invariants remain unchanged: zero `.map` files in the archive, `minify: true`, deterministic CSS Module order (`tokens` → `primitives` → lexicographical), and tree-shaken `lib/commands.js`.
+
+[ADR-0037](0037-private-workspace-ownership.md) amends the host entry and archive limits for explicit delivery and workspace safeguards. The provider, client and auxiliary bundle limits remain in force.

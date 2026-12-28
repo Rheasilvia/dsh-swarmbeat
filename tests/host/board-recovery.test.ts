@@ -42,7 +42,7 @@ describe('Ticket 01 metadata corruption protection', () => {
   it('preserves truncated members.json byte-for-byte and refuses to revive killed alpha', async () => {
     const dir = makeTempDir()
     const board = seedFixtureBoard(dir)
-    await board.append({ agent: 'coordinator', text: '@alpha draft' })
+    await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha draft' })
     board.transitionMember('alpha', { type: 'kill' })
     expect(board.member('alpha')?.killed).toBe(true)
     board.close()
@@ -61,7 +61,7 @@ describe('Ticket 01 metadata corruption protection', () => {
   it('preserves truncated runtime.json byte-for-byte and refuses to reopen finished board', async () => {
     const dir = makeTempDir()
     const board = seedFixtureBoard(dir)
-    await board.append({ agent: 'coordinator', text: '[done] checked' })
+    await board.append({ agent: 'coordinator', to: [], text: '[done] checked' })
     board.setFinished(true)
     board.close()
 
@@ -114,7 +114,7 @@ describe('Ticket 01 metadata corruption protection', () => {
 
     const brokenDir = makeTempDir()
     const board = seedFixtureBoard(brokenDir)
-    await board.append({ agent: 'coordinator', text: 'hello' })
+    await board.append({ agent: 'coordinator', to: [], text: 'hello' })
     board.close()
     rmSync(join(brokenDir, 'members.json'))
 
@@ -218,7 +218,7 @@ describe('Ticket 01 metadata corruption protection', () => {
     })
     board.tasks.createThread('coordinator', { id: 'th', title: 'Main' })
     board.tasks.createTask('coordinator', { id: 't1', thread_id: 'th', title: 'Check' })
-    await board.append({ agent: 'coordinator', text: '[done] closed' })
+    await board.append({ agent: 'coordinator', to: [], text: '[done] closed' })
     board.setFinished(true)
     board.close()
 
@@ -261,7 +261,7 @@ describe('Ticket 01 metadata corruption protection', () => {
       owner: 'author',
       review_policy: 'independent',
     })
-    const post = await board.append({ agent: 'coordinator', text: 'evidence post' })
+    const post = await board.append({ agent: 'coordinator', to: [], text: 'evidence post' })
     const sub = board.tasks.recordSubmission('author', {
       task_id: 't1',
       seq: post.seq,

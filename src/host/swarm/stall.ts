@@ -4,9 +4,8 @@ import {
   deriveMemberState,
   isAuxiliaryMember,
   isCoordinatorMember,
+  activeMonitorExecutor,
   isMonitorMember,
-  matchGroupMembers,
-  parseMentions,
   SWARM_MONITOR_MODES,
   type SwarmMemberRecord,
   type SwarmMonitorMode,
@@ -40,12 +39,7 @@ export function resolveEffectiveMonitorMode(board: Board): SwarmMonitorMode {
 }
 
 export function resolveActiveMonitorExecutor(board: Board): SwarmMemberRecord | null {
-  return (
-    board
-      .allMembers()
-      .filter((m) => !m.killed && m.retired !== true && isMonitorMember(m))
-      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
-  )
+  return activeMonitorExecutor(board.allMembers())
 }
 
 function hasUnfinishedWork(board: Board): boolean {
@@ -201,15 +195,7 @@ export class StallController {
     this.#deps.board.setStallAlert(null)
   }
 
-  canMonitorPostStall(actor: SwarmMemberRecord): boolean {
-    if (!isMonitorMember(actor)) return true
-    if (this.#deps.isClosed() || this.#deps.board.finished) return false
-    if (this.effectiveMode() !== 'active') return false
-    const executor = resolveActiveMonitorExecutor(this.#deps.board)
-    return executor !== null && executor.name === actor.name
-  }
-
-  assertMonitorCanPost(actor: SwarmMemberRecord, text: string): void {
+  assertMonitorCanPost(actor: SwarmMemberRecord, text: string, to: readonly string[]): void {
     if (!isMonitorMember(actor)) return
     if (this.#deps.isClosed() || this.#deps.board.finished) {
       throw new Error('monitor cannot post on a closed or finished swarm')
@@ -223,34 +209,15 @@ export class StallController {
       throw new Error('only the single active monitor executor can post')
     }
     const board = this.#deps.board
-    const parsed = parseMentions(text, {
-      roster: board.memberNames(),
-      channels: board.listChannels().map((ch) => ch.name),
-      acceptUnknownChannels: true,
-    })
-    if (parsed.all) {
+    if (to.includes('@all'))
       throw new Error('monitor cannot broadcast @all; address one actionable member')
-    }
-    if (parsed.channels.length > 0) {
+    if (to.some((t) => t.startsWith('@#')))
       throw new Error('monitor cannot broadcast to channels; address one actionable member')
-    }
-    const targets = new Set<string>()
-    for (const rawName of parsed.names) {
-      const lower = rawName.toLowerCase()
-      if (board.member(lower) !== null) {
-        targets.add(lower)
-      } else {
-        for (const matched of matchGroupMembers(lower, board.memberNames())) {
-          targets.add(matched.toLowerCase())
-        }
-      }
-    }
-    targets.delete(actor.name.toLowerCase())
-    if (targets.size !== 1) {
+    if (to.length !== 1 || !to[0]?.startsWith('@'))
       throw new Error('monitor must address exactly one actionable member')
-    }
-    const [onlyTarget] = [...targets]
-    const targetMember = onlyTarget !== undefined ? board.member(onlyTarget) : null
+    const name = to[0].slice(1)
+    if (name === actor.name) throw new Error('monitor must address exactly one actionable member')
+    const targetMember = board.member(name)
     if (
       targetMember === null ||
       targetMember.killed ||
@@ -264,7 +231,7 @@ export class StallController {
       const parsedSeq = Number(match[1])
       if (Number.isSafeInteger(parsedSeq) && parsedSeq > 0) citedSeqs.push(parsedSeq)
     }
-    if (board.posts().length > 0 && citedSeqs.length === 0) {
+    if (citedSeqs.length === 0) {
       throw new Error('monitor report must cite at least one existing #seq')
     }
     for (const seq of citedSeqs) {

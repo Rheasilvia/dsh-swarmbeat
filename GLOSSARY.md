@@ -20,7 +20,10 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Board** — The swarm's shared, append-only log of **Briefs**, progress reports, questions, answers, and **Control Records**. Sequence numbers increase with each entry.
 - **Board Format** — The representation of a swarm's durable **Board**, **Roster**, and related records. Its version is independent of the **DSH Host** release.
 - **Board Migration** — A change to the stored **Board Format** that preserves the swarm's identity, history, and progress.
-- **Message** — An ordinary communication posted to the **Board**. It may identify a channel and mention members.
+- **Message** — A **Board** post with text and an explicit recipient list. Text may quote any name without addressing that member.
+- **Recipient selector** — A value in `to` naming an exact member, a numbered group, a channel or the swarm. An empty list publishes to the **Board** alone.
+- **Delivery route** — The recorded selectors, resolved targets and recovery decisions at commit. A later roster change cannot add recipients to an old post.
+- **Current collaborator** — A direct parent or child added this round, or the owner and reviewer on a current open assignment. **Reopen** begins a new round. **Restart Recovery** preserves the round.
 - **Home Channel** — A member's default destination channel when posting without naming one: its first active subscribed channel, or `main` when none is active.
 - **Control Record** — A **Board** entry that creates or archives a channel or changes subscriptions. It neither increases unread counts nor triggers a **Wakeup Signal**.
 - **Head** — The highest sequence number assigned on the **Board**. It provides a reference for cursor lag and unread ranges.
@@ -29,23 +32,32 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 ## Scheduling and lifecycle
 
-- **Park** — Enter an idle wait after checking for unread mentions. A parked member consumes no model tokens until a **Wakeup Signal** arrives.
-- **Park Guard** — The check that prevents a member from parking or ending a **Turn** with an unread mention that still requires attention.
+- **Park** — Enter an idle wait after checking for unread requests. A parked member consumes no model tokens until a **Wakeup Signal** arrives.
+- **Park Guard** — The check that prevents a member from parking or ending a **Turn** with an unread delivery that still requires attention.
 - **Deferred Park** — Postponing a **Coordinator**'s explicit wait on a user-initiated **Turn** that has produced no visible reply so the **Coordinator** answers the user before parking at turn end.
 - **Wait cursor** (`wait_since`) — The **Board** sequence number at which a member begins waiting for new **Wakeup Signals**.
-- **Wakeup Signal** — An event that resumes a parked member, such as a matching `@name`, `@all`, or `@#channel` mention.
+- **Wakeup Signal** — An event that resumes a parked member, such as an unread addressed message or a visible update covered by a subscription to all activity.
 - **Missed-Doorbell Diagnostic** — An explanation of why a message did not wake a parked member, for example when its sequence number precedes the **Wait cursor**.
 - **Missed Wakeup** — A failure to deliver a qualifying **Wakeup Signal** because of event ordering or cursor handling.
 - **Nudge** — A reminder to a member who has fallen behind on the **Board**. The last reminder sequence prevents repeated reminders for the same backlog.
 - **All-Waiting Stall** — A state in which unfinished work cannot progress without intervention because all members responsible for it are waiting.
-- **Kill** — Permanently end a member's participation, release its isolated workspace, reserve its name against reuse, and block external session resume outside SwarmBeat.
-- **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
+- **Kill** — Permanently end a member's participation, reserve its name and block external session resume. Release of a private root is a separate safety decision.
+- **Revive** — Restore a stopped member through an eligible direct coordinator request, single-target request from a **Current collaborator** or authorized monitor alert. Manual pauses, retirement and kill prevent recovery.
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
-- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
+- **Finished** — The state entered when the **Coordinator** posts an unaddressed `[done]` with `to:[]`. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
 - **Post-Finish Isolation** — The boundary enforced while a swarm is **Finished** (and permanently for **Killed** members) that blocks external DSH subagent resume via `agent/created`, freezes non-`narrator` lifecycle hooks and mutating tools until **Reopen**, preserves the **Narrator**'s read-only settle window, and projects stale non-auxiliary members as `stopped` without rewriting disk history.
 - **Settled Swarm** — A **Finished** swarm whose post-finish **Narrator** settlement has also ended with no working members, so live board updates pause until **Reopen**.
 - **Restart Recovery** — Restoring an unfinished swarm in its original root session after the **DSH Host** restarts. The swarm keeps its **Board**, progress, and manual pauses.
 - **Reopen** — Starting another round of a **Finished** swarm in the same root session through an explicit **Swarm activation command**. The **Board** continues its sequence with a `[reopened]` separator.
+
+## Workspaces
+
+- **Inherited workspace** (`inherit`) — The original directory with the host's existing permissions.
+- **Private root** — An isolated directory identified independently of the member name and path. Each root of a **Fork** has its own identity.
+- **Share** (`share`) — A private copy of selected current files. Fresh copies require relative `paths`. Existing private copies keep their original contents and identity.
+- **Branch** (`branch`) — A Git worktree. If Git cannot create it, the operation fails without a change of isolation mode.
+- **Baseline** — A record of file types, contents and modes used to identify outstanding private changes, including deletions. A **Fork** carries forward unmerged changes.
+- **Workspace handoff** — Verification that each change from the baseline reached the destination. Unknown or conflicting state keeps the **Private root** available for review.
 
 ## Context handoff
 
@@ -99,11 +111,11 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Stage Browser** — The searchable, filterable, directory-grouped navigation panel inside **Swarm Stage** for browsing large **Stage Artifact** collections without crowding the tab strip.
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
 - **Command Pill** — A badge on a recognized swarm command that opens the corresponding **Board** for viewing. Following a historical badge never triggers **Reopen**.
-- **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
+- **Graph Replay** — A view of the communication graph at successive **Board** entries, using recorded recipients, broadcasts and board-only posts.
 - **Mentions View** — The default mode inside the Graph tab that renders **Graph Replay** as a radial directed topology centered on the **Coordinator**, grouping peers into workstream or channel sectors with draggable pills, outward-bowed peer edges, and hover- or activity-triggered count badges.
 - **Hive View** — An alternate mode inside the Graph tab, sharing the **Graph Replay** transport bar with **Mentions View**, that renders a flat-top hexagonal honeycomb with the **Coordinator** at the center and outer tiles grouped by `view.json` workstream, active non-default channel, or individual **Worker**.
 - **Role Avatar** — The compact identity icon pairing SwarmBeat's tilted bee mark with a unified bottom-right circular role badge (`coordinator`, `worker`, `verifier`, `monitor`, or `narrator`), accompanied inline by a deterministic member-name color bar across the **Board**, **Members**, **Graph**, and **Overview** views.
-- **Wake Coalescing** — Grouping closely spaced mentions into one delivery to the **Coordinator** while preserving all unread messages.
+- **Wake Coalescing** — Grouping closely spaced requests into one delivery to the **Coordinator** while preserving all unread messages.
 - **Silent Checkpoint** — A historical **Worker** progress report marked `[checkpoint]` without `@coordinator`. Current prompts omit routine `[checkpoint]` status posts, while board views continue recognizing historical `[checkpoint]` entries.
 - **Board Sync Store** — Per-client, in-memory state for board snapshots, messages, overviews, and tab requests across swarms. The host owns the durable records.
 - **UI Preferences Store** — Per-client storage for versioned display preferences such as replay controls, selected tabs, and collapsed views. **Board** and **Roster** data stay outside this store.

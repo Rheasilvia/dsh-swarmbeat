@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { Board } from '@host/board'
-import { canonicalizePath, inspectWorkspaceFile, isPathWithin } from '@host/platform'
+import { stageWorkspaceOrigin, type Board } from '@host/board'
+import { inspectWorkspaceFile, isPathWithin } from '@host/platform'
 import type { WakeLogger } from '@host/wake'
 import {
   createStageArtifactDedupeKey,
@@ -17,7 +17,7 @@ import {
   type SwarmMemberRecord,
   type WorkspaceDescriptor,
 } from '@shared'
-import { memberWorkspaceIdOf, tryLstat, tryStat } from './action.ts'
+import { tryLstat, tryStat } from './action.ts'
 import {
   createWatchedWorkspaceEntry,
   directoryDepthOf,
@@ -144,11 +144,12 @@ export class StageWorkspaceWatcher {
     const explicitKeys = new Set(
       snapshot.artifacts
         .filter((a) => a.kind !== 'localhost' && isExplicitStageArtifact(a))
-        .map((a) => `${memberWorkspaceIdOf(a.member, a.workspaceMode)}\0${a.target}`),
+        .map((a) => a.dedupeKey),
     )
     for (const entry of this.#entries.values()) {
       for (const target of [...entry.explicit]) {
-        if (!explicitKeys.has(`${entry.workspaceId}\0${target}`)) entry.explicit.delete(target)
+        if (!explicitKeys.has(createStageArtifactDedupeKey(entry.workspaceId, target)))
+          entry.explicit.delete(target)
       }
     }
     const changedArtifacts: StageArtifactView[] = []
@@ -162,7 +163,7 @@ export class StageWorkspaceWatcher {
 
     for (const artifact of changedArtifacts) {
       if (artifact.kind === 'localhost' || artifact.workspaceReleased) continue
-      const targetWorkspaceId = memberWorkspaceIdOf(artifact.member, artifact.workspaceMode)
+      const targetWorkspaceId = artifact.workspaceId ?? 'inherit'
       for (const entry of this.#entries.values()) {
         if (entry.workspaceId !== targetWorkspaceId) continue
         if (isExplicitStageArtifact(artifact)) entry.explicit.add(artifact.target)
@@ -187,14 +188,9 @@ export class StageWorkspaceWatcher {
     if (rootStat === null || !rootStat.isDirectory()) return Promise.resolve()
 
     const ownerLower = memberName !== null ? memberName.toLowerCase() : null
-    const workspaceId =
-      ws.kind === 'inherit' || memberName === null
-        ? 'inherit'
-        : memberWorkspaceIdOf(memberName, ws.kind)
-    const canonicalRoot = canonicalizePath(resolve(ws.path))
-    const entryKey =
-      ws.kind === 'inherit' ? 'inherit' : `${workspaceId}:${canonicalRoot.toLowerCase()}`
-    const existing = this.#entries.get(entryKey)
+    const origin = stageWorkspaceOrigin(ws, this.#root)
+    if (origin === null) return Promise.resolve()
+    const existing = this.#entries.get(origin.workspaceId)
     if (existing !== undefined) return existing.baseP
 
     let entry!: WatchedWorkspaceEntry
@@ -204,24 +200,23 @@ export class StageWorkspaceWatcher {
       (error) => {
         if (entry === undefined || entry.closed) return
         this.#warn(`stage watcher error for ${entry.workspaceId}`, error)
-        if (this.#entries.get(entry.entryKey) === entry) this.#entries.delete(entry.entryKey)
+        if (this.#entries.get(entry.workspaceId) === entry) this.#entries.delete(entry.workspaceId)
         disposeWatchedEntry(entry)
       },
     )
     if (watcher === null) return Promise.resolve()
 
     entry = createWatchedWorkspaceEntry({
-      entryKey,
-      workspaceId,
+      ...origin,
       workspaceMode: ws.kind,
       ownerLower,
       memberName,
       path: resolve(ws.path),
       boardDir: this.#bDir,
-      explicit: seedExplicitTargets(this.#opts.board, workspaceId),
+      explicit: seedExplicitTargets(this.#opts.board, origin.workspaceId),
       watcher,
     })
-    this.#entries.set(entryKey, entry)
+    this.#entries.set(origin.workspaceId, entry)
     entry.baseP = this.#scanBase(entry)
     return entry.baseP
   }
@@ -381,6 +376,8 @@ export class StageWorkspaceWatcher {
           source: 'refresh',
           member,
           workspaceMode: entry.workspaceMode,
+          workspaceId: entry.workspaceId,
+          workspaceIdentity: entry.workspaceIdentity,
           dedupeKey: createStageArtifactDedupeKey(entry.workspaceId, relPath),
           target: relPath,
           kind,

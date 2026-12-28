@@ -146,15 +146,12 @@ function validateBriefPosts(
   homeChannel: string,
   requests: readonly PlannedMemberRequest[],
 ): SwarmAddFailure | null {
-  const cumulativeRoster: string[] = []
   for (const request of requests) {
-    cumulativeRoster.push(request.name)
     try {
       board.validatePost({
         agent: adderName,
         text: `@${request.name} ${request.brief}`,
         channel: homeChannel,
-        additionalRosterNames: cumulativeRoster,
       })
     } catch (error) {
       return invalidAdd(errorMessage(error))

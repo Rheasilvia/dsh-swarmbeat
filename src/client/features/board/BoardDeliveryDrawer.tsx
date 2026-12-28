@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useState } from 'react'
 import type { PostDeliveryDetail } from '@shared'
-import type { SwarmLocaleKey } from '@client/domain/locales'
+import { en, type SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import { useBoardState } from './BoardViewContext.tsx'
@@ -20,7 +20,8 @@ function isPostDeliveryDetail(value: unknown): value is PostDeliveryDetail {
     value !== null &&
     typeof (value as { seq?: unknown }).seq === 'number' &&
     typeof (value as { legacy?: unknown }).legacy === 'boolean' &&
-    Array.isArray((value as { recipients?: unknown }).recipients)
+    Array.isArray((value as { recipients?: unknown }).recipients) &&
+    Array.isArray((value as { unresolved?: unknown }).unresolved)
   )
 }
 
@@ -59,8 +60,15 @@ export function BoardDeliveryDrawer({ swarmId, seq, t, fetchImpl }: BoardDeliver
     return <div className={css['deliveryDrawer']}>{t('board.delivery.error')}</div>
   }
   const { detail } = state
+  const explain = (reason: string) => {
+    const key = `board.delivery.reason.${reason}` as SwarmLocaleKey
+    return Object.hasOwn(en, key) ? t(key) : reason
+  }
   if (detail.legacy) {
     return <div className={css['deliveryDrawer']}>{t('board.delivery.legacy')}</div>
+  }
+  if (!detail.recipients.length && !detail.unresolved.length) {
+    return <div className={css['deliveryDrawer']}>{t('board.delivery.empty')}</div>
   }
   return (
     <div className={cx(primitives['col'], css['deliveryDrawer'])}>
@@ -83,7 +91,9 @@ export function BoardDeliveryDrawer({ swarmId, seq, t, fetchImpl }: BoardDeliver
           <span className={cx(primitives['pill'], css['deliveryBadge'])}>
             {t(`board.delivery.read.${entry.read_status}` as SwarmLocaleKey)}
           </span>
-          {entry.reason ? <span className={css['deliveryReason']}>{entry.reason}</span> : null}
+          {entry.reason ? (
+            <span className={css['deliveryReason']}>{explain(entry.reason)}</span>
+          ) : null}
         </div>
       ))}
     </div>

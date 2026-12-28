@@ -7,6 +7,12 @@ description: Verify a packed SwarmBeat candidate in isolated DSH Web and Electro
 
 Use a trusted prebuilt local archive, its build revision, an absolute path to a pinned DSH executable, and Chrome or Chromium. Start with DSH 0.3.0-rc.1. Run from the plugin repository using the Node and pnpm versions in `package.json`. Keep one archive across all comparisons. Browser results cover Web only. Desktop requires its own application and profile.
 
+## Check package isolation
+
+Keep temporary profiles and unpacked Desktop applications in their own Node package scopes. A launch inside the checkout can resolve the package name to the working tree on first enable, even if the installed files match the archive. For a packaged application under the checkout, check the actual entry path or repeat with the generated checkout entry unavailable. The plugin must load from the installed profile and use the host SDK.
+
+Verify the blocked native message returns `/swarmit` guidance both live and after restart. A generic unavailable error fails the check. Wait for the composer to become idle after the last reply before quitting Desktop.
+
 ## Run Web
 
 Set `CLI`, `ARCHIVE`, and `REVISION` to the inputs above. The runner uses the installed Chrome channel by default. Set `CHROME_BIN` to override the executable. On Windows pass the CLI’s `@deepseek-ai/dsh/lib/bin.js` file to launch it through Node. The CLI calls pnpm and may need package registry access. Never pass a personal profile, model key, session, task, or real workspace.

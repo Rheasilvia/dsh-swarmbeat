@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SWARM_PROMPT_VARIANTS } from '@shared'
-import { assembleSystemPrompt } from '@host/agent'
+import { assembleSystemPrompt, skillsForPublicRole } from '@host/agent'
 import { buildSwarmToolsForMember } from '@host'
 import type { SwarmOrchestrator } from '@host/swarm'
 
@@ -13,6 +13,44 @@ const PUBLIC_IDENTITIES = [
   { publicRole: 'monitor', role: 'monitor', name: 'team-watch' },
   { publicRole: 'narrator', role: 'narrator', name: 'progress-reporter' },
 ] as const
+
+const CONTEXT_LIMITS = {
+  coordinator: {
+    base: [2261, 2261, 4128],
+    coordination: [2403, 2403, 4270],
+    sizing: [1990, 1990, 3857],
+    tools: 7943,
+    withCatalog: 8233,
+  },
+  worker: {
+    base: [890, 1004, 2182],
+    coordination: [920, 1034, 2212],
+    sizing: [1022, 1136, 2314],
+    tools: 5786,
+    withCatalog: 6041,
+  },
+  verifier: {
+    base: [697, 816, 816],
+    coordination: [697, 816, 816],
+    sizing: [697, 816, 816],
+    tools: 4034,
+    withCatalog: 4189,
+  },
+  monitor: {
+    base: [1064, 1180, 1180],
+    coordination: [1064, 1180, 1180],
+    sizing: [1064, 1180, 1180],
+    tools: 2796,
+    withCatalog: 2920,
+  },
+  narrator: {
+    base: [385, 763, 3530],
+    coordination: [385, 763, 3530],
+    sizing: [385, 763, 3530],
+    tools: 2591,
+    withCatalog: 2785,
+  },
+} as const
 
 describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
   it('assembles all 15 public-identity x variant combinations with stable prefix and role isolation', () => {
@@ -44,23 +82,57 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
         expect(first.fullText, `${key} unresolved placeholder`).not.toMatch(/\{\{[^}]+\}\}/)
 
         const protocol = first.sections[0]?.text
+        const context = {
+          ...identity,
+          variant,
+          workspace: { kind: 'inherit' as const, path: '/tmp/ws' },
+          ...(identity.publicRole === 'narrator' ? { overviewFile: '/tmp/ws-a/view.json' } : {}),
+        }
+        const eager = assembleSystemPrompt(context)
+        const fallback = assembleSystemPrompt({ ...context, capabilities: { skills: false } })
+        const limits = CONTEXT_LIMITS[identity.publicRole]
+        const [protocolCeiling, systemCeiling, fallbackCeiling] = limits[variant]
+        expect(eager.sections[0]?.text.length, key + ' static').toBeLessThanOrEqual(protocolCeiling)
+        for (const prompt of [eager, first, second]) {
+          expect(prompt.fullText, key).not.toMatch(
+            /\b(?:swarm(?:_\w+)?|read_board|post_message|stage_artifact|skill)\s*\{/i,
+          )
+        }
+        expect(eager.fullText.length, key + ' system').toBeLessThanOrEqual(systemCeiling)
+        expect(fallback.fullText.length, key + ' without skill lookup').toBeLessThanOrEqual(
+          fallbackCeiling,
+        )
+        for (const prompt of [first, second, fallback]) {
+          expect(prompt.fullText, key).not.toMatch(
+            /\b(?:to|paths)\s*:\s*\[|group:dev|requires `to`/,
+          )
+        }
         const toolsMap = buildSwarmToolsForMember(NOOP_EXEC, identity.name, {
           role: identity.role,
           ...('duty' in identity ? { duty: identity.duty } : {}),
           channels: true,
         })
-        const toolsText = JSON.stringify(
-          Object.entries(toolsMap)
-            .filter(
-              ([k, t]) =>
-                t !== undefined && !(identity.publicRole === 'narrator' && k === 'post_message'),
-            )
-            .map(([, t]) => ({
-              name: t!.name,
-              description: t!.description,
-              parameters: t!.parameters,
-            })),
+        const definitions = Object.entries(toolsMap)
+          .filter(
+            ([k, t]) =>
+              t !== undefined && !(identity.publicRole === 'narrator' && k === 'post_message'),
+          )
+          .map(([, t]) => ({
+            name: t!.name,
+            description: t!.description,
+            parameters: t!.parameters,
+          }))
+        const toolsText = JSON.stringify(definitions)
+        const wrapped = JSON.stringify(
+          definitions.map((tool) => ({ type: 'function', function: tool })),
         )
+        const catalog = skillsForPublicRole(identity.publicRole)
+          .map((s) => `- \`${s.name}\`: ${s.description}`)
+          .join('\n')
+        expect(wrapped.length + catalog.length, key + ' tools with catalog').toBeLessThanOrEqual(
+          limits.withCatalog,
+        )
+        expect(toolsText.length, key + ' schemas').toBeLessThanOrEqual(limits.tools)
         const surface = `${protocol}\n${toolsText}`
         if (identity.publicRole === 'worker') {
           expect(protocol, key).toMatch(/downstream callers.*maintenance costs/i)
@@ -81,12 +153,10 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/never write scripts|do not write scripts/i)
           expect(protocol, key).toMatch(/missing tests.*rerun/i)
           expect(protocol, key).toMatch(/expected[\s\S]{0,20}observed[\s\S]{0,40}untested risks/i)
-          expect(protocol, key).toMatch(/`@name`.*defects|defects.*`@name`/i)
+          expect(protocol, key).toMatch(/untested risks to the owner/i)
           expect(surface, key).toMatch(/assigned[\s\S]{0,20}reviewer/i)
           expect(surface, key).toMatch(/owners?[\s\S]{0,40}`?submit`?/i)
-          expect(protocol, key).toMatch(
-            /unowned[\s\S]{0,40}@coordinator|@coordinator[\s\S]{0,40}unowned/i,
-          )
+          expect(protocol, key).toMatch(/unowned tasks to the coordinator/i)
           expect(surface, key).toMatch(/confinement/i)
           expect(protocol, key).not.toContain('action:"submit"')
           expect(protocol, key).toMatch(/in memory/i)

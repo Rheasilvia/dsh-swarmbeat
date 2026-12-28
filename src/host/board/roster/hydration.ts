@@ -6,7 +6,7 @@ import {
   normalizeMemberPhase,
   normalizeMemberStatus,
   parseCanonicalMemberRole,
-  resolvePublicRole,
+  isVerifierMember,
   type NativeMemberRecord,
   type NativeMembersFile,
   type RuntimeMemberRecord,
@@ -137,6 +137,7 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
 }
 
 export function buildRuntimeStatePayload(params: {
+  readonly format: Pick<RuntimeStateFile, 'format_version' | 'legacy_through_seq'>
   readonly swarmId: string
   readonly workspaceRoot: string
   readonly createdAt: string
@@ -149,35 +150,16 @@ export function buildRuntimeStatePayload(params: {
   readonly stallAlert: SwarmStallAlert | null
 }): RuntimeStateFile {
   const members: Record<string, RuntimeMemberRecord> = {}
-  let hasV2 =
-    params.monitorModeExplicit ||
-    params.monitorMode !== undefined ||
-    params.monitorThresholdMs !== undefined ||
-    params.stallAlert !== null
   for (const [name, member] of params.membersMap.entries()) {
-    members[name] = pickRuntimeMember(member)
-    if (
-      member.duty !== undefined ||
-      member.public_role !== undefined ||
-      member.confinement !== undefined ||
-      member.legacy_role_origin !== undefined ||
-      member.retired === true
-    ) {
-      hasV2 = true
-    }
-  }
-  if (hasV2) {
-    for (const [name, member] of params.membersMap.entries()) {
-      const publicRole = member.public_role ?? resolvePublicRole(member)
-      members[name] = {
-        ...members[name]!,
-        public_role: publicRole,
-        ...(publicRole === 'verifier' ? { duty: 'verifier' as const } : {}),
-      }
+    const verifier = isVerifierMember(member)
+    members[name] = {
+      ...pickRuntimeMember(member),
+      public_role: verifier ? 'verifier' : member.role,
+      ...(verifier ? { duty: 'verifier' as const } : {}),
     }
   }
   return {
-    ...(hasV2 ? { format_version: 2 } : {}),
+    ...params.format,
     swarm_id: params.swarmId,
     workspace_root: params.workspaceRoot,
     created_at: params.createdAt,

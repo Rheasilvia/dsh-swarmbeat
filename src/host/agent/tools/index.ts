@@ -70,6 +70,7 @@ export function projectSwarmToolSchema(options: {
         canAdd && 'tasks',
         canAdd && 'fork',
         canAdd && 'workspace',
+        canAdd && 'paths',
         canAdd && channelsEnabled && 'channels',
         canAdd && 'task_id',
         canAdd && 'thread_id',
@@ -115,6 +116,7 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
         ? ['list', 'get', 'update', 'submit']
         : ['list', 'get']
   const spec = TOOL_JSON_SCHEMAS.swarm_task
+  const filter = { description: spec.variants?.['listFilter'] }
   return {
     description: spec.description,
     parameters: pickParameters(
@@ -146,6 +148,7 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
           enum: ops,
           description: spec.variants?.[publicRole] ?? spec.parameters['action']?.['description'],
         },
+        ...(!isC && !isV ? { thread_id: filter, owner: filter } : {}),
         ...(isV && spec.variants?.['verifierEvidence']
           ? { evidence: { description: spec.variants['verifierEvidence'] } }
           : {}),
@@ -154,24 +157,31 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
   }
 }
 
-export function projectPostMessageToolSchema(
-  channelsEnabled: boolean,
-  canSuggest: boolean,
-): ProjectedToolSchema {
+export function projectPostMessageToolSchema(options: {
+  readonly channelsEnabled: boolean
+  readonly canSuggest: boolean
+  readonly isCoordinator: boolean
+}): ProjectedToolSchema {
+  const { channelsEnabled, canSuggest, isCoordinator } = options
   const spec = TOOL_JSON_SCHEMAS.post_message
   return {
     description: channelsEnabled
       ? spec.description
       : (spec.variants?.['descriptionWithoutChannels'] ?? spec.description),
-    parameters: pickParameters(spec.parameters, [
-      'text',
-      'request_id',
-      'kind',
-      'task_id',
-      'thread_id',
-      channelsEnabled && 'channel',
-      canSuggest && 'suggest_prompt',
-    ]),
+    parameters: pickParameters(
+      spec.parameters,
+      [
+        'to',
+        'text',
+        'request_id',
+        'kind',
+        'task_id',
+        'thread_id',
+        channelsEnabled && 'channel',
+        canSuggest && 'suggest_prompt',
+      ],
+      isCoordinator ? { text: { description: spec.variants?.['coordinatorText'] } } : undefined,
+    ),
   }
 }
 

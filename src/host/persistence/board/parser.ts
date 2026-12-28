@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { PostRouteSchema } from '@shared'
+import { BoardStorageError } from '../core/diagnostics.ts'
 import type {
   BoardControlOperation,
   BoardControlRecord,
@@ -53,6 +55,25 @@ function isValidBoardRecord(raw: unknown): raw is BoardRecord {
   if (typeof raw['agent'] !== 'string' || raw['agent'].length === 0) return false
   if (typeof raw['time'] !== 'string' || raw['time'].length === 0) return false
   if ('control' in raw) return isValidControlOperation(raw['control'])
+  if ('route' in raw) {
+    const route = PostRouteSchema.safeParse(raw['route']).data
+    const author = raw['agent']
+    if (
+      !route ||
+      route.targets.some((t) => t.member === author) ||
+      route.selectors.some(
+        (s) =>
+          s.startsWith('@') &&
+          s !== '@all' &&
+          !s.startsWith('@#') &&
+          s.slice(1) !== author &&
+          !route.targets.some((t) => !t.via_channel && t.member === s.slice(1)),
+      )
+    ) {
+      throw new BoardStorageError('invalid_schema', 'board', 'Invalid board post route.')
+    }
+    raw['route'] = route
+  }
   return (
     typeof raw['text'] === 'string' &&
     (raw['broadcast'] === undefined || raw['broadcast'] === true) &&

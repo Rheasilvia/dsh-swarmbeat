@@ -1158,7 +1158,7 @@ describe('protocol package', () => {
         },
       ),
     ).toEqual({ action: 'schedule_wake', reason: 'board_moved', triggerSeq: 8 })
-    expect(pausedConcernsArgs).toEqual([false, false])
+    expect(pausedConcernsArgs).toEqual([true, true])
 
     const coord: SwarmMemberRecord = {
       ...baseMember,
@@ -1256,7 +1256,7 @@ describe('protocol package', () => {
       hasStoppedWorkers: true,
     })
     expect(full).toBe(
-      '[board] swarm restored after host restart; swarm tools (swarm, read_board, post_message, swarm_wait) are active and the latest message is #17 (read up to #12). Interrupted mid-turn (now stopped): @visuals, @ui. Previously quota-paused (now stopped): @budget. Previously waiting (now stopped): @engine, @ai. Still live and re-attached: @qa. Stopped workers will not resume automatically; inspect read_board or swarm status as needed and @mention specific workers to revive them.',
+      '[board] swarm restored after host restart; swarm tools (swarm, read_board, post_message, swarm_wait) are active and the latest message is #17 (read up to #12). Interrupted mid-turn (now stopped): @visuals, @ui. Previously quota-paused (now stopped): @budget. Previously waiting (now stopped): @engine, @ai. Still live and re-attached: @qa. Stopped workers stay offline until needed. Address a worker directly via post_message to revive them.',
     )
 
     const empty = buildRestartRecoveryNotice({
@@ -1280,7 +1280,7 @@ describe('protocol package', () => {
       live: [],
       hasStoppedWorkers: true,
     })
-    expect(stoppedFallback).toContain('Stopped workers will not resume automatically')
+    expect(stoppedFallback).toContain('Stopped workers stay offline until needed')
 
     const locked = buildRestartRecoveryNotice({
       head: 0,

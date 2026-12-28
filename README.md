@@ -247,8 +247,11 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 ![Coordinator delegation, shared board wake routing, and worker lifecycle](docs/images/coordinator-delegation.svg)
 
 - Under `variant` `base` or `coordination`, each round starts at least one task worker (observers do not count); `sizing` lets small tasks close with `[done]` and zero workers.
-- When `channels` is enabled, `@name` and `@all` wake across channels, `@#channel` wakes subscribers, and `@#main` is rejected in favor of `@all`.
-- Calling `swarm_wait` before a visible reply defers parking until turn end; after a host restart, surviving members mount as `stopped` and revive on `@name`.
+- New `post_message` calls require `to`. For example, `{ to: ["@coordinator"], text: "Checked @dev and @dev-2" }` addresses only the coordinator. Names in text, quotes and briefs never add recipients. Missing `to` or unknown targets fail before posting. Keep recipients unchanged when retrying with the same `request_id`.
+- Use `to: []` for a board note. Members subscribed to all visible activity (`mentions_only: false`) still receive notifications. The coordinator closes a round with `{ to: [], text: "[done] Verified" }`. Workers address completion reports to their recipient.
+- `to: ["@dev"]` selects only dev. `to: ["group:dev"]` selects numbered workers such as dev-1 and dev-2. `@all` addresses everyone. With `channels` enabled, `@#review` addresses subscribers and `@#main` is rejected. Broadcasts use the roster at posting time, exclude later joiners and never restore `stopped` members.
+- The coordinator can request a stopped member directly. A valid single-target monitor alert or a direct request from a current collaborator may also restore one. Collaborators are direct parents or children added this round, or the owner and reviewer of an open task. Manual pauses still apply. Restart preserves the round. Reopening starts a new one.
+- Calling `swarm_wait` before replying defers parking until turn end. Read addressed posts in full before parking. Fetch truncated messages by sequence with `read_board`.
 
 </details>
 
@@ -283,15 +286,19 @@ Workers make additional calls through your configured DSH model. Briefs and boar
 
 The coordinator uses DSH's native selector. New members added with `swarm{action:"add"}` follow that root session's **Executor Model** and **Executor Effort** from `/swarmit settings` (or follow the live root, including Worker helpers, when set to **Follow Root**); `add` rejects `provider`/`model` (`invalid_request`). For later authorized `swarm{action:"model"}` switches (and quota recovery), pass `provider` and the full `id` from `swarm{action:"models"}` (e.g. `provider: "magpie-gateway", model: "group/cli-pool"`, keeping all slashes); manual holds, status, and ownership checks remain enforced.
 
-When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child preserving uncommitted changes. If any clone fails, SwarmBeat rolls back the newly cloned workspaces atomically. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
+Fresh workers use `defaultWorkspaceMode` unless you set `workspace`. When a `fork` source has private roots, omit both `workspace` and `paths` to clone each current root, including pending edits and Git index state. Session history cannot reconstruct past files. Set `workspace: "inherit"` explicitly to work in the original project.
 
-| Mode                | Effect                                                                                                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `inherit` (omitted) | Uses the root project directory by default (unless `defaultWorkspaceMode` overrides fresh spawns, or `fork` clones source `share`/`branch` workspaces). Pass `workspace: "inherit"` explicitly to avoid cloning. Edits can conflict. |
-| `share`             | Creates a private copy for that worker, skipping top-level `.git` and `node_modules`. Other files, including local secrets, can be copied.                                                                                           |
-| `branch`            | Tries a detached Git worktree at `HEAD`. Uncommitted changes stay behind on fresh creation (cloned on `fork`). Without a repository, commit or successful worktree creation it falls back to a private copy.                         |
+| Mode      | Effect                                                                                                                                                                                                                 |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inherit` | Uses the original project under existing DSH permissions. Avoid overlapping edits.                                                                                                                                     |
+| `share`   | Creates a separate copy for each worker. Even as the default, a fresh copy requires a nonempty list of relative inputs such as `paths: ["src", "package.json"]`. Use `paths: ["."]` only for the entire eligible tree. |
+| `branch`  | Creates a detached Git worktree at `HEAD`, leaving uncommitted edits behind on fresh creation. If the repository or commit is missing or creation fails, the operation fails with a reason.                            |
 
-Copies and worktrees consume disk space and provide no security boundary. Review and integrate changes before terminating a worker, which can remove its private directory.
+Use `paths` only for fresh `share` copies. All workers in a batch use the same selection. Copies recursively exclude administrative directories, dependencies, plugin data and known sensitive defaults. Check reported exclusions before claiming complete coverage. Missing required or unsafe inputs fail creation. Private roots use disk space and still require DSH access controls.
+
+Review and integrate changes, including deletions and permissions, before `retire`. A `kill` ends participation immediately. Cleanup requires stopped execution, verified ownership, completed handoff and no active references. Review any retained files at the reported locations and check the reasons.
+
+Board format 3 applies on the first writable mount. Read-only browsing and a DSH-only upgrade leave the format unchanged. Keep older plugins from writing upgraded boards.
 
 With the default data directory and `DSH_HOME` set, board messages, member state and runtime data persist under `$DSH_HOME/agy-swarm/<rootSessionId>/`. Otherwise the default is `.swarm-data/<rootSessionId>/` relative to the host working directory. DSH also saves session history. Quitting, disabling or uninstalling leaves that data in place.
 

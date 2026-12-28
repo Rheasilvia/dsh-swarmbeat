@@ -310,7 +310,11 @@ export class SwarmLifecycle {
     const recovery = isCoordinator
       ? ' Send a new message or mention the coordinator to continue.'
       : ''
-    await board.postSystem(`${prefix}[error] ${member.name} failed its turn: ${detail}${recovery}`)
+    await board.postSystem(
+      `${prefix}[error] ${member.name} failed its turn: ${detail}${recovery}`,
+      'main',
+      isCoordinator ? [] : ['@coordinator'],
+    )
     this.markFirstTurnUnlockPending(member.name)
     this.#deps.emitStateChanged()
   }

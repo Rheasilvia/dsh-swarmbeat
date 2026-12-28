@@ -48,6 +48,7 @@ export class BoardRoster {
   #monMs: number | undefined
   #stall: SwarmStallAlert | null
   #monNote: string | null
+  readonly #format: Pick<RuntimeStateFile, 'format_version' | 'legacy_through_seq'>
   readonly #opts: BoardRosterOptions
 
   constructor(options: BoardRosterOptions) {
@@ -63,11 +64,20 @@ export class BoardRoster {
       runtimeFile: options.runtimeFile,
       swarmId: options.swarmId,
       defaultCreatedAt: nowIso(),
+      records: options.records,
       ...(options.formatPolicy !== undefined ? { policy: options.formatPolicy } : {}),
     })
     const diskRoster = metadata.roster
     const diskRuntime = metadata.runtime
 
+    this.#format = metadata.existed
+      ? {
+          format_version: diskRuntime.format_version ?? 1,
+          ...(diskRuntime.legacy_through_seq !== undefined
+            ? { legacy_through_seq: diskRuntime.legacy_through_seq }
+            : {}),
+        }
+      : { format_version: 3, legacy_through_seq: 0 }
     this.#titleVal = diskRoster.title
     this.createdAt = diskRuntime.created_at
     this.#done = Boolean(diskRuntime.finished)
@@ -96,7 +106,7 @@ export class BoardRoster {
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
     })
-    if (this.mountRecovery.mutated) {
+    if (this.mountRecovery.mutated || (!metadata.existed && !options.readOnly)) {
       this.#saveMembers()
       this.#saveRuntime()
     }
@@ -203,6 +213,7 @@ export class BoardRoster {
     writeJsonAtomic(this.runtimeFile, {
       lifecycle: this.#transition,
       ...buildRuntimeStatePayload({
+        format: this.#format,
         swarmId: this.swarmId,
         workspaceRoot: this.workspaceRoot,
         createdAt: this.createdAt,

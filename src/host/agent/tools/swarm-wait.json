@@ -1,8 +1,8 @@
 {
   "name": "swarm_wait",
-  "description": "Park until matching board post arrives (blocks on unread mentions; never poll status or loop read_board).",
+  "description": "Park after reading all addressed posts. Never poll or loop read_board.",
   "variants": {
-    "mentionsOnlyWithoutChannels": "Wake only on mentions."
+    "mentionsOnlyWithoutChannels": "Addressed only. Set false for all posts."
   },
   "parameters": {
     "since": {
@@ -12,7 +12,7 @@
     },
     "mentions_only": {
       "type": "boolean",
-      "description": "Wake only on mentions/channel posts."
+      "description": "Addressed only. Set false for all visible posts."
     },
     "suggest_prompt": {
       "type": "string",

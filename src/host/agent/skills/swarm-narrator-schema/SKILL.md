@@ -1,9 +1,11 @@
 ---
 name: swarm-narrator-schema
-description: Load before your first view.json write or after context compaction for the exact view.json schema, closed enums, JSON example, and UI feedback rules.
+description: Overview schema, update cycle and feedback.
 ---
 
 # Narrator view.json Schema (< 64 KB, closed enums)
+
+Page `read_board{since: 0, limit: 200}` through `LAST`. After updates use `swarm_wait{mentions_only: false, since: LAST}`.
 
 Top-level: `version:1`, `as_of_seq` (`LAST`), `updated_at` (ISO UTC), `headline`, `phase:{label,index,total}`, `goal:{title,line}`, `running_summary`, `threads` (1-6), `workstreams` (`state`: `queued|active|blocked|review|done|stopped|failed`, populate `owners` whenever known), `attention` (`kind`: `decision|failure|review|stuck|quota|error|fyi`; `severity`: `high|med|low`; `actions`: `open_conv|board_post|url|file`), `milestones`, `risks`, optional `reel`, `now` (2-5 words; `"Retired"` if killed), optional `feedback_ack:{through_seq,text}`, optional `suggested_prompt` (single line, `<= 120` chars, user language, active phase only; never suggest post-completion deploy/release/merge/publish/ship). IDs `^[a-z0-9-]{1,40}$`; cite real `#seq`/`@member` refs (never infer pass from silence).
 
@@ -55,8 +57,8 @@ Top-level: `version:1`, `as_of_seq` (`LAST`), `updated_at` (ISO UTC), `headline`
 
 ## Channel Visibility (Observer)
 
-Observers see all channels plus `main` (absent `channel` means `main`; `read_board{status:true}` lists subscriptions). Unaddressed channel posts reach only subscribers, not `@coordinator`. Group overview workstreams by channel without mutating channels.
+Observe all channels. Missing channel means `main`. Group workstreams by channel. Leave subscriptions unchanged.
 
 ## Feedback & Compaction
 
-Treat only coordinator posts starting with your runtime feedback prefix as UI feedback; set `feedback_ack` (or `"Couldn't read #N as UI feedback"`). After compaction, re-read `view.json` and resume from `as_of_seq`.
+For valid coordinator feedback set `feedback_ack` (or `"Couldn't read #N as UI feedback"`). After compaction read `view.json` and resume from `as_of_seq`.

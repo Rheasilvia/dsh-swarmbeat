@@ -8,7 +8,6 @@ import {
   TaskBoardSnapshotSchema,
   TaskRecordSchema,
   type BoardEventRecord,
-  type BoardPostRecord,
   type TaskBoardSnapshot,
 } from '@shared'
 import { BoardStorageError, type BoardDiagnosticFileCategory } from '../core/diagnostics.ts'
@@ -20,11 +19,12 @@ import {
 } from './format.ts'
 import { readSeqFloorState } from './lock.ts'
 import {
+  assertDeliveryBoundary,
   assertValidV2MemberExtensions,
   validateMembersFileShape,
   validateRuntimeFileShape,
 } from './metadata.ts'
-import { isControlRecord, parseBoardLogFile } from './parser.ts'
+import { parseBoardLogFile, postsFromMessages } from './parser.ts'
 
 const NATIVE_KEY_SET = new Set<string>(NATIVE_MEMBER_KEYS)
 const BoardEventRecordSchema = z.object({
@@ -312,7 +312,7 @@ export function validateBoardTargetSet(options: {
 
   const customReader = policy.readers.get(expectedVersion)
   let runtimeObj: ReturnType<typeof validateRuntimeFileShape>
-  if (customReader !== undefined && expectedVersion !== 1 && expectedVersion !== 2) {
+  if (customReader !== undefined && ![1, 2, 3].includes(expectedVersion)) {
     runtimeObj = customReader.readMetadata({
       dir: liveDir,
       membersFile: membersPath,
@@ -338,25 +338,21 @@ export function validateBoardTargetSet(options: {
     } else {
       runtimeObj = null
     }
-    if (expectedVersion === 2 && runtimeObj !== null) {
+    if ((expectedVersion === 2 || expectedVersion === 3) && runtimeObj !== null) {
       assertValidV2MemberExtensions(membersRes.value.members, runtimeObj.members, (msg) =>
         failVal('extensions', msg),
       )
     }
   }
 
-  let headSeq = 0
-  const posts: BoardPostRecord[] = []
-  if (boardPath !== null && existsSync(boardPath)) {
-    const parsedBoard = parseBoardLogFile(boardPath)
-    if (parsedBoard.corruptSegments.length > 0 || parsedBoard.hasUnterminatedTail) {
-      failVal('board', 'Target board.jsonl contains corrupt or out-of-order entries.')
-    }
-    headSeq = parsedBoard.headSeq
-    for (const record of parsedBoard.records) {
-      if (!isControlRecord(record)) posts.push(record)
-    }
+  const parsed = boardPath === null ? null : parseBoardLogFile(boardPath)
+  if (parsed && (parsed.corruptSegments.length > 0 || parsed.hasUnterminatedTail)) {
+    failVal('board', 'Target board.jsonl contains corrupt or out-of-order entries.')
   }
+  const records = parsed?.records ?? []
+  if (runtimeObj?.format_version === 3) assertDeliveryBoundary(runtimeObj, records)
+  const posts = postsFromMessages(records)
+  const headSeq = parsed?.headSeq ?? 0
 
   let maxBoardSeq = headSeq
   if (seqFloorPath !== null && existsSync(seqFloorPath)) {

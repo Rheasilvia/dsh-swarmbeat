@@ -150,7 +150,11 @@ export interface SwarmAgentAdapter {
   prepareForkSnapshot?(
     cursor: CapturedForkCursor,
   ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> | ForkBoundaryResult<PreparedForkSnapshot>
-  deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> | void
+  deliverTurn(
+    member: SwarmMemberRecord,
+    delivery: SwarmTurnDelivery,
+    refresh?: () => SwarmTurnDelivery | null,
+  ): Promise<void> | void
   injectNotice?(
     member: SwarmMemberRecord,
     notice: string,

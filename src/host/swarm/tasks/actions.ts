@@ -352,7 +352,7 @@ export async function executeTaskAction(
           `${
             actorRole === 'coordinator'
               ? 'Use assign to change owner and assign_reviewer to change reviewer_id.'
-              : 'Only coordinator can assign owner or reviewer_id.'
+              : 'Only coordinator can assign owner or reviewer_id. Check ownership and revision with get before retrying.'
           } No update applied.`,
         )
       }

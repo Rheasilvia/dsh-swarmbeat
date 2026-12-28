@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { writeJsonAtomic } from '@host/platform'
 import {
-  defaultStageArtifactTitle,
   isExplicitStageArtifact,
   type StageArtifactKind,
   type StageArtifactSource,
@@ -18,16 +17,20 @@ import {
   isArtifactReleased,
   loadStageManifestFromDisk,
   normalizeLiveArtifact,
-  normalizeStageTitle,
+  resolveStageTitle,
   omitArtifactFlags,
   projectLiveArtifacts,
   reconcileArtifactDiskState,
   type ArtifactFileFingerprint,
   type PersistedArtifactFingerprint,
 } from './paths.ts'
+import { validateStageOrigin } from './origin.ts'
 import type { MutableMemberRecord } from '../types.ts'
 
-export interface UpsertStageArtifactInput {
+export interface UpsertStageArtifactInput extends Pick<
+  StageArtifactView,
+  'workspaceId' | 'workspaceIdentity'
+> {
   readonly source?: StageArtifactSource
   readonly explicit?: boolean
   readonly member: string
@@ -106,11 +109,6 @@ export class BoardStageStore {
     return snapshot
   }
 
-  #liveArtifact(id: string): StageArtifactView | null {
-    const live = this.artifact(id)
-    return live === null || live.fileMissing === true || live.workspaceReleased ? null : live
-  }
-
   #pruneRemoved(prev: readonly StageArtifactView[], next: readonly StageArtifactView[]): void {
     const survivingIds = new Set(next.map((entry) => entry.id))
     for (const old of prev) {
@@ -149,14 +147,14 @@ export class BoardStageStore {
   }
 
   artifactFingerprint(id: string): ArtifactFileFingerprint | null {
-    const live = this.#liveArtifact(id)
+    const live = this.artifact(id)
     return live === null ? null : this.#diskFp(live)
   }
 
   verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
     if (ref.artifact_id === undefined) return null
     const id = ref.artifact_id
-    const live = this.#liveArtifact(id)
+    const live = this.artifact(id)
     if (live === null) {
       throw new Error(`evidence artifact ${id} missing or stale`)
     }
@@ -225,24 +223,20 @@ export class BoardStageStore {
     const seq = input.seq ?? o.getHead()
     const updatedAt = input.updatedAt ?? nowIso()
     const source = input.source ?? 'publish'
-    const normalizedTitle = normalizeStageTitle(input.title)
     const existingIndex = this.#artifacts.findIndex((item) => item.dedupeKey === input.dedupeKey)
     const prev = existingIndex >= 0 ? this.#artifacts[existingIndex]! : undefined
+    validateStageOrigin(
+      input,
+      o.workspaceRoot,
+      o.getMembersMap().get(input.member.toLowerCase()),
+      prev,
+    )
     const resolvedSource = prev === undefined && source === 'refresh' ? 'discovery' : source
     const nextExplicit =
       input.explicit === true ||
       resolvedSource === 'publish' ||
       (prev !== undefined && isExplicitStageArtifact(prev))
-    const title =
-      prev !== undefined
-        ? source === 'publish' && normalizedTitle.length > 0
-          ? normalizedTitle
-          : prev.title
-        : normalizedTitle.length > 0
-          ? normalizedTitle
-          : normalizeStageTitle(
-              defaultStageArtifactTitle(input.target, input.kind === 'localhost'),
-            ) || input.kind
+    const title = resolveStageTitle(input, source, prev)
     const canCompare =
       prev !== undefined &&
       source === 'publish' &&
@@ -253,6 +247,8 @@ export class BoardStageStore {
       prev.workspaceReleased !== true &&
       prev.fileMissing !== true &&
       prev.generationId !== undefined &&
+      (prev.workspaceId ?? 'inherit') === (input.workspaceId ?? 'inherit') &&
+      prev.workspaceIdentity === input.workspaceIdentity &&
       prev.workspaceMode === input.workspaceMode &&
       prev.target === input.target &&
       prev.kind === input.kind
@@ -287,6 +283,8 @@ export class BoardStageStore {
       source: resolvedSource,
       member: prev !== undefined && source !== 'publish' ? prev.member : input.member,
       workspaceMode: input.workspaceMode,
+      workspaceId: input.workspaceId,
+      workspaceIdentity: input.workspaceIdentity,
       target: input.target,
       title,
       kind: input.kind,
@@ -300,7 +298,8 @@ export class BoardStageStore {
     if (existingIndex >= 0) this.#replaceAt(existingIndex, saved)
     else this.#artifacts = [...this.#artifacts, saved]
 
-    this.#recordTrustedFp(saved, saved.kind !== 'localhost' ? this.#diskFp(saved) : null)
+    const fingerprint = this.#diskFp(saved)
+    this.#recordTrustedFp(saved, fingerprint)
     this.#ver += 1
     this.#persist()
     const checkpoint = o.getCheckpoint?.()
@@ -315,6 +314,10 @@ export class BoardStageStore {
         revision: saved.revision,
         generation_id: saved.generationId,
         target: saved.target,
+        ...(saved.workspaceId ? { workspace_id: saved.workspaceId } : {}),
+        ...(fingerprint
+          ? { content_sha256: fingerprint.sha256, file_identity: fingerprint.identity }
+          : {}),
       },
       ...(checkpoint !== undefined ? { checkpoint } : {}),
     })

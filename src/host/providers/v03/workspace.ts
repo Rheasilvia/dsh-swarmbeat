@@ -73,6 +73,8 @@ export async function bindDsh03MemberWorkspaces(
   if (workspace !== null && (mustConfirm || workspace.kind !== 'inherit')) {
     const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
     try {
+      if (wd?.host?.(agent.session) !== undefined)
+        throw new Error('cannot bind a remote execution host to a local workspace')
       const matches = () => {
         if (typeof wd?.get !== 'function') return false
         const current = wd.get(agent.session)
@@ -125,6 +127,9 @@ export async function bindDsh03MemberWorkspaces(
       grantSessionWritableRoot(grantCtx, dirname(overviewFile))
     }
     if (pinned.pinned.length > 0) {
+      const check = toolkit.isolation.verifyIsolatedBoundary(ctx, agent.session, pinned.pinned)
+      if (!check.ok)
+        throw forked ? toolkit.createForkBoundaryError(check.reason) : new Error(check.reason)
       assignments.set(agent.session, pinned.pinned)
       writableDisposers.push(() => {
         if (assignments.get(agent.session) === pinned.pinned) assignments.delete(agent.session)
@@ -139,7 +144,7 @@ export async function bindDsh03MemberWorkspaces(
             isolated: true,
             assignedWorkspaces: pinned.pinned,
           }),
-          { rejectRemoteHost: false },
+          { rejectRemoteHost: true },
         ),
       )
     }

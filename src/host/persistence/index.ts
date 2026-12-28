@@ -34,7 +34,6 @@ export {
 } from './board/validate.ts'
 export {
   DEFAULT_BOARD_FORMAT_READERS,
-  loadValidatedBoardMetadata,
   validateMembersFileShape,
   validateRuntimeFileShape,
 } from './board/metadata.ts'
@@ -49,6 +48,7 @@ export {
 export { BoardLog, lastPostOfMember, type BoardLogDiagnostics } from './board/log.ts'
 export {
   hasPersistedBoardData,
+  loadValidatedBoardMetadata,
   inspectPersistedSwarmMemberBySession,
   inspectPersistedSwarmStatus,
   readBoardFilesStamp,

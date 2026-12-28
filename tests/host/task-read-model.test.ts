@@ -204,6 +204,7 @@ async function seedShortFixture(swarm: SwarmOrchestrator) {
       })
       const t = swarm.board.tasks.getTask(`t-${String(i)}`)!
       const evidencePost = await swarm.executeTool(owner, 'post_message', {
+        to: [],
         text: `Evidence for t-${String(i)}`,
       })
       const subRes = await callTask(swarm, owner, {
@@ -290,6 +291,7 @@ describe('Ticket 01 bounded task read model and flat args', () => {
       for (let i = 1; i <= 24; i += 1) {
         const current = swarm.board.tasks.getTask('t1')!
         const ev = await swarm.executeTool('builder', 'post_message', {
+          to: [],
           text: `Round ${String(i)}`,
         })
         const sub = await callTask(swarm, 'builder', {
@@ -330,7 +332,7 @@ describe('Ticket 01 bounded task read model and flat args', () => {
       expect(returnedGet.verdicts?.map((v) => v.id)).toEqual([lastReturnedVerdictId])
       expect(returnedGet.submissions?.map((s) => s.id)).toEqual([lastReturnedSubId])
 
-      const evFinal = await swarm.executeTool('builder', 'post_message', { text: 'Final' })
+      const evFinal = await swarm.executeTool('builder', 'post_message', { to: [], text: 'Final' })
       const finalSub = await callTask(swarm, 'builder', {
         task_op: 'submit',
         task_id: 't1',

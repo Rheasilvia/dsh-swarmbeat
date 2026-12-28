@@ -231,6 +231,12 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
     },
     systemPrompt: { getSectionOrder: () => 600, section: () => () => {} },
     llm: mockLlm(),
+    sandboxPolicy: {
+      resolve: ({ session }: { session: Session }) => ({
+        mode: 'workspace-write',
+        workspaceRoot: sessionCwds.get(session.id) ?? session.header.cwd ?? wsDir,
+      }),
+    },
     workingDirectory: {
       get: (session: Session) => sessionCwds.get(session.id) ?? session.header.cwd ?? wsDir,
       set: async (agent: Agent, path: string) => {
@@ -261,6 +267,7 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
         },
       },
     },
+    jobs: { list: () => [] },
     agents: {
       get: (id: string) => agents.get(id)?.agent,
       create: async (opts: CreateAgentOptions) => {
@@ -281,11 +288,21 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
         for (const fn of createdListeners) {
           await fn({ agent: handle.agent, source: 'startup' })
         }
-        return { agent: handle.agent, dispose: async () => {} }
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(handle.agent.id)
+          },
+        }
       },
       resume: async (opts: { resumeSessionId: string }) => {
         const handle = agents.get(opts.resumeSessionId) ?? spawnAgent(opts.resumeSessionId)
-        return { agent: handle.agent, dispose: async () => {} }
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(handle.agent.id)
+          },
+        }
       },
     },
     subagents: {
@@ -301,7 +318,9 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
           name: spec.name ?? 'worker',
           messageId: 'msg-init',
           result: new Promise(() => {}),
-          dispose: async () => {},
+          dispose: async () => {
+            agents.delete(id)
+          },
         }
       },
     },
@@ -375,16 +394,26 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     } as unknown as ToolRunContext
     const coordSwarm = rootAgent.tools.get('swarm')!
 
-    await coordSwarm.execute(
-      { action: 'add', name: 'alpha', brief: 'Own shared workspace slice', workspace: 'share' },
+    const initialAdd = await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'alpha',
+        brief: 'Own shared workspace slice',
+        workspace: 'share',
+        paths: ['README.md'],
+      },
       rootExec,
     )
+    expect(initialAdd).toMatchObject({ ok: true })
     const alphaId = harness.activations[0]!.childId!
     const alphaHandle = harness.agents.get(alphaId)!
 
-    const alphaSharedFile = join(dataDir, 'e2e-root', 'workspaces', 'alpha', 'README.md')
+    const board = ctx.agySwarm.getSwarm('e2e-root')!.board
+    const alphaRoot = board.member('alpha')!.workspace!.path
+    expect(alphaRoot).not.toBe(ws)
+    const alphaSharedFile = join(alphaRoot, 'README.md')
     expect(existsSync(alphaSharedFile)).toBe(true)
-    expect(harness.wdMoves.some((m) => m.sessionId === alphaId)).toBe(true)
+    expect(harness.wdMoves.some((m) => m.sessionId === alphaId && m.path === alphaRoot)).toBe(true)
 
     const forkStarting = (await coordSwarm.execute(
       { action: 'add', name: 'beta', fork: 'alpha', brief: 'Peer fork while starting' },
@@ -466,7 +495,10 @@ describe('dsh-swarmbeat end-to-end integration', () => {
 
     await rootAgent.tools
       .get('post_message')!
-      .execute({ text: '@alpha please verify share copy', channel: 'review' }, rootExec)
+      .execute(
+        { to: ['@alpha'], text: '@alpha please verify share copy', channel: 'review' },
+        rootExec,
+      )
 
     const blockedConclude = vi.fn()
     const waitBlocked = await alphaHandle.tools
@@ -556,7 +588,7 @@ describe('dsh-swarmbeat end-to-end integration', () => {
 
     await rootAgent.tools
       .get('post_message')!
-      .execute({ text: '[done] All integration checks passed.' }, rootExec)
+      .execute({ to: [], text: '[done] All integration checks passed.' }, rootExec)
     const liveChunk = new TextDecoder().decode((await sseReader.read()).value)
     expect(liveChunk).toContain('[done] All integration checks passed.')
     sseAbort.abort()
@@ -579,8 +611,20 @@ describe('dsh-swarmbeat end-to-end integration', () => {
       signal: new AbortController().signal,
     } as CommandInvocation)
     expect(reopenRes.kind).toBe('success')
-    await rootAgent.tools.get('swarm')!.execute({ action: 'kill', name: 'alpha' }, rootExec)
-    expect(existsSync(alphaSharedFile)).toBe(false)
+    const betaRoot = board.member('beta')!.workspace!.path
+    expect(betaRoot).not.toBe(alphaRoot)
+    expect(existsSync(join(betaRoot, 'README.md'))).toBe(true)
+    const killed = await rootAgent.tools
+      .get('swarm')!
+      .execute({ action: 'kill', name: 'alpha' }, rootExec)
+    expect(killed).toMatchObject({
+      retained: [{ member: 'alpha', path: alphaRoot }],
+    })
+    expect(harness.agents.has(alphaId)).toBe(false)
+    expect(killed).toHaveProperty('retained.0.reason', expect.stringMatching(/referenced by @beta/))
+    expect(existsSync(alphaSharedFile)).toBe(true)
+    await rootAgent.tools.get('swarm')!.execute({ action: 'kill', name: 'beta' }, rootExec)
+    expect(existsSync(betaRoot)).toBe(false)
 
     const swarmDir = join(dataDir, 'e2e-root')
     expect(existsSync(join(swarmDir, 'board.jsonl'))).toBe(true)

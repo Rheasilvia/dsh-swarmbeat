@@ -186,6 +186,7 @@ export class WorkerSpawner {
           ...(identity.duty !== undefined ? { duty: identity.duty } : {}),
           publicRole: identity.publicRole,
           requestedWorkspace: args.workspace,
+          paths: args.paths,
           workspaceKind,
           plan,
           request,

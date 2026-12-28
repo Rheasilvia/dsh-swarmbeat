@@ -4,6 +4,7 @@ import type {
   BoardPostRecord,
   PostDeliveryDetail,
   RecipientDeliveryReceipt,
+  RouteTarget,
   RecipientReadStatus,
   SwarmMemberRecord,
 } from '@shared'
@@ -23,6 +24,7 @@ interface ReceiptTargetsEvent {
 }
 
 interface ReceiptOutcomeEvent {
+  readonly delivery_id?: string
   readonly type: 'outcome'
   readonly seq: number
   readonly recipient: string
@@ -135,6 +137,13 @@ export class BoardReceiptStore {
       this.#applyEvent(event)
     }
     this.#recovered = new Set(this.#broadcast.notified)
+    for (const { outcomes } of this.#targets.values()) {
+      for (const [name, pending] of outcomes) {
+        if (pending.status === 'queued' && pending.delivery_id) {
+          outcomes.set(name, { ...pending, status: 'unknown', reason: 'admission_unconfirmed' })
+        }
+      }
+    }
   }
 
   #applyEvent(event: ReceiptEvent, onChange?: () => void): void {
@@ -259,6 +268,10 @@ export class BoardReceiptStore {
     )
   }
 
+  admissionUnconfirmed(seq: number, name: string): boolean {
+    return this.#targets.get(seq)?.outcomes.get(name)?.reason === 'admission_unconfirmed'
+  }
+
   pendingWakes(seq: number) {
     if (!this.#recovered.delete(seq)) return []
     const target = this.#targets.get(seq)
@@ -344,36 +357,40 @@ export class BoardReceiptStore {
   getDetail(
     seq: number,
     membersMap: ReadonlyMap<string, MutableMemberRecord | SwarmMemberRecord>,
+    route?: BoardPostRecord['route'],
   ): PostDeliveryDetail {
     const target = this.#targets.get(seq)
-    if (target === undefined) {
+    const audience: readonly Pick<RouteTarget, 'member' | 'suppressed'>[] | undefined =
+      route?.targets ?? target?.resolved.map((member) => ({ member }))
+    if (!audience) {
       return { seq, legacy: true, unresolved: [], recipients: [], warnings: [] }
     }
-    const recipients: RecipientDeliveryReceipt[] = target.resolved.map((name) => {
-      const outcome = target.outcomes.get(name)
+    const recipients: RecipientDeliveryReceipt[] = audience.map(({ member: name, suppressed }) => {
+      const outcome = target?.outcomes.get(name)
+      const reason = outcome ? outcome.reason : suppressed
       const member = membersMap.get(name)
       const readStatus: RecipientReadStatus =
         member === undefined || member.killed
           ? 'unknown'
           : this.#read.get(seq)?.has(name) ||
-              (member.last_read_seq >= seq && !target.late.has(name) && !this.isOmitted(seq, name))
+              (member.last_read_seq >= seq && !target?.late.has(name) && !this.isOmitted(seq, name))
             ? 'read'
             : 'unread'
       return {
         recipient: name,
-        status: outcome?.status ?? 'unknown',
+        status: outcome?.status ?? (suppressed ? 'suppressed' : 'unknown'),
         read_status: readStatus,
         ...(outcome?.path !== undefined ? { path: outcome.path } : {}),
-        ...(outcome?.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(reason !== undefined ? { reason } : {}),
         ...(outcome?.time !== undefined ? { updated_at: outcome.time } : {}),
       }
     })
     return {
       seq,
       legacy: false,
-      unresolved: target.unresolved,
+      unresolved: target?.unresolved ?? [],
       recipients,
-      warnings: target.warnings,
+      warnings: target?.warnings ?? [],
     }
   }
 }

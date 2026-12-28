@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -31,6 +32,7 @@ import type {
 } from '@host/compat'
 import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@host/providers'
 import type { CreateMemberSpec } from '@host/swarm'
+import { WorkspaceManager } from '@host/workspace'
 import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'
 
 function createRepoScratchDir(prefix: string): string {
@@ -1168,6 +1170,164 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
       adapter.dispose()
     }
   })
+
+  async function managedWorker(line: '0.3' | '0.4', omitSandboxResolve = false) {
+    const base = createRepoScratchDir('dsh-managed-')
+    dirs.push(base)
+    const root = join(base, 'repo')
+    const baseDir = join(base, 'board')
+    mkdirSync(root)
+    const manager = new WorkspaceManager({ root, baseDir })
+    const workspace = await manager.create({ memberName: 'alpha', kind: 'share', paths: ['.'] })
+    const harness = createIsolation04Harness({ repoDir: root, omitSandboxResolve })
+    const provider = line === '0.3' ? createDsh03RuntimeProvider() : createDsh04RuntimeProvider()
+    const sessionId = 'managed-offline' as SessionId
+    const member = makeWorkerRecord('alpha', sessionId, [workspace])
+    const runtime: DshAdapterRuntime = {
+      workspaceAuthority: { root, baseDir, members: () => [member] },
+      resolveMember: (name) => (name === 'alpha' ? member : null),
+      resolveMemberBySessionId: (id) => (id === sessionId ? member : null),
+      assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
+      recordLastTurnEnd: () => undefined,
+      onTurnStart: () => undefined,
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    }
+    harness.seedPersistedSession(
+      sessionId,
+      { cwd: root, parentSession: harness.rootAgent.id, origin: 'subagent', delegationDepth: 1 },
+      workspace.path,
+      makeClosedTurnEvents(),
+    )
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider, runtime })
+    const replace = () => {
+      renameSync(workspace.path, workspace.path + '-saved')
+      mkdirSync(workspace.path)
+    }
+    const spawn = (descriptor: WorkspaceDescriptor = workspace) =>
+      adapter.createMember({
+        name: 'alpha',
+        role: 'worker',
+        selection: { provider: 'mock', model: 'mock-fast' },
+        brief: 'ensure ownership',
+        systemPrompt: 'prompt',
+        workspace: descriptor,
+        addedBy: 'coordinator',
+        forkFrom: null,
+      })
+    const wake = () =>
+      adapter.deliverTurn(member, {
+        kind: 'wake',
+        reason: 'board_post',
+        text: 'resume',
+        messages: [],
+        triggerSeq: 1,
+        seqs: [1],
+      })
+    return { workspace, adapter, harness, sessionId, replace, spawn, wake }
+  }
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s rejects invalid private workspace credentials before creation',
+    async (line) => {
+      const { workspace, adapter, spawn, harness } = await managedWorker(line)
+      try {
+        await expect(spawn({ ...workspace, baseline_id: '0'.repeat(64) })).rejects.toThrow(
+          /workspace|baseline/i,
+        )
+        await expect(spawn({ kind: 'share', path: workspace.path, owned: true })).rejects.toThrow(
+          /workspace|ownership/i,
+        )
+        expect(harness.agents.size).toBe(1)
+        expect(harness.registeredWritableRoots).toEqual([])
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s rejects unverified private execution on bind and wake',
+    async (line) => {
+      const { adapter, harness, spawn, wake } = await managedWorker(line, true)
+      try {
+        await expect(spawn()).rejects.toThrow(/sandboxPolicy.resolve/i)
+        await expect(wake()).rejects.toThrow(/sandboxPolicy.resolve/i)
+        expect(harness.agents.size).toBe(1)
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s stops same-path replacement during live work, wake and external resume',
+    async (line) => {
+      const { adapter, harness, sessionId, replace, spawn, wake } = await managedWorker(line)
+      try {
+        const binding = await spawn()
+        const agent = harness.agents.get(binding.dshSessionId!)!
+        expect((await harness.runPreStep(agent, 1)).kind).toBe('enter')
+        replace()
+        expect((await harness.runPreStep(agent, 2)).kind).toBe('reject')
+        await expect(harness.ensureWorkingDirectory(agent)).rejects.toThrow(/changed|unavailable/i)
+        await expect(wake()).rejects.toThrow(/ownership|changed/i)
+        expect(harness.resumeCalls).toEqual([])
+        await expect(harness.ctx.agents.resume({ resumeSessionId: sessionId })).rejects.toThrow(
+          /ownership|changed/i,
+        )
+        expect(harness.agents.has(sessionId)).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s verifies active write bounds before granting a resumed private session',
+    async (line) => {
+      const { adapter, harness, sessionId, wake } = await managedWorker(line)
+      try {
+        harness.setSandboxMode(sessionId, 'unexpected-mode')
+        await expect(wake()).rejects.toThrow(/unknown|unverified|unsupported|unprovable/i)
+        expect(harness.agents.has(sessionId)).toBe(false)
+        harness.setSandboxMode(sessionId, 'workspace-write')
+        const grant = {
+          sessionId,
+          directory: harness.rootAgent.session.header.cwd!,
+          disposed: false,
+        }
+        harness.registeredWritableRoots.push(grant)
+        await expect(wake()).rejects.toThrow(/additionalWritableRoot/i)
+        expect(harness.agents.has(sessionId)).toBe(false)
+        grant.disposed = true
+        await wake()
+        expect(harness.agents.has(sessionId)).toBe(true)
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
+
+  it.each(['0.3', '0.4'] as const)(
+    'DSH %s refuses a private resume on a remote host without changing the policy',
+    async (line) => {
+      const { adapter, harness, sessionId, wake } = await managedWorker(line)
+      const remote = { id: 'remote', cwd: '/remote' }
+      try {
+        harness.wdHostBySession.set(sessionId, remote)
+        await expect(wake()).rejects.toThrow(/remote/i)
+        expect(harness.wdHostBySession.get(sessionId)).toEqual(remote)
+        expect(harness.agents.has(sessionId)).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    },
+  )
 
   function prepareOfflineWorker(line: '0.3' | '0.4', kind: 'branch' | 'share', worktree = false) {
     const base = createRepoScratchDir('dsh-offline-worker-')

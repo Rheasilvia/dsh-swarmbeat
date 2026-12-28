@@ -234,7 +234,7 @@ export function buildSwarmToolsForMember(
 
   const postMessage = makeTool(
     POST_MESSAGE_TOOL,
-    projectPostMessageToolSchema(channelsEnabled, canSuggest),
+    projectPostMessageToolSchema({ channelsEnabled, canSuggest, isCoordinator }),
   )
 
   const readBoard = makeTool(

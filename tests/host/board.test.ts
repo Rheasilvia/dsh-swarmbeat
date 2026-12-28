@@ -71,7 +71,11 @@ afterEach(() => {
 describe('board package', () => {
   it('publishes receipt changes after a failed wake is retried without another post', async () => {
     const { board } = setupBoard()
-    const { seq } = await board.append({ agent: 'coordinator', text: '@alpha check the copy' })
+    const { seq } = await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha check the copy',
+    })
     const observed: string[] = []
     const unsubscribe = board.onChange(() => {
       const entry = board.deliveryDetail(seq).recipients[0]!
@@ -86,10 +90,10 @@ describe('board package', () => {
     board.close()
   })
 
-  it('appends ordered durable records and omits persisted mentions/via_channel on disk', async () => {
+  it('persists routes in sequence without duplicating derived mentions or via_channel', async () => {
     const { board, dir } = setupBoard()
-    const first = await board.append({ agent: 'coordinator', text: '@alpha one' })
-    const second = await board.append({ agent: 'alpha', text: 'two' })
+    const first = await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha one' })
+    const second = await board.append({ agent: 'alpha', to: [], text: 'two' })
     expect(first.seq).toBe(1)
     expect(second.seq).toBe(2)
     expect(board.head).toBe(2)
@@ -100,6 +104,14 @@ describe('board package', () => {
     expect(diskRecord['seq']).toBe(1)
     expect(diskRecord['agent']).toBe('coordinator')
     expect(diskRecord['text']).toBe('@alpha one')
+    expect(diskRecord['route']).toEqual({
+      selectors: ['@alpha'],
+      targets: [{ member: 'alpha', authority: 'coordinator' }],
+    })
+    expect((JSON.parse(lines[1]!) as Record<string, unknown>)['route']).toEqual({
+      selectors: [],
+      targets: [],
+    })
     expect(diskRecord['mentions']).toBeUndefined()
     expect(diskRecord['via_channel']).toBeUndefined()
 
@@ -111,7 +123,11 @@ describe('board package', () => {
   it('advances cursor only across returned messages under a byte cap', async () => {
     const { board } = setupBoard()
     for (let i = 1; i <= 6; i++) {
-      await board.append({ agent: 'coordinator', text: `message-${String(i)}-${'x'.repeat(80)}` })
+      await board.append({
+        agent: 'coordinator',
+        to: [],
+        text: `message-${String(i)}-${'x'.repeat(80)}`,
+      })
     }
     const trimmedPage = board.read('alpha', { since: 0, limit: 6, maxBytes: 300 })
     expect(trimmedPage.trimmed).toBe(true)
@@ -127,29 +143,30 @@ describe('board package', () => {
     board.close()
   })
 
-  it('rejects placeholders and oversized messages without consuming seq', async () => {
+  it('rejects unknown selectors and oversized messages without consuming seq', async () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     const { board } = setupBoard()
-    await expect(board.append({ agent: 'coordinator', text: '@name take this' })).rejects.toThrow(
-      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
-    )
+    await expect(
+      board.append({ agent: 'coordinator', to: ['@name'], text: '@name take this' }),
+    ).rejects.toThrow(/unknown recipient.*@name/i)
     expect(board.head).toBe(0)
 
     await expect(
-      board.append({ agent: 'alpha', text: 'x'.repeat(SWARM_MAX_POST_BYTES + 1) }),
+      board.append({ agent: 'alpha', to: [], text: 'x'.repeat(SWARM_MAX_POST_BYTES + 1) }),
     ).rejects.toThrow(/65536/)
     expect(board.head).toBe(0)
 
-    const valid = await board.append({ agent: 'coordinator', text: '@nobody hello' })
+    const valid = await board.append({ agent: 'coordinator', to: [], text: '@nobody hello' })
     expect(valid.seq).toBe(1)
-    expect(valid.warnings).toEqual(['`@nobody` addressed nobody (unknown member)'])
+    expect(valid.warnings).toEqual([])
+    expect(valid.message.addressed_members).toEqual([])
 
-    await board.append({ agent: 'alpha', text: 'x'.repeat(SWARM_MAX_POST_BYTES) })
+    await board.append({ agent: 'alpha', to: [], text: 'x'.repeat(SWARM_MAX_POST_BYTES) })
     expect(board.head).toBe(2)
     board.close()
   })
 
-  it('rejects @#main and placeholders on append while emitting deduplicated categorized warnings', async () => {
+  it('rejects invalid selectors atomically and distinguishes quoted text from suppressed targets', async () => {
     const { board } = setupBoard()
     await board.createChannel({ name: 'old', topic: 'old', by: 'coordinator' })
     await board.archiveChannel({ name: 'old', by: 'coordinator' })
@@ -206,81 +223,91 @@ describe('board package', () => {
     })
 
     const headBefore = board.head
-    for (const mainText of ['@#main hi', '@#MAIN.x hi', '`@#main` literal', '```\n@#main\n```']) {
-      await expect(board.append({ agent: 'coordinator', text: mainText })).rejects.toThrow(
-        'invalid argument: `@#main` is everyone; write `@all`',
-      )
+    for (const [selector, reason] of [
+      ['@#main', /use "@all"/i],
+      ['@#ghost', /unknown or archived channel/i],
+      ['@#old', /unknown or archived channel/i],
+      ['@ghost', /unknown recipient/i],
+      ['@mix', /unknown recipient/i],
+      ['group:zerogrp', /unknown group/i],
+      ['alpha', /invalid/i],
+      ['@<mention>', /invalid/i],
+    ] as const) {
+      await expect(
+        board.append({ agent: 'coordinator', to: ['@alpha', selector], text: 'check' }),
+      ).rejects.toThrow(reason)
       expect(board.head).toBe(headBefore)
     }
 
-    for (const phText of ['@<mention> hi', '@name(x) hi', '@mention hi']) {
-      await expect(board.append({ agent: 'coordinator', text: phText })).rejects.toThrow(
-        /invalid argument: placeholder mention:/,
-      )
-      expect(board.head).toBe(headBefore)
+    for (const text of [
+      '@#main hi',
+      '@#MAIN.x hi',
+      '`@#main` literal',
+      '```\n@#main\n```',
+      '@<mention> hi',
+      '@name(x) hi',
+      '@mention hi',
+      '`@name` ``@<mention>`` @sleepy @#live @#main_x @#main-2',
+      '`@#ghost` and ```\n@#old\n``` and ``@ghost``',
+      '@alpha @all @beta group:mix',
+    ]) {
+      const posted = await board.append({ agent: 'coordinator', to: [], text })
+      expect(posted.warnings).toEqual([])
+      expect(posted.message).toMatchObject({ text, mentions: [], addressed_members: [] })
+      expect(board.deliveryDetail(posted.seq).recipients).toEqual([])
+      expect(board.concerns(board.member('alpha'), posted.message)).toBe(false)
     }
-
-    const quoted = await board.append({
-      agent: 'coordinator',
-      text: '`@name` ``@<mention>`` @sleepy @#live @#main_x @#main-2',
-    })
-    expect(quoted.warnings).toEqual(['`@#main-2` addressed nobody (unknown channel)'])
-
-    const inCodeChannels = await board.append({
-      agent: 'coordinator',
-      text: '`@#ghost` and ```\n@#old\n``` and ``@ghost``',
-    })
-    expect(inCodeChannels.warnings).toEqual([
-      '`@#ghost` addressed nobody (unknown channel)',
-      '`@#old` addressed nobody (archived channel)',
-    ])
 
     const categorized = await board.append({
       agent: 'coordinator',
+      to: ['@sleepy', '@beta', '@beta', '@failed', 'group:mix', 'group:deadgrp', 'group:failgrp'],
       text: '@ghost @beta @failed @#ghost @#old @ghost @mix @deadgrp @failgrp @zerogrp',
     })
     expect(categorized.warnings).toEqual([
-      '`@ghost` addressed nobody (unknown member)',
-      '`@beta` addressed nobody (killed member)',
-      '`@#ghost` addressed nobody (unknown channel)',
-      '`@#old` addressed nobody (archived channel)',
-      '`@zerogrp` addressed nobody (unknown member)',
+      '@beta suppressed: killed.',
+      '@deadgrp-1 suppressed: killed.',
+      '@mix-1 suppressed: killed.',
     ])
+    expect(categorized.message.addressed_members?.toSorted()).toEqual([
+      'beta',
+      'deadgrp-1',
+      'deadgrp-2',
+      'failed',
+      'failgrp-1',
+      'mix-1',
+      'mix-2',
+      'sleepy',
+    ])
+    expect(
+      board
+        .deliveryDetail(categorized.seq)
+        .recipients.filter((r) => r.status === 'suppressed')
+        .map((r) => r.recipient),
+    ).toEqual(['beta', 'deadgrp-1', 'mix-1'])
+    expect(board.concerns(board.member('sleepy'), categorized.message)).toBe(true)
 
-    const sys = await board.postSystem('@ghost @name @#main system notice')
+    const sys = await board.postSystem('@alpha @ghost @name @#main system notice')
     expect(sys.warnings).toEqual([])
+    expect(sys.message.addressed_members).toEqual([])
     board.close()
   })
 
-  it('validates post preflight with placeholder rejection, quoted bypass, and additionalRosterNames', async () => {
+  it('preserves placeholders and quoted text during preflight with or without additional roster names', () => {
     const { board } = setupBoard()
-    expect(() => board.validatePost({ agent: 'coordinator', text: '@name do slice' })).toThrow(
-      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
-    )
+    for (const text of [
+      '@name do slice',
+      'Ask @<mention> to check',
+      'Ask @member and `@name` and `@<mention>` in @#main',
+    ]) {
+      expect(board.validatePost({ agent: 'coordinator', text })).toEqual({
+        body: text,
+        channel: 'main',
+      })
+    }
+    expect(() => board.validatePost({ agent: 'coordinator', text: '   ' })).toThrow(/empty/)
     expect(() =>
-      board.validatePost({ agent: 'coordinator', text: 'Ask @<mention> to check' }),
-    ).toThrow(
-      'invalid argument: placeholder mention: `@<mention>` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
-    )
-    expect(
-      board.validatePost({
-        agent: 'coordinator',
-        text: 'Ask @member and `@name` and `@<mention>` in @#main',
-      }),
-    ).toEqual({
-      body: 'Ask @member and `@name` and `@<mention>` in @#main',
-      channel: 'main',
-    })
-    expect(
-      board.validatePost({
-        agent: 'coordinator',
-        text: '@name do slice',
-        additionalRosterNames: ['name'],
-      }),
-    ).toEqual({
-      body: '@name do slice',
-      channel: 'main',
-    })
+      board.validatePost({ agent: 'coordinator', text: '@alpha', channel: 'unknown' }),
+    ).toThrow(/does not exist/)
     board.close()
   })
 
@@ -293,10 +320,10 @@ describe('board package', () => {
     await board.unsubscribe({ name: 'beta', channel: 'parser', by: 'coordinator' })
     expect(board.member('beta')?.channels).toEqual([])
 
-    await board.append({ agent: 'alpha', text: 'in parser' })
+    await board.append({ agent: 'alpha', to: [], text: 'in parser' })
     expect(board.messages[board.messages.length - 1]).toMatchObject({ channel: 'parser' })
 
-    await board.append({ agent: 'coordinator', text: '@#parser check status' })
+    await board.append({ agent: 'coordinator', to: ['@#parser'], text: '@#parser check status' })
     const readAlpha = board.read('alpha', { since: 0, advance: false })
     const channelPost = readAlpha.messages.find((msg) => msg.text.includes('@#parser'))
     expect(channelPost?.channel_mentions).toEqual(['parser'])
@@ -304,7 +331,7 @@ describe('board package', () => {
 
     await board.archiveChannel({ name: 'parser', by: 'coordinator' })
     expect(board.homeChannelOf('alpha')).toBe('main')
-    await board.append({ agent: 'alpha', text: 'back in main' })
+    await board.append({ agent: 'alpha', to: [], text: 'back in main' })
     expect(existsSync(join(dir, 'channels.json'))).toBe(false)
 
     const visible = board.visibleTo('alpha')
@@ -324,7 +351,7 @@ describe('board package', () => {
 
   it('tolerates a torn final JSONL line on reload', async () => {
     const { board, dir } = setupBoard()
-    await board.append({ agent: 'coordinator', text: 'durable line' })
+    await board.append({ agent: 'coordinator', to: [], text: 'durable line' })
     board.close()
 
     const boardFile = join(dir, 'board.jsonl')
@@ -342,8 +369,8 @@ describe('board package', () => {
     board.addMember({ name: 'monitor', role: 'monitor', conversation_id: 'cm' })
     await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
-    await board.append({ agent: 'coordinator', text: '@#parser sync' })
-    await board.append({ agent: 'alpha', text: '@narrator hidden' })
+    await board.append({ agent: 'coordinator', to: ['@#parser'], text: '@#parser sync' })
+    await board.append({ agent: 'alpha', to: ['@narrator'], text: '@narrator hidden' })
 
     let changeEvents = 0
     const unsubChange = board.onChange(() => {
@@ -478,9 +505,9 @@ describe('board package', () => {
   it('serializes concurrent posts and channel control records with monotonic seq', async () => {
     const { board, dir } = setupBoard()
     await Promise.all([
-      board.append({ agent: 'coordinator', text: 'first post' }),
+      board.append({ agent: 'coordinator', to: [], text: 'first post' }),
       board.createChannel({ name: 'backend', topic: 'backend', by: 'coordinator' }),
-      board.append({ agent: 'alpha', text: 'second post' }),
+      board.append({ agent: 'alpha', to: [], text: 'second post' }),
     ])
     await board.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
 
@@ -494,27 +521,53 @@ describe('board package', () => {
     board.close()
   })
 
-  it('expands @group mentions into directed graph edges strictly for [1-9]\\d* members', async () => {
-    const { board } = setupBoard()
-    board.addMember({ name: 'fix-0', role: 'worker', conversation_id: 'cf0', status: 'waiting' })
-    board.addMember({ name: 'fix-01', role: 'worker', conversation_id: 'cf01', status: 'waiting' })
-    board.addMember({ name: 'fix-1', role: 'worker', conversation_id: 'cf1', status: 'waiting' })
-    board.addMember({ name: 'fix-2', role: 'worker', conversation_id: 'cf2', status: 'waiting' })
-    board.addMember({ name: 'team', role: 'worker', conversation_id: 'ct0', status: 'waiting' })
-    board.addMember({ name: 'team-1', role: 'worker', conversation_id: 'ct1', status: 'waiting' })
-
-    await board.append({ agent: 'coordinator', text: '@fix coordinate' })
-    await board.append({ agent: 'fix-1', text: '@fix sync' })
-    await board.append({ agent: 'coordinator', text: '@team exact only' })
-
-    const graph = board.graph()
-    expect(graph.edges).toEqual([
-      { from: 'coordinator', to: 'fix-1', weight: 1 },
-      { from: 'coordinator', to: 'fix-2', weight: 1 },
-      { from: 'fix-1', to: 'fix-2', weight: 1 },
-      { from: 'coordinator', to: 'team', weight: 1 },
-    ])
+  it('freezes numbered group:dev targets and keeps @dev exact in receipts, concerns and graph', async () => {
+    const { board, dir } = setupBoard()
+    for (const name of ['dev-0', 'dev-01', 'dev-1', 'dev-2']) {
+      board.addMember({ name, role: 'worker', conversation_id: 'c-' + name, status: 'waiting' })
+    }
+    await expect(
+      board.append({ agent: 'coordinator', to: ['@dev'], text: 'coordinate' }),
+    ).rejects.toThrow(/unknown recipient/i)
+    board.addMember({ name: 'dev', role: 'worker', conversation_id: 'c-dev', status: 'waiting' })
+    const group = await board.append({
+      agent: 'coordinator',
+      to: ['group:dev'],
+      text: '@dev coordinate',
+    })
+    const peer = await board.append({ agent: 'dev-1', to: ['group:dev'], text: '@all sync' })
+    const exact = await board.append({
+      agent: 'coordinator',
+      to: ['@dev'],
+      text: '@dev-2 @all group:dev',
+    })
+    board.addMember({
+      name: 'dev-3',
+      role: 'worker',
+      conversation_id: 'c-dev-3',
+      status: 'waiting',
+    })
     board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', readOnly: true })
+    for (const [seq, names] of [
+      [group.seq, ['dev-1', 'dev-2']],
+      [peer.seq, ['dev-2']],
+      [exact.seq, ['dev']],
+    ] as const) {
+      const post = reloaded.rawPostBySeq(seq)!
+      expect(reloaded.decorateMessage(post).addressed_members).toEqual(names)
+      expect(reloaded.deliveryDetail(seq).recipients.map((r) => r.recipient)).toEqual(names)
+      expect(reloaded.concerns(reloaded.member('dev-3'), post)).toBe(false)
+    }
+    expect(reloaded.concerns(reloaded.member('dev-2'), exact.message)).toBe(false)
+    expect(reloaded.graph().edges).toEqual([
+      { from: 'coordinator', to: 'dev-1', weight: 1 },
+      { from: 'coordinator', to: 'dev-2', weight: 1 },
+      { from: 'dev-1', to: 'dev-2', weight: 1 },
+      { from: 'coordinator', to: 'dev', weight: 1 },
+    ])
+    reloaded.close()
   })
 
   it('rejects non-canonical roles on roster writes and normalizes legacy verifier entries on read', () => {
@@ -683,12 +736,12 @@ describe('board package', () => {
     const board = new Board({ dir, swarmId: 'rl-burst', workspaceRoot: dir, rateLimiter })
     board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
 
-    const first = await board.append({ agent: 'coordinator', text: 'one' })
-    const second = await board.append({ agent: 'coordinator', text: 'two' })
+    const first = await board.append({ agent: 'coordinator', to: [], text: 'one' })
+    const second = await board.append({ agent: 'coordinator', to: [], text: 'two' })
     expect(first.seq).toBe(1)
     expect(second.seq).toBe(2)
 
-    await expect(board.append({ agent: 'coordinator', text: 'three' })).rejects.toThrow(
+    await expect(board.append({ agent: 'coordinator', to: [], text: 'three' })).rejects.toThrow(
       'posting too fast; slow down and retry (limit 600 posts a minute)',
     )
     expect(board.head).toBe(2)
@@ -707,34 +760,34 @@ describe('board package', () => {
     const board = new Board({ dir, swarmId: 'rl-refill', workspaceRoot: dir, rateLimiter })
     board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
 
-    await board.append({ agent: 'coordinator', text: 'p1' })
-    await board.append({ agent: 'coordinator', text: 'p2' })
+    await board.append({ agent: 'coordinator', to: [], text: 'p1' })
+    await board.append({ agent: 'coordinator', to: [], text: 'p2' })
 
     time += 0.05
-    await expect(board.append({ agent: 'coordinator', text: 'too-soon' })).rejects.toThrow(
+    await expect(board.append({ agent: 'coordinator', to: [], text: 'too-soon' })).rejects.toThrow(
       'posting too fast; slow down and retry (limit 600 posts a minute)',
     )
 
     time += 0.05
-    const recovered = await board.append({ agent: 'coordinator', text: 'p3' })
+    const recovered = await board.append({ agent: 'coordinator', to: [], text: 'p3' })
     expect(recovered.seq).toBe(3)
-    await expect(board.append({ agent: 'coordinator', text: 'drained-again' })).rejects.toThrow(
-      'posting too fast; slow down and retry (limit 600 posts a minute)',
-    )
+    await expect(
+      board.append({ agent: 'coordinator', to: [], text: 'drained-again' }),
+    ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
 
     time += 100
-    expect((await board.append({ agent: 'coordinator', text: 'p4' })).seq).toBe(4)
-    expect((await board.append({ agent: 'coordinator', text: 'p5' })).seq).toBe(5)
-    await expect(board.append({ agent: 'coordinator', text: 'capped' })).rejects.toThrow(
+    expect((await board.append({ agent: 'coordinator', to: [], text: 'p4' })).seq).toBe(4)
+    expect((await board.append({ agent: 'coordinator', to: [], text: 'p5' })).seq).toBe(5)
+    await expect(board.append({ agent: 'coordinator', to: [], text: 'capped' })).rejects.toThrow(
       'posting too fast; slow down and retry (limit 600 posts a minute)',
     )
 
     time -= 50
-    await expect(board.append({ agent: 'coordinator', text: 'backward-clock' })).rejects.toThrow(
-      'posting too fast; slow down and retry (limit 600 posts a minute)',
-    )
+    await expect(
+      board.append({ agent: 'coordinator', to: [], text: 'backward-clock' }),
+    ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
     time += 0.1
-    expect((await board.append({ agent: 'coordinator', text: 'p6' })).seq).toBe(6)
+    expect((await board.append({ agent: 'coordinator', to: [], text: 'p6' })).seq).toBe(6)
     board.close()
   })
 
@@ -750,24 +803,26 @@ describe('board package', () => {
     board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
     board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1' })
 
-    await expect(board.append({ agent: 'coordinator', text: '   ' })).rejects.toThrow(/empty/)
-    await expect(board.append({ agent: 'coordinator', text: '@name invalid' })).rejects.toThrow(
-      /placeholder mention/,
+    await expect(board.append({ agent: 'coordinator', to: [], text: '   ' })).rejects.toThrow(
+      /empty/,
     )
-    await expect(board.append({ agent: 'coordinator', text: '@#main invalid' })).rejects.toThrow(
-      /`@#main` is everyone/,
-    )
+    await expect(
+      board.append({ agent: 'coordinator', to: ['@name'], text: '@name invalid' }),
+    ).rejects.toThrow(/unknown recipient.*@name/i)
+    await expect(
+      board.append({ agent: 'coordinator', to: ['@#main'], text: '@#main invalid' }),
+    ).rejects.toThrow(/use "@all".*@#main/i)
 
     let postEvents = 0
     board.onPost(() => {
       postEvents += 1
     })
 
-    const posted = await board.append({ agent: 'coordinator', text: 'uses single token' })
+    const posted = await board.append({ agent: 'coordinator', to: [], text: 'uses single token' })
     expect(posted.seq).toBe(1)
     expect(postEvents).toBe(1)
 
-    await expect(board.append({ agent: 'alpha', text: 'blocked post' })).rejects.toThrow(
+    await expect(board.append({ agent: 'alpha', to: [], text: 'blocked post' })).rejects.toThrow(
       'posting too fast; slow down and retry (limit 600 posts a minute)',
     )
     expect(postEvents).toBe(1)
@@ -781,11 +836,11 @@ describe('board package', () => {
     expect(board.head).toBe(5)
 
     await expect(
-      board.append({ agent: 'coordinator', text: 'still rate limited' }),
+      board.append({ agent: 'coordinator', to: [], text: 'still rate limited' }),
     ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
 
     time += 0.1
-    const afterRefill = await board.append({ agent: 'alpha', text: 'recovered' })
+    const afterRefill = await board.append({ agent: 'alpha', to: [], text: 'recovered' })
     expect(afterRefill.seq).toBe(6)
     expect(postEvents).toBe(2)
     board.close()
@@ -805,18 +860,18 @@ describe('board package', () => {
         boardB.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'cb' })
 
         for (let i = 1; i <= 300; i += 1) {
-          await boardA.append({ agent: 'coordinator', text: `a-${String(i)}` })
-          await boardB.append({ agent: 'coordinator', text: `b-${String(i)}` })
+          await boardA.append({ agent: 'coordinator', to: [], text: `a-${String(i)}` })
+          await boardB.append({ agent: 'coordinator', to: [], text: `b-${String(i)}` })
         }
         expect(boardA.head).toBe(300)
         expect(boardB.head).toBe(300)
 
-        await expect(boardB.append({ agent: 'coordinator', text: 'b-301' })).rejects.toThrow(
-          'posting too fast; slow down and retry (limit 600 posts a minute)',
-        )
-        await expect(boardA.append({ agent: 'coordinator', text: 'a-301' })).rejects.toThrow(
-          'posting too fast; slow down and retry (limit 600 posts a minute)',
-        )
+        await expect(
+          boardB.append({ agent: 'coordinator', to: [], text: 'b-301' }),
+        ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+        await expect(
+          boardA.append({ agent: 'coordinator', to: [], text: 'a-301' }),
+        ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
 
         const ch = await boardA.createChannel({
           name: 'urgent',
@@ -826,11 +881,11 @@ describe('board package', () => {
         expect(ch.name).toBe('urgent')
 
         vi.advanceTimersByTime(100)
-        const refilled = await boardB.append({ agent: 'coordinator', text: 'b-recovered' })
+        const refilled = await boardB.append({ agent: 'coordinator', to: [], text: 'b-recovered' })
         expect(refilled.seq).toBe(301)
 
         await expect(
-          boardA.append({ agent: 'coordinator', text: 'a-still-limited' }),
+          boardA.append({ agent: 'coordinator', to: [], text: 'a-still-limited' }),
         ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
       } finally {
         boardA.close()
@@ -1131,8 +1186,18 @@ describe('board package', () => {
       'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
     )
 
-    await board.append({ agent: 'coordinator', text: 'visible via wildcard', channel: 'api' })
-    await board.append({ agent: 'coordinator', text: '@#api wildcard mention', channel: 'api' })
+    await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'visible via wildcard',
+      channel: 'api',
+    })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@#api'],
+      text: '@#api wildcard mention',
+      channel: 'api',
+    })
     expect(board.visibleTo('alpha').map((m) => m.text)).toEqual([
       'visible via wildcard',
       '@#api wildcard mention',
@@ -1169,19 +1234,33 @@ describe('board package', () => {
     await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
     await board.createChannel({ name: 'secret', topic: 'secret', by: 'coordinator' })
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
-    const mainPost = await board.append({ agent: 'coordinator', text: '@alpha main post' })
+    const mainPost = await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha main post',
+    })
     const secretPost = await board.append({
       agent: 'coordinator',
+      to: [],
       text: 'unsubscribed secret',
       channel: 'secret',
     })
     const parserPost = await board.append({
       agent: 'coordinator',
+      to: [],
       text: 'parser post',
       channel: 'parser',
     })
-    const third = await board.append({ agent: 'coordinator', text: 'third ' + 'x'.repeat(50) })
-    const fourth = await board.append({ agent: 'coordinator', text: 'fourth ' + 'y'.repeat(50) })
+    const third = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'third ' + 'x'.repeat(50),
+    })
+    const fourth = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'fourth ' + 'y'.repeat(50),
+    })
 
     const exact = board.read('alpha', {
       seqs: [mainPost.seq, secretPost.seq, parserPost.seq],
@@ -1218,12 +1297,12 @@ describe('board package', () => {
     const capBoard = new Board({ dir: capDir, swarmId: 'cap-32k', workspaceRoot: capDir })
     capBoard.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
     capBoard.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
-    await capBoard.append({ agent: 'coordinator', text: 'a'.repeat(20_000) })
+    await capBoard.append({ agent: 'coordinator', to: [], text: 'a'.repeat(20_000) })
     const singleFits = capBoard.read('alpha', { since: 0, advance: false })
     expect(singleFits.trimmed).toBe(false)
     expect(singleFits.messages).toHaveLength(1)
 
-    await capBoard.append({ agent: 'coordinator', text: 'b'.repeat(20_000) })
+    await capBoard.append({ agent: 'coordinator', to: [], text: 'b'.repeat(20_000) })
     const pairTrims = capBoard.read('alpha', { since: 0, advance: false })
     expect(pairTrims.trimmed).toBe(true)
     expect(pairTrims.messages).toHaveLength(1)
@@ -1239,10 +1318,18 @@ describe('board package', () => {
     await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
 
-    const m1 = await board.append({ agent: 'coordinator', text: `first ${'x'.repeat(40)}` })
-    const m2 = await board.append({ agent: 'coordinator', text: `second ${'y'.repeat(40)}` })
-    const m3 = await board.append({ agent: 'coordinator', text: `third ${'z'.repeat(40)}` })
-    const m4 = await board.append({ agent: 'coordinator', text: `fourth ${'w'.repeat(40)}` })
+    const m1 = await board.append({ agent: 'coordinator', to: [], text: `first ${'x'.repeat(40)}` })
+    const m2 = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: `second ${'y'.repeat(40)}`,
+    })
+    const m3 = await board.append({ agent: 'coordinator', to: [], text: `third ${'z'.repeat(40)}` })
+    const m4 = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: `fourth ${'w'.repeat(40)}`,
+    })
 
     const oldest = board.read('alpha', { since: 0, limit: 4, maxBytes: 180 })
     expect(oldest.trimmed).toBe(true)
@@ -1273,11 +1360,13 @@ describe('board package', () => {
 
     const p1 = await board.append({
       agent: 'coordinator',
+      to: [],
       text: `parser-1 ${'p'.repeat(40)}`,
       channel: 'parser',
     })
     const p2 = await board.append({
       agent: 'coordinator',
+      to: [],
       text: `parser-2 ${'q'.repeat(40)}`,
       channel: 'parser',
     })
@@ -1333,23 +1422,31 @@ describe('board package', () => {
     await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
 
-    const ordinary = await board.append({ agent: 'coordinator', text: 'initial ordinary note' })
+    const ordinary = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'initial ordinary note',
+    })
     const mention1 = await board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: `@alpha handle first ${'a'.repeat(50)}`,
     })
     const selfPost = await board.append({
       agent: 'alpha',
+      to: [],
       text: 'alpha self post',
       channel: 'main',
     })
     const parserMention = await board.append({
       agent: 'coordinator',
+      to: ['@#parser'],
       text: '@#parser channel mention',
       channel: 'parser',
     })
     const mention2 = await board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: `@alpha handle second ${'b'.repeat(50)}`,
     })
 
@@ -1458,14 +1555,24 @@ describe('board package', () => {
     await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
     await board.subscribe({ name: 'beta', channel: 'ui', by: 'coordinator' })
 
-    const p1 = await board.append({ agent: 'coordinator', text: 'boot on main' })
+    const p1 = await board.append({ agent: 'coordinator', to: [], text: 'boot on main' })
     board.markRead('alpha', p1.seq)
     board.markRead('beta', p1.seq)
 
-    await board.append({ agent: 'alpha', text: 'alpha self post on api', channel: 'api' })
-    await board.append({ agent: 'coordinator', text: 'api work item', channel: 'api' })
-    const p4 = await board.append({ agent: 'coordinator', text: 'ui work item', channel: 'ui' })
-    await board.append({ agent: 'coordinator', text: '@alpha check ui too', channel: 'ui' })
+    await board.append({ agent: 'alpha', to: [], text: 'alpha self post on api', channel: 'api' })
+    await board.append({ agent: 'coordinator', to: [], text: 'api work item', channel: 'api' })
+    const p4 = await board.append({
+      agent: 'coordinator',
+      to: [],
+      text: 'ui work item',
+      channel: 'ui',
+    })
+    await board.append({
+      agent: 'coordinator',
+      to: ['@alpha'],
+      text: '@alpha check ui too',
+      channel: 'ui',
+    })
     board.markParkBlocked('alpha', p4.seq)
 
     const status = board.status()
@@ -1492,7 +1599,7 @@ describe('board package', () => {
 
   it('renders compact statusMarkdown with title/swarmId fallback, stopped hint, and channels gating', async () => {
     const { board } = setupBoard()
-    const posted = await board.append({ agent: 'alpha', text: 'initial slice' })
+    const posted = await board.append({ agent: 'alpha', to: [], text: 'initial slice' })
     board.transitionMember('beta', { type: 'kill' })
 
     expect(board.statusMarkdown()).toBe(
@@ -1553,7 +1660,7 @@ describe('board package', () => {
     const { board } = setupBoard()
     board.transitionMember('beta', { type: 'kill' })
     board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
-    const p1 = await board.append({ agent: 'alpha', text: 'first post' })
+    const p1 = await board.append({ agent: 'alpha', to: [], text: 'first post' })
     board.markRead('alpha', p1.seq)
     board.transitionMember('alpha', { type: 'park', since: p1.seq, mentionsOnly: false })
 
@@ -1576,6 +1683,7 @@ describe('board package', () => {
     await board.subscribe({ name: 'alpha', channel: 'ui', by: 'coordinator' })
     const p2 = await board.append({
       agent: 'coordinator',
+      to: ['@alpha'],
       text: '@alpha review api',
       channel: 'api',
     })
@@ -1667,6 +1775,7 @@ describe('board package', () => {
 
     const posted = await board.append({
       agent: 'coordinator',
+      to: ['@legacy-inactive', '@legacy-failed'],
       text: '@legacy-inactive @legacy-failed check',
     })
     expect(posted.warnings).toEqual([])
@@ -2165,6 +2274,7 @@ describe('board package', () => {
       const { Board: IsolatedBoard } = await import('@host/board')
       const board = new IsolatedBoard({ dir, swarmId: 'atomic-board', workspaceRoot: dir })
       try {
+        expect(renameCalls.filter((call) => call.toPath === board.membersFile)).toHaveLength(1)
         board.setTitle('Phase One')
         board.setTitle('Phase Two')
         board.setFinished(true)
@@ -2189,8 +2299,8 @@ describe('board package', () => {
         const membersRenameTemps = renameCalls
           .filter((call) => call.toPath === board.membersFile)
           .map((call) => call.fromPath)
-        expect(membersRenameTemps).toHaveLength(2)
-        expect(new Set(membersRenameTemps).size).toBe(2)
+        expect(membersRenameTemps).toHaveLength(3)
+        expect(new Set(membersRenameTemps).size).toBe(3)
         expect(renameCalls.some((call) => call.toPath === board.runtimeFile)).toBe(true)
         expect(renameCalls.filter((call) => call.toPath === board.viewFile)).toHaveLength(2)
 
@@ -2224,6 +2334,13 @@ describe('board package', () => {
 
   it('persists stage.json atomically, deduplicates by canonical key, and emits onStageChange without writing board.jsonl', () => {
     const { board, dir } = setupBoard()
+    const privateRoot = makeTempDir()
+    board.updateMemberMetadata('alpha', {
+      workspace: { kind: 'share', path: privateRoot, owned: true },
+    })
+    mkdirSync(join(privateRoot, 'dist'))
+    const nebula = join(privateRoot, 'dist', 'nebula.html')
+    writeFileSync(nebula, '<h1>Nebula</h1>')
     const stageEvents: Array<ReturnType<Board['stageSnapshot']>> = []
     const postSpy = vi.fn()
     const changeSpy = vi.fn()
@@ -2256,6 +2373,7 @@ describe('board package', () => {
     expect(changeSpy).not.toHaveBeenCalled()
     expect(stageEvents).toHaveLength(1)
 
+    writeFileSync(nebula, '<h1>Nebula updated</h1>')
     const second = board.upsertStageArtifact({
       member: 'alpha',
       workspaceMode: 'share',
@@ -2292,7 +2410,7 @@ describe('board package', () => {
     reloaded.close()
   })
 
-  it('hydrates persisted workspaceRoot on cold readOnly mount and avoids writing stage.json', () => {
+  it('hydrates the root read-only without substituting same-name files for a killed member’s artifacts', () => {
     const dir = makeTempDir()
     const ws = makeTempDir()
     const board = new Board({ dir, swarmId: 'cold-stage-board', workspaceRoot: ws })
@@ -2311,7 +2429,19 @@ describe('board package', () => {
       workspace: { kind: 'share', path: join(dir, 'ws-webgl'), owned: true },
     })
     mkdirSync(join(ws, 'preview'), { recursive: true })
-    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged</h1>', 'utf8')
+    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Unrelated</h1>', 'utf8')
+    writeFileSync(join(ws, 'preview', 'live.html'), '<h1>Original</h1>')
+    const inherited = board.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:preview/live.html',
+      target: 'preview/live.html',
+      kind: 'html',
+    })
+    const privatePreview = join(dir, 'ws-webgl', 'preview')
+    mkdirSync(privatePreview, { recursive: true })
+    writeFileSync(join(privatePreview, 'merged.html'), '<h1>Private</h1>')
+    writeFileSync(join(privatePreview, 'unmerged.html'), '<h1>Unmerged</h1>')
     const merged = board.upsertStageArtifact({
       member: 'webgl',
       workspaceMode: 'share',
@@ -2326,21 +2456,33 @@ describe('board package', () => {
       target: 'preview/unmerged.html',
       kind: 'html',
     })
+    expect(board.stageSnapshot().artifacts.map((item) => item.id)).toEqual([
+      inherited.artifact.id,
+      merged.artifact.id,
+      unmerged.artifact.id,
+    ])
     board.transitionMember('webgl', { type: 'kill' })
+    expect(board.stageArtifact(merged.artifact.id)).toBeNull()
+    expect(board.stageArtifact(unmerged.artifact.id)).toBeNull()
     board.close()
+    const diskBefore = readFileSync(board.stageFile, 'utf8')
+    expect(diskBefore).toContain(merged.artifact.id)
+    expect(diskBefore).toContain(unmerged.artifact.id)
 
     const cold = new Board({ dir, swarmId: 'cold-stage-board', readOnly: true })
     expect(cold.workspaceRoot).toBe(resolve(ws))
     const artifacts = cold.stageSnapshot().artifacts
-    expect(artifacts.find((item) => item.id === merged.artifact.id)?.workspaceReleased).toBe(false)
+    expect(artifacts.map((item) => item.id)).toEqual([inherited.artifact.id])
+    expect(artifacts[0]?.workspaceReleased).toBe(false)
+    expect(cold.stageArtifact(merged.artifact.id)).toBeNull()
     expect(artifacts.find((item) => item.id === unmerged.artifact.id)).toBeUndefined()
     expect(cold.stageArtifact(unmerged.artifact.id)).toBeNull()
 
-    const diskBefore = readFileSync(cold.stageFile, 'utf8')
     expect(cold.refreshStageReleaseState()).toBe(false)
     expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
-    rmSync(join(ws, 'preview', 'merged.html'))
+    rmSync(join(ws, 'preview', 'live.html'))
     expect(cold.refreshStageReleaseState()).toBe(true)
+    expect(cold.stageArtifact(inherited.artifact.id)).toBeNull()
     expect(cold.stageArtifact(merged.artifact.id)).toBeNull()
     expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
     cold.close()
@@ -2369,7 +2511,9 @@ describe('board package', () => {
 
     const { board, dir } = setupBoard()
     const shareWs = join(dir, 'ws-alpha-share')
-    mkdirSync(shareWs, { recursive: true })
+    mkdirSync(join(shareWs, 'renders'), { recursive: true })
+    mkdirSync(join(dir, 'renders'), { recursive: true })
+    writeFileSync(join(dir, 'renders', 'scene.html'), '<h1>Different workspace</h1>')
     board.addMember({
       name: 'sharer',
       role: 'worker',
@@ -2391,6 +2535,9 @@ describe('board package', () => {
     expect(upserted.artifact.title.startsWith('Line1 Line2 ')).toBe(true)
     expect(Array.from(upserted.artifact.title).some((ch) => ch.charCodeAt(0) < 32)).toBe(false)
 
+    expect(board.stageArtifact(upserted.artifact.id)).toBeNull()
+    expect(board.stageSnapshot().artifacts).toEqual([])
+    writeFileSync(join(shareWs, 'renders', 'scene.html'), '<h1>Private scene</h1>')
     const lookupLive = board.stageArtifact(upserted.artifact.id)
     expect(lookupLive?.id).toBe(upserted.artifact.id)
     expect(lookupLive?.workspaceReleased).toBe(false)
@@ -3213,8 +3360,8 @@ describe('board package', () => {
       const board = new IsolatedBoard({ dir, swarmId: 'read-once', workspaceRoot: dir })
       board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
       board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1' })
-      const p1 = await board.append({ agent: 'coordinator', text: '@alpha first' })
-      const p2 = await board.append({ agent: 'coordinator', text: '@alpha second' })
+      const p1 = await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha first' })
+      const p2 = await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha second' })
       let changeCount = 0
       const unsub = board.onChange(() => {
         changeCount += 1
@@ -3237,7 +3384,7 @@ describe('board package', () => {
       expect(changeCount).toBe(0)
       expect(renameTargets).toEqual([])
 
-      const p3 = await board.append({ agent: 'coordinator', text: '@alpha third' })
+      const p3 = await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha third' })
       board.updateMemberMetadata('alpha', { notified_seqs: [p3.seq] })
       changeCount = 0
       renameTargets.length = 0

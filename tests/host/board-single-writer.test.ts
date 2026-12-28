@@ -37,7 +37,7 @@ describe('Ticket 03 single writer ownership and monotonic seq floor', () => {
     symlinkSync(dir, alias)
 
     const writer = seedFixture(dir)
-    const p1 = await writer.append({ agent: 'coordinator', text: 'first' })
+    const p1 = await writer.append({ agent: 'coordinator', to: [], text: 'first' })
     expect(p1.seq).toBe(1)
 
     expect(() => new Board({ dir, swarmId: 'lock-test', workspaceRoot: dir })).toThrow(/locked/i)
@@ -51,7 +51,7 @@ describe('Ticket 03 single writer ownership and monotonic seq floor', () => {
 
     writer.close()
     const reopened = new Board({ dir: alias, swarmId: 'lock-test', workspaceRoot: dir })
-    const p2 = await reopened.append({ agent: 'coordinator', text: 'second' })
+    const p2 = await reopened.append({ agent: 'coordinator', to: [], text: 'second' })
     expect(p2.seq).toBe(2)
     reopened.close()
   })
@@ -59,7 +59,7 @@ describe('Ticket 03 single writer ownership and monotonic seq floor', () => {
   it('never reuses a reserved seq from seq-floor.json and keeps unused reservations invisible as head', async () => {
     const dir = makeTempDir()
     const board = seedFixture(dir)
-    const p1 = await board.append({ agent: 'coordinator', text: 'committed-1' })
+    const p1 = await board.append({ agent: 'coordinator', to: [], text: 'committed-1' })
     expect(p1.seq).toBe(1)
     board.close()
 
@@ -67,7 +67,7 @@ describe('Ticket 03 single writer ownership and monotonic seq floor', () => {
     const recovered = new Board({ dir, swarmId: 'lock-test', workspaceRoot: dir })
     expect(recovered.head).toBe(1)
     expect(recovered.reservedFloor).toBe(5)
-    const p6 = await recovered.append({ agent: 'coordinator', text: 'after-floor' })
+    const p6 = await recovered.append({ agent: 'coordinator', to: [], text: 'after-floor' })
     expect(p6.seq).toBe(6)
     expect(recovered.head).toBe(6)
     recovered.close()

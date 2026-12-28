@@ -90,3 +90,4 @@ export type {
   UpsertStageArtifactInput,
   UpsertStageArtifactResult,
 }
+export { resolveStageOrigin, stageWorkspaceOrigin, type StageOrigin } from './stage/origin.ts'

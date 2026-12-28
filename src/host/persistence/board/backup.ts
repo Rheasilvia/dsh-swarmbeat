@@ -114,8 +114,8 @@ export function promoteVerifiedBoardBackup(dir: string, journal: BoardMigrationJ
   const prevPointer = readLatestBoardBackupPointer(dir)
 
   mkdirSync(targetBackupDir, { recursive: true })
-  for (const fileName of journal.affectedFiles) {
-    const entry = journal.backupManifest[fileName]
+  const files = { ...journal.backupManifest, ...journal.workspaceManifests }
+  for (const [fileName, entry] of Object.entries(files)) {
     if (entry === undefined || !entry.existed) continue
     const bytes = readVerifiedFile(join(srcBackupDir, fileName), entry.sha256!, entry.size!)
     if (bytes === null) {
@@ -141,7 +141,7 @@ export function promoteVerifiedBoardBackup(dir: string, journal: BoardMigrationJ
     fromVersion: journal.fromVersion,
     toVersion: journal.toVersion,
     createdAt: journal.startedAt,
-    files: journal.backupManifest,
+    files,
   })
 
   writeJsonAtomic(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL), {

@@ -1005,11 +1005,11 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
     expect(withoutSkills.skillsCap).toBe(false)
     expect(withoutSkills.prompt).toContain('as_of_seq')
     expect(withoutSkills.prompt).toContain('workstreams')
-    expect(withoutSkills.prompt).not.toContain('call `skill{name:"swarm-narrator-schema"}`')
+    expect(withoutSkills.prompt).not.toContain('load skill `swarm-narrator-schema`')
 
     const withSkills = await runMount(true)
     expect(withSkills.skillsCap).toBe(true)
-    expect(withSkills.prompt).toContain('call `skill{name:"swarm-narrator-schema"}`')
+    expect(withSkills.prompt).toContain('load skill `swarm-narrator-schema`')
     expect(withSkills.prompt).not.toContain('feedback_ack')
   })
 })
