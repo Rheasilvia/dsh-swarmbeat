@@ -1,0 +1,3 @@
+*.patch text eol=lf
+quotas/environment/workspace/* text eol=lf
+quotas/tests/* text eol=lf

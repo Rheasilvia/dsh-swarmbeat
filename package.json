@@ -112,6 +112,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
+    "test:harbor": "vitest run tests/integration/harbor",
+    "test:harbor:offline": "pnpm run test:harbor && cd tests/integration/harbor/runner && uv run --offline --python 3.12 --with-requirements requirements-offline.txt python -B -m unittest discover -v",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:pack-smoke": "tsx scripts/dsh-dev.ts pack-smoke",

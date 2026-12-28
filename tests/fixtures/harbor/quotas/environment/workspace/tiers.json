@@ -1,0 +1,5 @@
+{
+  "free": { "monthlyCap": 100, "burstCap": 20 },
+  "pro": { "monthlyCap": 1000, "burstCap": 150 },
+  "enterprise": { "monthlyCap": 5000, "burstCap": 500 }
+}

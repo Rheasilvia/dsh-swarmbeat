@@ -108,6 +108,14 @@ jobs:
       - name: Run parallel quality, build, and test checks
         if: needs.changes.outputs.code != 'false'
         uses: ./.github/actions/run-checks
+      - name: Run Harbor controller regressions
+        if: needs.changes.outputs.code != 'false'
+        working-directory: tests/integration/harbor/runner
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          python="$RUNNER_TEMP/harbor/bin/python"
+          "$python" -m pip install -r requirements-offline.txt
+          "$python" -B -m unittest discover -v
 
   host-smoke:
     needs: changes

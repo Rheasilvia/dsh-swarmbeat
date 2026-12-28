@@ -187,6 +187,9 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     )
     expect(check).toContain("if: needs.changes.outputs.code != 'false'")
     expect(check).toContain('uses: ./.github/actions/run-checks')
+    expect(check).toContain('working-directory: tests/integration/harbor/runner')
+    expect(check).toContain('pip install -r requirements-offline.txt')
+    expect(check).toContain('-B -m unittest discover -v')
 
     const hostSmoke = block(source, 2, 'host-smoke')
     expect(hostSmoke).toContain('    needs: changes')
