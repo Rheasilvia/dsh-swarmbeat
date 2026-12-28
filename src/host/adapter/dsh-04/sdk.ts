@@ -1,7 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
-import type { SessionHeaderMeta, SessionId } from '@deepseek-ai/dsh-session'
-import type { DshWorkingDirectoryHost, DshWritableSessionData } from '@host/compat'
+import type {
+  Session,
+  SessionEvent,
+  SessionHeader,
+  SessionHeaderMeta,
+  SessionId,
+  SessionLogOffset,
+} from '@deepseek-ai/dsh-session'
+import type { DshWorkingDirectoryHost, DshWorkingDirectoryService } from '@host/compat'
 
 export type Dsh04AgentSetup = (childCtx: Context, childAgent: Agent) => Promise<void> | void
 
@@ -53,9 +60,46 @@ export interface Dsh04RequestFinishPayload {
 export type Dsh04RequestFinishAction =
   { readonly kind: 'retry'; readonly beforeResend?: () => Promise<void> } | undefined
 
-export interface Dsh04WorkingDirectoryAccessRequest {
-  readonly agent: Agent
-  readonly path: string | null
-  readonly signal: AbortSignal
-  readonly host?: DshWorkingDirectoryHost | null
+export interface Dsh04WorkingDirectoryService extends DshWorkingDirectoryService {
+  readonly set?: (
+    target: Agent,
+    path: string,
+    signal?: AbortSignal,
+    host?: DshWorkingDirectoryHost | null,
+  ) => Promise<string>
+}
+
+export type DshAllowedExecHost =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }
+
+export interface DshExecHostPolicyService {
+  readonly canSwitchHosts?: (session: Session) => boolean
+  readonly allowedHosts?: (session: Session) => readonly DshAllowedExecHost[]
+  readonly setAllowedHosts?: (session: Session, hosts: readonly DshAllowedExecHost[]) => void
+  readonly currentHost?: (session: Session) => DshAllowedExecHost
+}
+
+export interface DshWritableSessionData {
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffset
+  close(): Promise<void>
+}
+
+export interface DshSessionDataCreateOptions {
+  readonly seed?: readonly SessionEvent[]
+  readonly inheritedEventCount?: SessionLogOffset
+  readonly parentSource?: {
+    readonly sessionId: SessionId
+    readonly endSeq: SessionLogOffset
+  }
+  readonly signal?: AbortSignal
+}
+
+export interface DshSessionDataService {
+  readonly create?: (
+    id: SessionId,
+    meta?: SessionHeaderMeta,
+    options?: DshSessionDataCreateOptions,
+  ) => Promise<DshWritableSessionData>
 }

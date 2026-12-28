@@ -14,7 +14,7 @@ export function registerDsh04RequestFailureHook(
   agent: Agent,
   handler: DshRequestFailureHandler,
 ): () => void {
-  const subscribe = agent.ctx.on.bind(agent.ctx) as unknown as RequestFinishSubscriber
+  const subscribe = agent.ctx.on.bind(agent.ctx) as RequestFinishSubscriber
   return subscribe('agent/request-finish', async (payload, next) => {
     const reason = payload.reason
     if (

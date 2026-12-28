@@ -1,6 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { DSH_RUNTIME_PROVIDER_SERVICE } from '@host/adapter'
-import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@host/providers'
+import { createDshProviderToolkit, DSH_RUNTIME_PROVIDER_SERVICE } from '@host/adapter'
+import { createProvider as createDsh03 } from '@host/adapter/dsh-03'
+import { createProvider as createDsh04 } from '@host/adapter/dsh-04'
+
+export function createDsh03RuntimeProvider() {
+  return createDsh03(createDshProviderToolkit())
+}
+
+export function createDsh04RuntimeProvider() {
+  return createDsh04(createDshProviderToolkit())
+}
 
 export function provideDsh03Runtime(ctx: Context, version = '0.3.0-rc.5'): void {
   ctx.provide('pluginPackages', {

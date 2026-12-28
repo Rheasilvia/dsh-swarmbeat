@@ -1,12 +1,8 @@
 import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
-import type {
-  Agent,
-  AgentOptions,
-  CreateAgentOptions,
-  ModelSelection,
-} from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { createAssistantMessage, type LlmFailure, type UserMessage } from '@deepseek-ai/dsh-llm'

@@ -28,10 +28,10 @@ import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import type {
   DshAllowedExecHost,
   DshSessionDataCreateOptions,
-  DshWorkingDirectoryHost,
   DshWritableSessionData,
-} from '@host/compat'
-import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@host/providers'
+  DshWorkingDirectoryHost,
+} from '@host/adapter/dsh-04'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { CreateMemberSpec } from '@host/swarm'
 import { WorkspaceManager } from '@host/workspace'
 import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'

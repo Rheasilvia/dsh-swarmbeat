@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'

@@ -18,7 +18,7 @@ import {
 import { assembleSystemPrompt, skillsForPublicRole, TOOL_JSON_SCHEMAS } from '@host/agent'
 import { buildSwarmToolsForMember } from '@host'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@host/providers'
+import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from '../swarm/scripted/adapter.ts'
 

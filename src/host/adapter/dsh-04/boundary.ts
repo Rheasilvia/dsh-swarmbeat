@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { DshProviderToolkit, IsolationFailureCode } from '@host/adapter'
 import {
-  installWorkingDirectoryAccessGuard as installSharedWorkingDirectoryAccessGuard,
+  installWorkingDirectoryAccessGuard,
   pinAssignedWorkspaces,
   resolveIsolatedMemberWorkspaces,
   type PinnedWorkspace,
@@ -37,17 +37,6 @@ export function verifyIsolatedBoundary(
   if (!hostCheck.ok) return hostCheck
 
   return toolkit.isolation.verifyIsolatedBoundary(ctx, session, assignedWorkspaces)
-}
-
-export function installWorkingDirectoryAccessGuard(
-  toolkit: DshProviderToolkit,
-  ctx: Context,
-  agent: Agent,
-  readBoundary: () => TrackedMemberBoundary,
-): () => void {
-  return installSharedWorkingDirectoryAccessGuard(toolkit, ctx, agent, readBoundary, {
-    rejectRemoteHost: true,
-  })
 }
 
 interface TrackedBoundaryRecord {

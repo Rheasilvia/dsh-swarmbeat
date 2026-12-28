@@ -164,7 +164,7 @@ jobs:
             "dsh-profiles-rc3" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc3.jsonl' \
             "dsh-profiles-rc4" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc4/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc4.jsonl' \
             "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json' \
-            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules' \
+            "typecheck-dual-sdk" 'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh03-sdk ../rc3/node_modules --dsh04-sdk ../rc4/node_modules' \
             "pack-smoke-rc3" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"' \
             "pack-smoke-rc4" 'DSH_BIN="$(realpath ../rc4/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
 

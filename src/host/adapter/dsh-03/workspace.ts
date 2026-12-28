@@ -135,17 +135,11 @@ export async function bindDsh03MemberWorkspaces(
         if (assignments.get(agent.session) === pinned.pinned) assignments.delete(agent.session)
       })
       writableDisposers.push(
-        installWorkingDirectoryAccessGuard(
-          toolkit,
-          ctx,
-          agent,
-          () => ({
-            memberName,
-            isolated: true,
-            assignedWorkspaces: pinned.pinned,
-          }),
-          { rejectRemoteHost: true },
-        ),
+        installWorkingDirectoryAccessGuard(toolkit, ctx, agent, () => ({
+          memberName,
+          isolated: true,
+          assignedWorkspaces: pinned.pinned,
+        })),
       )
     }
     return writableDisposers

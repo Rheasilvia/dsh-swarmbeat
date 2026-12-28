@@ -2,7 +2,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { DshProviderToolkit } from '@host/adapter'
-import type { DshAllowedExecHost } from '@host/compat'
+import type {
+  DshAllowedExecHost,
+  Dsh04WorkingDirectoryService,
+  DshExecHostPolicyService,
+} from './sdk.ts'
 
 export const LOCAL_ALLOWED_HOSTS: readonly DshAllowedExecHost[] = Object.freeze([
   Object.freeze({ kind: 'local' as const }),
@@ -32,7 +36,11 @@ export function assertCallerAllowsLocalExecHost(
   delegatingParent: Agent,
   forked: boolean,
 ): void {
-  const wd = toolkit.lookupOptionalService(delegatingParent.ctx, 'workingDirectory', hostCtx)
+  const wd = toolkit.lookupOptionalService<Dsh04WorkingDirectoryService>(
+    delegatingParent.ctx,
+    'workingDirectory',
+    hostCtx,
+  )
   if (typeof wd?.host === 'function') {
     const activeWdHost = wd.host(delegatingParent.session)
     if (activeWdHost !== undefined) {
@@ -43,7 +51,7 @@ export function assertCallerAllowsLocalExecHost(
       )
     }
   }
-  const execHostPolicy = toolkit.lookupOptionalService(
+  const execHostPolicy = toolkit.lookupOptionalService<DshExecHostPolicyService>(
     delegatingParent.ctx,
     'execHostPolicy',
     hostCtx,
@@ -93,7 +101,11 @@ export function lockSessionLocalExecHost(
     const check = verifyLocalExecHostBoundary(toolkit, primaryCtx, session, { fallbackCtx })
     if (!check.ok) throw fail(check.reason)
   }
-  const execHostPolicy = toolkit.lookupOptionalService(primaryCtx, 'execHostPolicy', fallbackCtx)
+  const execHostPolicy = toolkit.lookupOptionalService<DshExecHostPolicyService>(
+    primaryCtx,
+    'execHostPolicy',
+    fallbackCtx,
+  )
   if (execHostPolicy === undefined) return
   if (typeof execHostPolicy.setAllowedHosts === 'function') {
     try {
@@ -128,7 +140,11 @@ export function verifyLocalExecHostBoundary(
   session: Session,
   options?: { readonly requireLockedLocalOnly?: boolean; readonly fallbackCtx?: Context },
 ): ExecHostBoundaryCheckResult {
-  const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory', options?.fallbackCtx)
+  const wd = toolkit.lookupOptionalService<Dsh04WorkingDirectoryService>(
+    ctx,
+    'workingDirectory',
+    options?.fallbackCtx,
+  )
   if (typeof wd?.host === 'function') {
     const wdHost = wd.host(session)
     if (wdHost !== undefined) {
@@ -139,7 +155,11 @@ export function verifyLocalExecHostBoundary(
       }
     }
   }
-  const execHostPolicy = toolkit.lookupOptionalService(ctx, 'execHostPolicy', options?.fallbackCtx)
+  const execHostPolicy = toolkit.lookupOptionalService<DshExecHostPolicyService>(
+    ctx,
+    'execHostPolicy',
+    options?.fallbackCtx,
+  )
   if (execHostPolicy === undefined) return { ok: true }
   if (typeof execHostPolicy.currentHost === 'function') {
     const current = execHostPolicy.currentHost(session)

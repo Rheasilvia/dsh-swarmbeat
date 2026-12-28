@@ -29,12 +29,7 @@ export function readLastSessionEvent(
   session: Session,
   eventType: string,
 ): SessionEvent | undefined {
-  const events = session.snapshotEvents()
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const ev = events[i]
-    if (ev !== undefined && (ev.type as string) === eventType) return ev
-  }
-  return undefined
+  return session.snapshotEvents().findLast((event) => event?.type === eventType)
 }
 
 export function isSandboxMode(value: string): value is SandboxModeValue {

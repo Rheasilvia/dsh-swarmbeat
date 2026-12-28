@@ -5,6 +5,7 @@ import type {
   DshCreateMemberSessionInput,
   DshProviderToolkit,
 } from '@host/adapter'
+import type { Dsh03AgentRegistry } from './sdk.ts'
 import { captureDelegatedBoundary } from '../shared/permissions.ts'
 import { createConfiguredSeededChild, isVerifierSpec } from '../shared/setup.ts'
 
@@ -45,7 +46,7 @@ async function createSeededDsh03Session(
   input: DshCreateMemberSessionInput,
 ): Promise<DshCreatedMemberSession> {
   const { ctx, rootAgent, parentAgent, childId, spec, seed } = input
-  const agentRegistry = toolkit.requireDshAgents(ctx)
+  const agentRegistry: Dsh03AgentRegistry = toolkit.requireDshAgents(ctx)
   const capturedBoundary = captureDelegatedBoundary(
     toolkit,
     ctx,

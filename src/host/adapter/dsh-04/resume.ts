@@ -12,7 +12,6 @@ import {
   type TrackedMemberBoundary,
 } from './boundary.ts'
 import { lockSessionLocalExecHost } from './exec-host.ts'
-import type { Dsh04AgentRegistry } from './sdk.ts'
 import { registerOwnedExtraWritableRoots } from './workspace.ts'
 
 export async function resumeDsh04MemberSession(
@@ -40,7 +39,7 @@ export async function resumeDsh04MemberSession(
     pinnedIsolated = pinned.pinned
   }
 
-  const agentRegistry = toolkit.requireDshAgents(ctx) as unknown as Dsh04AgentRegistry
+  const agentRegistry = toolkit.requireDshAgents(ctx)
   const resumed = await agentRegistry.resume({
     resumeSessionId: sessionId,
     ...(signal !== undefined ? { signal } : {}),

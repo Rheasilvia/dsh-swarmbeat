@@ -7,7 +7,6 @@ import type {
   DshCreateMemberSessionInput,
   DshProviderToolkit,
 } from '@host/adapter'
-import type { DshSessionDataCreateOptions } from '@host/compat'
 import type { CreateMemberSpec } from '@host/swarm'
 import { captureDelegatedBoundary, readSandboxMode } from '../shared/permissions.ts'
 import { createConfiguredSeededChild, isNarratorSpec, isVerifierSpec } from '../shared/setup.ts'
@@ -25,6 +24,9 @@ import {
   verifyLocalExecHostBoundary,
 } from './exec-host.ts'
 import type {
+  Dsh04WorkingDirectoryService,
+  DshSessionDataService,
+  DshSessionDataCreateOptions,
   Dsh04AgentHandle,
   Dsh04AgentRegistry,
   Dsh04AgentStartOptions,
@@ -146,7 +148,7 @@ async function createSeededOrEmptyDsh04Session(
   }
   signal?.throwIfAborted()
 
-  const agentRegistry = toolkit.requireDshAgents(ctx) as unknown as Dsh04AgentRegistry
+  const agentRegistry = toolkit.requireDshAgents(ctx) as Dsh04AgentRegistry
   const selection = toolkit.toDshSelection(spec.selection)
   const headerCwd = parentAgent.session.header.cwd ?? rootAgent.session.header.cwd
   const baseMeta: Dsh04CreateAgentMeta = {
@@ -172,7 +174,11 @@ async function createSeededOrEmptyDsh04Session(
         fail,
         forked ? 'delegating-parent' : 'session',
       )
-      const wd = toolkit.lookupOptionalService(childCtx, 'workingDirectory', ctx)
+      const wd = toolkit.lookupOptionalService<Dsh04WorkingDirectoryService>(
+        childCtx,
+        'workingDirectory',
+        ctx,
+      )
       if (wd !== undefined && typeof wd.set === 'function') {
         await wd.set(child, spec.workspace.path, signal, null)
       } else if (forked || pinnedIsolated.length > 0) {
@@ -211,7 +217,7 @@ async function createSeededOrEmptyDsh04Session(
           ...startOptions,
         })
       }
-      const sessionData = toolkit.lookupOptionalService(ctx, 'sessionData')
+      const sessionData = toolkit.lookupOptionalService<DshSessionDataService>(ctx, 'sessionData')
       if (sessionData === undefined || typeof sessionData.create !== 'function') {
         throw toolkit.createForkBoundaryError(
           'sessionData.create is unavailable for DSH 0.4 forked session creation',

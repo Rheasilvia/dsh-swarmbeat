@@ -5,10 +5,10 @@ import type {
   Agent,
   AgentOptions,
   AssistantStreamFrame,
-  CreateAgentOptions,
   ModelSelection,
   PreStepDecision,
 } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import {
   parseCommand,
   type CommandDefinition,

@@ -55,8 +55,8 @@ export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
 const HOST_PROVIDER_ENTRIES: Readonly<Record<DshRuntimeLine, () => Promise<HostProviderModule>>> = {
-  '0.3': () => import('./providers/dsh-03.ts'),
-  '0.4': () => import('./providers/dsh-04.ts'),
+  '0.3': () => import('./adapter/dsh-03/index.ts'),
+  '0.4': () => import('./adapter/dsh-04/index.ts'),
 }
 
 function reportAdmissionInactive(ctx: Context, message: string): void {

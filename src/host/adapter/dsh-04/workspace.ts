@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState, WorkspaceDescriptor } from '@shared'
 import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
+import type { Dsh04WorkingDirectoryService } from './sdk.ts'
 import { resolveSharedVerifierConfinement } from '../shared/setup.ts'
 import {
   pinAssignedWorkspaces,
@@ -138,7 +139,11 @@ export async function bindDsh04MemberWorkspaces(
 
   lockSessionLocalExecHost(toolkit, agent.ctx, ctx, agent.session, fail)
 
-  const wd = toolkit.lookupOptionalService(agent.ctx, 'workingDirectory', ctx)
+  const wd = toolkit.lookupOptionalService<Dsh04WorkingDirectoryService>(
+    agent.ctx,
+    'workingDirectory',
+    ctx,
+  )
   if (workspace !== null) {
     const currentCwd = typeof wd?.get === 'function' ? wd.get(agent.session) : undefined
     const matchesCwd =

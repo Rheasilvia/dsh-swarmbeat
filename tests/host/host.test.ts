@@ -1,10 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import type {
-  Agent,
-  AgentOptions,
-  CreateAgentOptions,
-  ModelSelection,
-} from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
 import {
   CommandId,
   parseCommand,
@@ -53,8 +49,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { createDsh03RuntimeProvider } from '@host/providers'
-import { provideDsh03Runtime, provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
+import {
+  createDsh03RuntimeProvider,
+  provideDsh03Runtime,
+  provideDsh03RuntimeProvider,
+} from '@fixtures/dsh-runtime'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import { mockLlm } from '@fixtures/llm'
 import {

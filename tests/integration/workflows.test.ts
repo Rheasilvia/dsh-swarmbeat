@@ -201,7 +201,9 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(hostSmoke).toContain('profiles-rc4.jsonl')
     expect(hostSmoke).toContain('dsh-compatibility.ts')
     expect(hostSmoke).toContain('../rc3/node_modules ../rc4/node_modules')
-    expect(hostSmoke).toContain('typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules')
+    expect(hostSmoke).toContain(
+      'typecheck-dual-sdk.ts --dsh03-sdk ../rc3/node_modules --dsh04-sdk ../rc4/node_modules',
+    )
     expect(hostSmoke).toContain('test:pack-smoke')
     expect(hostSmoke).toContain('DSH_BIN=')
     expect(hostSmoke).not.toContain('0.5.0')
@@ -376,7 +378,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
       'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.5.0 ../rc3/node_modules ../rc4/node_modules > ../reports/compatibility.json',
     )
     expect(compatibility).toContain(
-      'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh04-sdk ../rc4/node_modules',
+      'pnpm exec tsx scripts/typecheck-dual-sdk.ts --dsh03-sdk ../rc3/node_modules --dsh04-sdk ../rc4/node_modules',
     )
     expect(compatibility).toContain('name: reports-compatibility')
 
