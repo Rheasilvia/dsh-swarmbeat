@@ -1864,6 +1864,7 @@ describe('board package', () => {
       killed: true,
     })
     expect(readPersistedSwarmStatus(boardDir)).toBe('unfinished')
+    const lastActivity = Math.max(...seed.allMembers().map((m) => Date.parse(m.updated_at)))
     seed.close()
 
     const liveMemberStates = new Map<string, 'idle' | 'running'>([
@@ -1877,6 +1878,7 @@ describe('board package', () => {
       liveMemberStates,
     })
     expect(mounted.mountRecovery).toEqual({
+      lastActivity,
       recovered: true,
       mutated: true,
       interrupted: ['worker-working'],

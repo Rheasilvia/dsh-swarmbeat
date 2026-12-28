@@ -40,8 +40,6 @@ function createStubAdapter(snapshots: SwarmProjectionSnapshot[]): SwarmAgentAdap
         ],
       }
     },
-    startMonitorTimer() {},
-    stopMonitorTimer() {},
     onStateChanged(snapshot) {
       snapshots.push(snapshot)
     },

@@ -91,17 +91,17 @@ export class Board {
   get monitorMode(): S.SwarmMonitorMode | undefined {
     return this.#p.roster.monitorMode
   }
-  get monitorModeExplicit(): boolean {
-    return this.#p.roster.monitorModeExplicit
-  }
   get monitorThresholdMs(): number | undefined {
     return this.#p.roster.monitorThresholdMs
   }
+  get monitorTickKey() {
+    return this.#p.roster.monitorTickKey
+  }
+  set monitorTickKey(key: string | undefined) {
+    this.#p.roster.monitorTickKey = key
+  }
   get stallAlert(): S.SwarmStallAlert | null {
     return this.#p.roster.stallAlert
-  }
-  get monitorStatusNote(): string | null {
-    return this.#p.roster.monitorStatusNote
   }
   setMonitorConfig(mode: S.SwarmMonitorMode, thresholdMs?: number): void {
     this.#p.roster.setMonitorConfig(mode, thresholdMs)
@@ -264,7 +264,7 @@ export class Board {
     const { log, events, receipts, roster } = this.#p
     const post = log.postAt(seq)
     const route = post && events.isPublished(post) ? post.route : undefined
-    return receipts.getDetail(seq, roster.membersMap, route)
+    return receipts.getDetail(seq, roster.membersMap, route, this.#p.canDeliverMonitorAlert)
   }
   deliveryDetails(seqs: readonly number[]): Readonly<Record<string, S.PostDeliveryDetail>> {
     return Object.fromEntries(seqs.map((s) => [String(s), this.deliveryDetail(s)]))

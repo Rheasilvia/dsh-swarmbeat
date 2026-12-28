@@ -28,6 +28,16 @@ it.each(['generation', 'progress', 'pause', 'unchanged'])(
       rmSync(dir, { recursive: true, force: true })
     })
     swarm.ensureCoordinator({ model: 'mock-fast' })
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      brief: 'Unfinished work',
+    })
+    swarm.board.transitionMember('worker', {
+      type: 'park',
+      since: swarm.board.head,
+      mentionsOnly: true,
+    })
     swarm.board.addMember({ name: 'monitor', role: 'monitor' })
     swarm.board.transitionMember('monitor', { type: 'park', since: 0, mentionsOnly: true })
     const activate = () =>

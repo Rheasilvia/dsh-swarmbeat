@@ -36,6 +36,7 @@ import type { BoardRateLimiter } from './messaging/limiter.ts'
 export { isControlRecord, postsFromMessages, type PersistedSwarmStatus }
 
 export interface BoardOptions {
+  readonly canDeliverMonitorAlert?: (seq: number, member: SwarmMemberRecord) => boolean
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string

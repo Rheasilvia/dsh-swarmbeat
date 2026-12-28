@@ -125,7 +125,6 @@ export interface FinishRoundDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
   readonly clearRecoveryNotices?: (() => void) | undefined
-  readonly stopAllMonitorTimers: () => void
   readonly onSwarmFinished?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
@@ -144,7 +143,6 @@ export async function finishRound(
     type: 'finish',
     waitSince: posted.seq,
   })
-  deps.stopAllMonitorTimers()
   deps.onSwarmFinished?.()
   await stopMembersOnFinish(deps.board, deps.adapter, posted.seq, deps.emitStateChanged)
   return posted
@@ -199,7 +197,6 @@ export interface ReopenRoundDeps {
   readonly adapter: SwarmAgentAdapter
   readonly ensureCoordinator: (options: { readonly model?: string }) => SwarmMemberRecord
   readonly clearRecoveryNotices?: (() => void) | undefined
-  readonly resumeLiveMonitorTimers: () => void
   readonly onActivated?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
@@ -231,7 +228,6 @@ export async function reopenRound(
     await deps.adapter.onSwarmFinished?.()
     throw error
   }
-  deps.resumeLiveMonitorTimers()
   deps.onActivated?.()
   deps.emitStateChanged()
   return updated

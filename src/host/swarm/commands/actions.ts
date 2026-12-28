@@ -61,7 +61,7 @@ export async function executeKillMembers(
     readonly board: Board
     readonly workspaces: WorkspaceManager
     readonly adapter: SwarmAgentAdapter
-    readonly stopMonitorTimer: (name: string) => void
+    readonly onMemberRemoved: (name: string) => void
   },
   actor: SwarmMemberRecord,
   input: SwarmKillArgs,
@@ -83,7 +83,7 @@ export async function executeKillMembers(
     .filter((member) => !member.killed)
     .map(({ name }) => {
       const member = board.transitionMember(name, { type: 'kill' })
-      deps.stopMonitorTimer(name)
+      deps.onMemberRemoved(name)
       return { ...member }
     })
   const retained: SwarmKillToolOutcome['retained'][number][] = []

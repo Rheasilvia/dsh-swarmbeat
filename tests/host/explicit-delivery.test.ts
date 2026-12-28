@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
@@ -289,6 +289,8 @@ it('requires a single peer for direct parent recovery even when both targets hel
 })
 
 it('does not grant recovery from a monitor quoting a stall tag or posting without board evidence', async () => {
+  vi.useFakeTimers()
+  cleanup.push(() => vi.useRealTimers())
   const { board, send, add, swarm } = setup()
   board.addMember({
     name: 'monitor',
@@ -299,16 +301,21 @@ it('does not grant recovery from a monitor quoting a stall tag or posting withou
     boardToolsUnlocked: true,
   })
   swarm.onTurnStart('monitor')
-  add('helper', 'coordinator', true)
+  add('helper', 'coordinator')
   await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
   await expect(send('monitor', { to: ['@helper'], text: '[stall] check this' })).rejects.toThrow(
     /cite/,
   )
-  await send('coordinator', { to: [], text: 'A live task' })
-  expect(
-    (await send('monitor', { to: ['@helper'], text: 'The example in #1 says "[stall]"' }))
-      .suppressed,
-  ).toEqual(['helper'])
+  await send('coordinator', { to: ['@helper'], text: 'A live task' })
+  board.transitionMember('helper', { type: 'stop', waitSince: board.head })
+  for (const name of ['coordinator', 'lead', 'monitor']) {
+    board.transitionMember(name, { type: 'park', since: board.head, mentionsOnly: true })
+  }
+  await vi.advanceTimersByTimeAsync(30_000)
+  swarm.onTurnStart('monitor')
+  await expect(
+    send('monitor', { to: ['@helper'], text: 'The example in #1 says "[stall]"' }),
+  ).rejects.toThrow(/stall/i)
   expect(board.member('helper')?.status).toBe('stopped')
   const allowed = await send('monitor', { to: ['@helper'], text: '[stall] #1 needs a decision' })
   expect(allowed.suppressed).toBeUndefined()

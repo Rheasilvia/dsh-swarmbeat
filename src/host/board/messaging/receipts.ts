@@ -9,7 +9,7 @@ import type {
   SwarmMemberRecord,
 } from '@shared'
 import { appendJsonLine, nowIso, readJsonLines } from '@host/persistence'
-import type { MutableMemberRecord } from '../types.ts'
+import type { BoardOptions, MutableMemberRecord, RecordDeliveryInput } from '../types.ts'
 
 interface ReceiptTargetsEvent {
   readonly type: 'targets'
@@ -23,14 +23,8 @@ interface ReceiptTargetsEvent {
   readonly time: string
 }
 
-interface ReceiptOutcomeEvent {
-  readonly delivery_id?: string
+interface ReceiptOutcomeEvent extends Omit<RecordDeliveryInput, 'roundStartSeq'> {
   readonly type: 'outcome'
-  readonly seq: number
-  readonly recipient: string
-  readonly status: DeliveryOutcomeStatus
-  readonly path?: 'wake' | 'in_turn' | 'brief'
-  readonly reason?: string
   readonly round_start_seq: number
   readonly time: string
 }
@@ -231,7 +225,7 @@ export class BoardReceiptStore {
   recordOutcome({
     roundStartSeq,
     ...outcome
-  }: Omit<ReceiptOutcomeEvent, 'type' | 'time' | 'round_start_seq'> & {
+  }: RecordDeliveryInput & {
     readonly roundStartSeq: number
   }): void {
     const target = this.#targets.get(outcome.seq)
@@ -268,8 +262,9 @@ export class BoardReceiptStore {
     )
   }
 
-  admissionUnconfirmed(seq: number, name: string): boolean {
-    return this.#targets.get(seq)?.outcomes.get(name)?.reason === 'admission_unconfirmed'
+  blocksDelivery(seq: number, name: string): boolean {
+    const reason = this.#targets.get(seq)?.outcomes.get(name)?.reason
+    return reason === 'admission_unconfirmed' || reason === 'monitor_inactive'
   }
 
   pendingWakes(seq: number) {
@@ -346,8 +341,7 @@ export class BoardReceiptStore {
   }
 
   getResolvedTargets(seq: number): readonly string[] | null {
-    const entry = this.#targets.get(seq)
-    return entry !== undefined ? entry.resolved : null
+    return this.#targets.get(seq)?.resolved ?? null
   }
 
   getWarnings(seq: number): readonly string[] {
@@ -357,7 +351,8 @@ export class BoardReceiptStore {
   getDetail(
     seq: number,
     membersMap: ReadonlyMap<string, MutableMemberRecord | SwarmMemberRecord>,
-    route?: BoardPostRecord['route'],
+    route: BoardPostRecord['route'],
+    canDeliver?: BoardOptions['canDeliverMonitorAlert'],
   ): PostDeliveryDetail {
     const target = this.#targets.get(seq)
     const audience: readonly Pick<RouteTarget, 'member' | 'suppressed'>[] | undefined =
@@ -367,8 +362,14 @@ export class BoardReceiptStore {
     }
     const recipients: RecipientDeliveryReceipt[] = audience.map(({ member: name, suppressed }) => {
       const outcome = target?.outcomes.get(name)
-      const reason = outcome ? outcome.reason : suppressed
       const member = membersMap.get(name)
+      const expired =
+        route?.targets[0]?.authority === 'monitor' &&
+        outcome?.status === 'queued' &&
+        !outcome.delivery_id &&
+        member &&
+        canDeliver?.(seq, member) === false
+      const reason = expired ? 'stall_resolved' : outcome ? outcome.reason : suppressed
       const readStatus: RecipientReadStatus =
         member === undefined || member.killed
           ? 'unknown'
@@ -378,7 +379,9 @@ export class BoardReceiptStore {
             : 'unread'
       return {
         recipient: name,
-        status: outcome?.status ?? (suppressed ? 'suppressed' : 'unknown'),
+        status: expired
+          ? 'suppressed'
+          : (outcome?.status ?? (suppressed ? 'suppressed' : 'unknown')),
         read_status: readStatus,
         ...(outcome?.path !== undefined ? { path: outcome.path } : {}),
         ...(reason !== undefined ? { reason } : {}),

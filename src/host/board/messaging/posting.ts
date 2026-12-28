@@ -276,7 +276,9 @@ function initTargets(
   for (const name of resolved) {
     const target = membersMap.get(name)
     if (target === undefined) continue
-    const suppressed = record.route?.targets.find((t) => t.member === name)?.suppressed
+    const suppressed =
+      record.route?.targets.find((t) => t.member === name)?.suppressed ??
+      (roster.monitorInactive(target) ? 'monitor_inactive' : undefined)
     receipts.recordOutcome({
       seq: record.seq,
       recipient: name,

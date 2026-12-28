@@ -145,6 +145,7 @@ export interface RuntimeStateFile {
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
   readonly monitor_mode?: SwarmMonitorMode
   readonly monitor_mode_explicit?: boolean
+  readonly monitor_tick_key?: string
   readonly monitor_threshold_ms?: number
   readonly stall_alert?: SwarmStallAlert | null
 }

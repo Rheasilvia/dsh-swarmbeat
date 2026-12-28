@@ -55,6 +55,10 @@ export class WakeHandoffTracker {
     return entry
   }
 
+  get pending(): boolean {
+    return this.#entries.size > 0
+  }
+
   clearAll(): void {
     this.#entries.clear()
   }

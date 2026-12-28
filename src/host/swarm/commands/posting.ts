@@ -129,12 +129,9 @@ export async function executeBoardPost(
     throw new Error('channels are disabled: post_message does not accept channel or @# recipients')
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   const recipients = to ?? []
-  const validateMonitor = () =>
-    deps.stallController.assertMonitorCanPost(actor, input.text, recipients)
-  validateMonitor()
-  const alert =
-    isMonitorMember(actor) &&
-    (input.kind === 'stall' || (input.kind === undefined && /^\s*\[stall\]/i.test(input.text)))
+  const alert = isMonitorMember(actor)
+    ? deps.stallController.prepareAlert(actor, input.text, recipients, input.kind)
+    : undefined
   if (closesRound) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.spawner.hasPendingAdds(),
@@ -162,13 +159,12 @@ export async function executeBoardPost(
     agent: actor.name,
     ...postFields,
     to: recipients,
-    ...(alert ? { monitorAlert: true } : {}),
-    ...(isMonitorMember(actor) ? { beforeCommit: validateMonitor } : {}),
+    ...alert,
   })
   if (posted.duplicate) {
     return formatOutcome(posted, posted.warnings, true)
   }
-  deps.stallController.recordProgress()
+  if (!alert) deps.stallController.recordProgress()
   const extraWarnings: string[] = []
   if (isCoordinatorLeadingDone) {
     extraWarnings.push(

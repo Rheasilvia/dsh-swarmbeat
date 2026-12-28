@@ -1,5 +1,4 @@
 import {
-  activeMonitorExecutor,
   isMemberWakeBlocked,
   isMonitorMember,
   matchGroupMembers,
@@ -10,7 +9,7 @@ import {
   type RouteTarget,
   type SwarmMemberRecord,
 } from '@shared'
-import type { AppendPostInput } from '../types.ts'
+import type { AppendPostInput, BoardOptions } from '../types.ts'
 import type { PostExecutionParts } from './posting.ts'
 
 type RouteState = Pick<PostExecutionParts, 'roster' | 'ch' | 'tasks' | 'events'>
@@ -94,13 +93,6 @@ function reviewVersion(state: RouteState, sender: string, target: string, taskId
   }
 }
 
-function activeMonitor(state: RouteState, actor: SwarmMemberRecord) {
-  const { roster } = state
-  if (!isMonitorMember(actor) || actor.paused || actor.status === 'stopped') return false
-  if (roster.monitorModeExplicit && roster.monitorMode !== 'active') return false
-  return activeMonitorExecutor(roster.membersMap.values())?.name === actor.name
-}
-
 function authority(
   state: RouteState,
   agent: string,
@@ -113,8 +105,7 @@ function authority(
   if (sender && selectors.includes('@' + member)) {
     if (sender.role === 'coordinator') return { authority: 'coordinator' }
     if (selectors.length === 1) {
-      if (isMonitorMember(sender))
-        return { authority: alert && activeMonitor(state, sender) ? 'monitor' : 'notify' }
+      if (isMonitorMember(sender)) return { authority: alert ? 'monitor' : 'notify' }
       if (collaborators(state, agent, member)) return { authority: 'collaborator' }
       const version = reviewVersion(state, agent, member, taskId)
       if (version !== undefined) return { authority: 'review', assignment_version: version }
@@ -172,12 +163,23 @@ export function resolveRoute(
 }
 
 export function allowsDelivery(
-  state: RouteState & Pick<PostExecutionParts, 'receipts'>,
+  state: RouteState &
+    Pick<PostExecutionParts, 'receipts'> & {
+      canDeliverMonitorAlert: BoardOptions['canDeliverMonitorAlert']
+    },
   member: SwarmMemberRecord,
   post: BoardPostRecord,
 ): boolean {
+  if (state.roster.monitorInactive(member)) return false
   if (!post.route && !state.receipts.hasTargetsFor(post.seq)) return false
-  if (state.receipts.admissionUnconfirmed(post.seq, member.name)) return false
+  if (state.receipts.blocksDelivery(post.seq, member.name)) return false
+  const alert = post.route?.targets[0]
+  if (alert?.authority === 'monitor')
+    return (
+      alert.member === member.name &&
+      !alert.suppressed &&
+      state.canDeliverMonitorAlert?.(post.seq, member) === true
+    )
   const target = post.route?.targets.find((t) => t.member === member.name)
   if (
     target?.suppressed &&
@@ -203,7 +205,7 @@ export function allowsDelivery(
     post.agent,
     member.name,
     post.route.selectors,
-    target.authority === 'monitor',
+    false,
     post.task_id,
   )
   return (

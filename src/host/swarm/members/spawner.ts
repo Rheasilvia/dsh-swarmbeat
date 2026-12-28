@@ -34,7 +34,7 @@ export interface WorkerSpawnerOptions {
   readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
-  readonly startMonitorTimer: (name: string) => void
+  readonly onMonitorAdded: (name: string) => void
   readonly onMemberWorkspaceReady?: (name: string) => void | Promise<void>
   readonly onMemberSpawnFailed?: (name: string) => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
@@ -170,7 +170,7 @@ export class WorkerSpawner {
           onMissedMentions: (seqs) => this.#recordMissedMentions(request.name, seqs),
         })
         this.#missed.delete(request.name)
-        if (identity.publicRole === 'monitor') o.startMonitorTimer(request.name)
+        if (identity.publicRole === 'monitor') o.onMonitorAdded(request.name)
         startedNames.push(request.name)
         added.push(summary)
       } catch (error) {

@@ -72,7 +72,7 @@ export interface CommandContext {
   readonly turnState: TurnStateTracker
   readonly channelsEnabled: boolean
   readonly openBoard: () => string
-  readonly stopMonitorTimer: (name: string) => void
+  readonly onMemberRemoved: (name: string) => void
   readonly emitStateChanged: () => void
 }
 
@@ -229,8 +229,8 @@ const SWARM_ACTION_COMMANDS: {
         throw new Error(`${resolvePublicRole(actor)} members cannot kill swarm members`)
     },
     execute: (ctx, actor, input) => {
-      const { board, workspaces, adapter, stopMonitorTimer } = ctx
-      return executeKillMembers({ board, workspaces, adapter, stopMonitorTimer }, actor, input)
+      const { board, workspaces, adapter, onMemberRemoved } = ctx
+      return executeKillMembers({ board, workspaces, adapter, onMemberRemoved }, actor, input)
     },
   }) satisfies AnyCommandSpec<SwarmKillToolOutcome>,
 
@@ -283,11 +283,8 @@ const SWARM_ACTION_COMMANDS: {
           workspaces: ctx.workspaces,
           adapter: ctx.adapter,
           isClosed: () => ctx.lifecycle.isClosingOrFinished(),
-          stopMonitorTimer: ctx.stopMonitorTimer,
-          onRetired: () => {
-            ctx.stallController.syncRuntimeState()
-            ctx.emitStateChanged()
-          },
+          onMemberRemoved: ctx.onMemberRemoved,
+          onRetired: ctx.emitStateChanged,
         },
         actor,
         input,

@@ -29,6 +29,7 @@ import type {
 } from '@shared'
 
 export interface MountedBoardParts {
+  readonly canDeliverMonitorAlert: BoardOptions['canDeliverMonitorAlert']
   readonly wsRoot: string
   readonly lease: BoardWriterLease | null
   readonly checkW: () => void
@@ -187,6 +188,7 @@ export function mountBoardParts(params: {
     })
     reconcileAcceptedTaskEvidence({ log, tasks, events, stage: stageStore }, readOnly)
     return {
+      canDeliverMonitorAlert: options.canDeliverMonitorAlert,
       wsRoot: workspaceRoot,
       lease: writerLease,
       checkW: assertWritable,

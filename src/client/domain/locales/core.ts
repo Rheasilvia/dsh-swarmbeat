@@ -272,6 +272,8 @@ export const CORE_LOCALE_ENTRIES = [
     '本轮没有直接协作关系，请协调者点名。',
     'No direct collaboration this round. Ask the coordinator to address this member.',
   ],
+  ['board.delivery.reason.stall_resolved', '停滞告警已失效。', 'The stall alert has expired.'],
+  ['board.delivery.reason.monitor_inactive', '监控未启用主动模式。', 'Monitor is inactive.'],
   ['board.delivery.reason.manual_pause', '成员已被手动暂停。', 'Member manually paused.'],
   ['board.delivery.reason.retired', '成员已退役。', 'Member retired.'],
   ['board.delivery.reason.killed', '成员已终止。', 'Member terminated.'],

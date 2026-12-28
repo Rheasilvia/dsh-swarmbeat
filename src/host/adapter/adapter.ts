@@ -297,14 +297,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     return resolveDshModelInfo(this.#ctx, provider, model)
   }
 
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
-    if (!this.#disposed) this.#reg.startMonitorTimer(name, intervalMs, onTick)
-  }
-
-  stopMonitorTimer(name: string): void {
-    this.#reg.stopMonitorTimer(name)
-  }
-
   onBoardToolsUnlocked(member: SwarmMemberRecord): void {
     if (!this.#disposed && member.role === 'coordinator') {
       this.#composer.unlockCoordinatorBoardTools(this.#root)

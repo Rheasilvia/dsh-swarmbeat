@@ -178,8 +178,6 @@ export interface SwarmAgentAdapter {
     | undefined
   >
   validateModel?(selection: SwarmModelSelection): Promise<void> | void
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
-  stopMonitorTimer(name: string): void
   snapshotLiveMemberStates?(): ReadonlyMap<string, 'idle' | 'running'>
   onBoardToolsUnlocked?(member: SwarmMemberRecord): void
   onStateChanged?(snapshot: SwarmProjectionSnapshot): void

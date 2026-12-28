@@ -108,7 +108,7 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
           (n) => raw['finished'] === true && isSeq(n) && n > 0 && n <= Number(v['board_seq']),
         ),
     ) ||
-    !checkOpt(raw, ['created_at', 'swarm_id'], isStr) ||
+    !checkOpt(raw, ['created_at', 'swarm_id', 'monitor_tick_key'], isStr) ||
     !checkOpt(raw, ['format_version'], (v) => v === 1 || v === 2 || v === 3) ||
     (raw['format_version'] === 3 && !isSeq(raw['legacy_through_seq'])) ||
     !checkOpt(raw, ['monitor_mode'], inSet(MONITOR_MODE_SET)) ||

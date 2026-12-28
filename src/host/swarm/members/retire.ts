@@ -44,7 +44,7 @@ export class MemberRetireCoordinator {
       readonly workspaces: WorkspaceLocation
       readonly adapter: SwarmAgentAdapter
       readonly isClosed: () => boolean
-      readonly stopMonitorTimer: (name: string) => void
+      readonly onMemberRemoved: (name: string) => void
       readonly onRetired: () => void
     },
     actor: SwarmMemberRecord,
@@ -142,12 +142,12 @@ export class MemberRetireCoordinator {
       }
       const retiredAt = new Date().toISOString()
       const retiredSeq = deps.board.head
-      deps.stopMonitorTimer(target.name)
       deps.board.transitionMember(target.name, {
         type: 'retire',
         retiredAt,
         retiredSeq,
       })
+      deps.onMemberRemoved(target.name)
       await deps.adapter.stopMember(target)
       deps.onRetired()
       return {

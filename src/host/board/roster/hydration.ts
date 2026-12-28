@@ -13,7 +13,6 @@ import {
   type RuntimeStateFile,
   type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
-  type SwarmStallAlert,
 } from '@shared'
 import { copyDefined, nowIso, readJson } from '@host/persistence'
 import { parseRuntimeWorkspaces, type AddMemberInput, type MutableMemberRecord } from '../types.ts'
@@ -145,9 +144,8 @@ export function buildRuntimeStatePayload(params: {
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly promptSuggestion: SwarmPromptSuggestionView | null
   readonly monitorMode?: SwarmMonitorMode | undefined
-  readonly monitorModeExplicit: boolean
   readonly monitorThresholdMs?: number | undefined
-  readonly stallAlert: SwarmStallAlert | null
+  readonly monitorTickKey?: string | undefined
 }): RuntimeStateFile {
   const members: Record<string, RuntimeMemberRecord> = {}
   for (const [name, member] of params.membersMap.entries()) {
@@ -166,12 +164,13 @@ export function buildRuntimeStatePayload(params: {
     finished: params.finished,
     members,
     ...(params.promptSuggestion !== null ? { prompt_suggestion: params.promptSuggestion } : {}),
-    ...(params.monitorMode !== undefined ? { monitor_mode: params.monitorMode } : {}),
-    ...(params.monitorModeExplicit ? { monitor_mode_explicit: true } : {}),
+    ...(params.monitorMode
+      ? { monitor_mode: params.monitorMode, monitor_mode_explicit: true }
+      : {}),
     ...(params.monitorThresholdMs !== undefined
       ? { monitor_threshold_ms: params.monitorThresholdMs }
       : {}),
-    ...(params.stallAlert !== null ? { stall_alert: params.stallAlert } : {}),
+    ...(params.monitorTickKey ? { monitor_tick_key: params.monitorTickKey } : {}),
   }
 }
 

@@ -8769,9 +8769,6 @@ describe('host package', () => {
       currentModel: (member) => baseAdapter.currentModel(member),
       listModels: (query) => baseAdapter.listModels(query),
       validateModel: (selection) => baseAdapter.validateModel(selection),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        baseAdapter.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => baseAdapter.stopMonitorTimer(name),
       onBoardToolsUnlocked: (member) => baseAdapter.onBoardToolsUnlocked(member),
       onStateChanged: (snapshot) => baseAdapter.onStateChanged(snapshot),
       onSwarmFinished: () => baseAdapter.onSwarmFinished(),

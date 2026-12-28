@@ -215,10 +215,8 @@ function createHarness(ctx: Context, workspaceDir: string) {
 function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
   readonly adapter: SwarmAgentAdapter
   readonly deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }>
-  readonly timers: Map<string, () => void>
 } {
   const deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }> = []
-  const timers = new Map<string, () => void>()
   const adapter: SwarmAgentAdapter = {
     createCoordinator: ({ workspace }) => ({
       conversationId: `conv-coordinator-${workspace.kind}`,
@@ -231,15 +229,9 @@ function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
     stopMember: () => undefined,
     currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
     listModels: () => ({ models: [] }),
-    startMonitorTimer: (name, _intervalMs, onTick) => {
-      timers.set(name, onTick)
-    },
-    stopMonitorTimer: (name) => {
-      timers.delete(name)
-    },
     ...overrides,
   }
-  return { adapter, deliveries, timers }
+  return { adapter, deliveries }
 }
 
 describe('host stage & runtime hardening', () => {
@@ -971,7 +963,13 @@ describe('host stage & runtime hardening', () => {
     })
   })
 
-  it('guards monitor ticks against failed phase, double-queuing before onTurnStart, token races, and deliverTurn failure', async () => {
+  it('guards monitor ticks against failed phase, double-queuing before onTurnStart, token races, and deliverTurn failure', async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-monitor-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -985,7 +983,7 @@ describe('host stage & runtime hardening', () => {
 
     let resolveSlowTick: (() => void) | null = null
     let shouldRejectNext = false
-    const { adapter, deliveries, timers } = createOrchAdapter({
+    const { adapter, deliveries } = createOrchAdapter({
       deliverTurn: async (member, delivery) => {
         if (delivery.kind === 'monitor_tick') {
           if (shouldRejectNext) {
@@ -1035,10 +1033,10 @@ describe('host stage & runtime hardening', () => {
     await orch.settleAfterTurn('worker')
 
     const deliveriesBefore = deliveries.length
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(deliveries.length).toBe(deliveriesBefore + 1)
 
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(deliveries.length).toBe(deliveriesBefore + 1)
 
     orch.onTurnStart('coordinator')
@@ -1053,7 +1051,7 @@ describe('host stage & runtime hardening', () => {
     if (slowRelease !== null) {
       ;(slowRelease as () => void)()
     }
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(0)
 
     orch.onTurnStart('monitor')
     await orch.executeTool('monitor', 'read_board', { since: 0 })
@@ -1062,16 +1060,27 @@ describe('host stage & runtime hardening', () => {
 
     const monitorCount = (): number =>
       deliveries.filter((item) => item.delivery.kind === 'monitor_tick').length
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(1)
-
-    timers.get('monitor')?.()
+    orch.board.tasks.createThread('coordinator', { id: 'th', title: 'Another round' })
+    orch.board.tasks.createTask('coordinator', {
+      id: 't',
+      thread_id: 'th',
+      title: 'Unfinished',
+      owner: 'worker',
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(monitorCount()).toBe(1)
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: 'New round evidence' })
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(0)
 
+    await orch.executeTool('coordinator', 'post_message', { to: [], text: 'New evidence' })
     orch.board.transitionMember('monitor', { type: 'fail_turn', waitSince: orch.board.head })
-    timers.get('monitor')?.()
+    await vi.advanceTimersByTimeAsync(50)
     expect(monitorCount()).toBe(2)
 
     orch.board.transitionMember('monitor', {
@@ -1080,8 +1089,8 @@ describe('host stage & runtime hardening', () => {
       mentionsOnly: true,
     })
     shouldRejectNext = true
-    timers.get('monitor')?.()
-    await sleep(10)
+    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(0)
     expect(errors.some((entry) => entry.includes('monitor offline'))).toBe(true)
     expect(orch.board.member('monitor')?.status).toBe('waiting')
   })

@@ -4,7 +4,6 @@ import {
   getPublicRoleCapabilities,
   getRoleCapabilities,
   isAuxiliaryMember,
-  isCoordinatorMember,
   matchGroupMembers,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
@@ -102,19 +101,6 @@ export function expandKillMemberTargets(board: Board, rawName: string): readonly
   const lower = rawName.toLowerCase()
   if (board.member(lower) !== null) return [lower]
   return matchGroupMembers(lower, board.memberNames())
-}
-
-export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
-  const nonAuxiliary = members.filter((member) => !member.killed && !isAuxiliaryMember(member))
-  const owners = nonAuxiliary.filter((member) => !isCoordinatorMember(member))
-  if (owners.length && owners.every((member) => member.manual_pause)) return false
-  return (
-    nonAuxiliary.length > 0 &&
-    nonAuxiliary.every((member) => {
-      const state = deriveMemberState(member)
-      return state === 'waiting' || state === 'stopped'
-    })
-  )
 }
 
 export function hasTaskAssignmentThisRound(

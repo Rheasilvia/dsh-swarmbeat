@@ -159,7 +159,7 @@ export function decideMonitorTurn(
           name: 'post_message',
           args: {
             to: ['@coordinator'],
-            text: `@coordinator [stall] everyone is waiting (${waiting}); no one is coming.${cite}`,
+            text: `[stall] @coordinator everyone is waiting (${waiting}); no one is coming.${cite}`,
           },
         },
       ],

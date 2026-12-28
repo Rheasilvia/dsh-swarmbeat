@@ -41,7 +41,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   private readonly conversationsMap = new Map<string, MutableConversationEntry>()
   private readonly running = new Set<string>()
   private readonly queues = new Map<string, SwarmTurnDelivery[]>()
-  private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
 
   private orchestrator: SwarmOrchestrator | null = null
   private seqCounter = 0
@@ -338,7 +337,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
 
   cleanupFailedMember(memberName: string): void {
     const lower = memberName.toLowerCase()
-    this.stopMonitorTimer(lower)
     this.queues.delete(lower)
     this.conversationsMap.delete(lower)
   }
@@ -357,19 +355,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
         quota_resets: 'on the user plan cycle',
       })),
     }
-  }
-
-  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
-    if (this.timers.has(name)) return
-    const timer = setInterval(onTick, intervalMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    this.timers.set(name, timer)
-  }
-
-  stopMonitorTimer(name: string): void {
-    const timer = this.timers.get(name)
-    if (timer !== undefined) clearInterval(timer)
-    this.timers.delete(name)
   }
 
   async runTurn(name: string, delivery: SwarmTurnDelivery): Promise<void> {

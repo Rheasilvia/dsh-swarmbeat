@@ -130,9 +130,6 @@ function wrapScriptedAdapter(
     cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
     currentModel: (member) => base.currentModel(member),
     listModels: () => base.listModels(),
-    startMonitorTimer: (name, intervalMs, onTick) =>
-      base.startMonitorTimer(name, intervalMs, onTick),
-    stopMonitorTimer: (name) => base.stopMonitorTimer(name),
     ...overrides,
   }
 }
@@ -892,13 +889,27 @@ describe('swarm package', () => {
     ).rejects.toThrow(/own helpers/)
   })
 
-  it('auto-starts monitor timer with stall pre-check, re-entrancy guard, and reload/reopen restoration', async () => {
+  it('auto-starts monitor timer with stall pre-check, re-entrancy guard, and reload/reopen restoration', async ({
+    onTestFinished,
+  }) => {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-monitor-wiring')
-    const startedTimers: string[] = []
-    const stoppedTimers: string[] = []
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const intervals = vi.spyOn(globalThis, 'setInterval')
+    const clears = vi.spyOn(globalThis, 'clearInterval')
+    const clocks = () =>
+      intervals.mock.results.filter(
+        (result, i) =>
+          intervals.mock.calls[i]?.[1] === 20 &&
+          !clears.mock.calls.some(([timer]) => timer === result.value),
+      )
     const monitorDeliveries: SwarmTurnDelivery[] = []
+    onTestFinished(() => {
+      intervals.mockRestore()
+      clears.mockRestore()
+      vi.useRealTimers()
+    })
     let releaseSlowTick: () => void = () => {}
     let hasSlowGate = false
 
@@ -920,14 +931,6 @@ describe('swarm package', () => {
             }
           }
           return base.deliverTurn(member, delivery)
-        },
-        startMonitorTimer: (name, intervalMs, onTick) => {
-          startedTimers.push(name)
-          base.startMonitorTimer(name, intervalMs, onTick)
-        },
-        stopMonitorTimer: (name) => {
-          stoppedTimers.push(name)
-          base.stopMonitorTimer(name)
         },
       })
     }
@@ -954,7 +957,7 @@ describe('swarm package', () => {
       brief: 'watch stalls',
     })
 
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
     await first.settleAfterTurn('coordinator')
     first.onTurnStart('monitor')
@@ -964,11 +967,11 @@ describe('swarm package', () => {
       mentions_only: true,
     })
     await first.settleAfterTurn('monitor')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(0)
 
     first.onTurnStart('worker')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(0)
 
     await first.executeTool('worker', 'post_message', {
@@ -977,27 +980,26 @@ describe('swarm package', () => {
     })
     await first.settleAfterTurn('worker')
 
-    await new Promise((resolve) => setTimeout(resolve, 75))
+    await vi.advanceTimersByTimeAsync(75)
     expect(monitorDeliveries).toHaveLength(1)
 
     releaseSlowTick()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.advanceTimersByTimeAsync(10)
     first.onTurnStart('monitor')
     const countWhileWorking = monitorDeliveries.length
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(countWhileWorking)
 
     first.board.transitionMember('monitor', {
       type: 'pause_quota',
       waitSince: first.board.head,
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.advanceTimersByTimeAsync(60)
     expect(monitorDeliveries).toHaveLength(countWhileWorking)
     first.board.transitionMember('monitor', { type: 'set_paused', paused: false })
 
     first.close()
 
-    startedTimers.length = 0
     const reloaded = new SwarmOrchestrator({
       dir: swarmDir,
       swarmId: 'monitor-wiring',
@@ -1007,38 +1009,35 @@ describe('swarm package', () => {
     })
     swarms.push(reloaded)
     reloaded.ensureCoordinator({ model: 'mock-fast' })
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
     reloaded.onTurnStart('coordinator')
     await reloaded.executeTool('coordinator', 'post_message', {
       to: [],
       text: '[done] completed after restart',
     })
-    expect(stoppedTimers).toContain('monitor')
+    expect(clocks()).toHaveLength(0)
 
-    startedTimers.length = 0
     await reloaded.reopen({ model: 'mock-fast' })
-    expect(startedTimers).toEqual(['monitor'])
+    expect(clocks()).toHaveLength(1)
 
-    stoppedTimers.length = 0
     await reloaded.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'monitor',
     })
-    expect(stoppedTimers).toContain('monitor')
+    expect(clocks()).toHaveLength(0)
 
     await reloaded.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'monitor-2',
       brief: 'watch self-stop',
     })
-    stoppedTimers.length = 0
+    expect(clocks()).toHaveLength(1)
     reloaded.board.transitionMember('monitor-2', { type: 'kill' })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stoppedTimers).toContain('monitor-2')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(clocks()).toHaveLength(0)
     reloaded.close()
 
-    startedTimers.length = 0
     const afterKilledReload = new SwarmOrchestrator({
       dir: swarmDir,
       swarmId: 'monitor-wiring',
@@ -1048,7 +1047,7 @@ describe('swarm package', () => {
     })
     swarms.push(afterKilledReload)
     afterKilledReload.ensureCoordinator({ model: 'mock-fast' })
-    expect(startedTimers).toEqual([])
+    expect(clocks()).toHaveLength(0)
   })
 
   it('persists board_tools_unlock_pending across restart and unlocks legacy coordinators with workers', async () => {
@@ -1285,11 +1284,12 @@ describe('swarm package', () => {
         text: '[stall] auxiliary alert without mention',
       }),
     ).rejects.toThrow(/address exactly one actionable member/i)
-    const monitorStall = await orchestrator.executeTool('monitor', 'post_message', {
-      to: ['@coordinator'],
-      text: `@coordinator [stall] auxiliary alert directed to coordinator #${String(addressedDone.seq)}`,
-    })
-    expect(monitorStall['warnings']).toEqual([])
+    await expect(
+      orchestrator.executeTool('monitor', 'post_message', {
+        to: ['@coordinator'],
+        text: `[stall] auxiliary alert directed to coordinator #${String(addressedDone.seq)}`,
+      }),
+    ).rejects.toThrow(/tick/i)
 
     orchestrator.onTurnStart('coordinator')
     const coordDone = await orchestrator.executeTool('coordinator', 'post_message', {
@@ -2909,9 +2909,6 @@ describe('swarm package', () => {
       cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
       currentModel: (member) => base.currentModel(member),
       listModels: () => base.listModels(),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        base.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
     }
     const orchestrator = new SwarmOrchestrator({
       dir: swarmDir,

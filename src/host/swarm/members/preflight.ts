@@ -187,6 +187,12 @@ export function validateBoardPreflight(
       adder: latestAdder,
     })
     if (!resolved.ok) return invalidAdd(resolved.reason)
+    if (
+      resolved.identity.publicRole === 'monitor' &&
+      board.monitorMode &&
+      board.monitorMode !== 'active'
+    )
+      return invalidAdd('Enable active mode before adding a Monitor.')
     identities.set(request.name, resolved.identity)
   }
   const channelResult = resolveTargetChannels(board, latestAdder, args.channels, channelsEnabled)

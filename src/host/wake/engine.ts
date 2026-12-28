@@ -95,7 +95,7 @@ export class WakeEngine {
   }
 
   hasPendingWakes(): boolean {
-    return this.#pending.size > 0
+    return this.#pending.size > 0 || this.#handoff.pending
   }
 
   close(): void {

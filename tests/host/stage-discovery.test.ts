@@ -66,8 +66,6 @@ function createMockAdapter() {
     stopMember: () => undefined,
     currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
     listModels: () => ({ models: [] }),
-    startMonitorTimer: () => undefined,
-    stopMonitorTimer: () => undefined,
     onStateChanged: (snapshot) => {
       stateChanges.push(snapshot)
     },

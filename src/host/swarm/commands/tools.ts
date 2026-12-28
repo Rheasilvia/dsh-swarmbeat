@@ -40,13 +40,13 @@ export async function runTaskCommand(
   input: SwarmTaskArgs,
 ) {
   const isRetiring = (name: string) => ctx.retireCoordinator.isRetiring(name)
+  const version = ctx.board.tasks.version
   const res = await executeTaskAction(
     { board: ctx.board, emitStateChanged: ctx.emitStateChanged, isRetiring },
     actor,
     input,
   )
-  const op = input.task_op.trim().toLowerCase()
-  if (op !== 'list' && op !== 'get') ctx.stallController.recordProgress()
+  if (version !== ctx.board.tasks.version) ctx.stallController.recordProgress()
   const next = res.task && reviewAction(ctx.board, res.task, isRetiring)
   return next ? { ...res, next_action: next } : res
 }

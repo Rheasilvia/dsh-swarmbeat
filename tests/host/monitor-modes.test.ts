@@ -404,9 +404,18 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
           text: '[stall] @alpha missing citation',
         }),
       ).rejects.toThrow(/cite at least one/i)
+      for (const name of ['coordinator', 'team-watch', 'alpha']) {
+        swarm.board.transitionMember(name, {
+          type: 'park',
+          since: swarm.board.head,
+          mentionsOnly: true,
+        })
+      }
+      await vi.advanceTimersByTimeAsync(30_000)
+      swarm.onTurnStart('team-watch')
       const validPost = await swarm.executeTool('team-watch', 'post_message', {
         to: ['@alpha'],
-        text: '[stall] @alpha check brief #1',
+        text: '[stall] @alpha check brief #2',
       })
       expect(validPost.ok).toBe(true)
     } finally {
