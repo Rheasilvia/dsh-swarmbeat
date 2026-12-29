@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import { DshAgentAdapter } from '@host/adapter'
 import { Board } from '@host/board'
-import { WakeEngine } from '@host/wake'
+import { fitUtf8JsonSlice, sliceSafeUtf16, WakeEngine } from '@host/wake'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
@@ -113,6 +113,26 @@ function messageText(msg: UserMessage): string {
 }
 
 describe('Ticket 02 wake bounds, omitted protection, handoff, and post receipts', () => {
+  it('never splits a surrogate pair at the wake preview boundary', () => {
+    expect(sliceSafeUtf16('a🌊b', 2)).toBe('a')
+    expect(sliceSafeUtf16('a🌊b', 3)).toBe('a🌊')
+  })
+
+  it.each([
+    [6, 'a'],
+    [7, 'a🌊'],
+    [8, 'a🌊'],
+    [9, 'a🌊"'],
+    [10, 'a🌊"x'],
+  ] as const)(
+    'fits the longest escaped preview in a JSON byte budget of %i',
+    (budget, expected) => {
+      const preview = fitUtf8JsonSlice('a🌊"x', budget)
+      expect(preview).toBe(expected)
+      expect(Buffer.byteLength(JSON.stringify(preview))).toBeLessThanOrEqual(budget)
+    },
+  )
+
   it.each(['read', 'pause', 'reopen', 'admission'])(
     'rechecks %s after asynchronous attachment and before DSH followup',
     async (change) => {

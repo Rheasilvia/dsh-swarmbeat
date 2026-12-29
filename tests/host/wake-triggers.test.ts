@@ -70,7 +70,7 @@ it('expires a coalesced trigger read before the timer even with unread context',
 })
 
 it.each([1, 2])('keeps the other coalesced trigger after reading #%i', async (readSeq) => {
-  const { engine, wakes, post, read } = setup()
+  const { board, engine, wakes, post, read } = setup()
   engine.park('coordinator', { since: 0 })
   await post('lead', '@coordinator first', ['@coordinator'])
   await post('lead', '@coordinator second', ['@coordinator'])
@@ -79,6 +79,13 @@ it.each([1, 2])('keeps the other coalesced trigger after reading #%i', async (re
   await vi.advanceTimersByTimeAsync(1000)
   const pending = 3 - readSeq
   expect(wakes).toMatchObject([{ reason: 'mention', triggerSeq: pending, seqs: [pending, 3] }])
+  expect(board.deliveryDetail(readSeq).recipients).toMatchObject([
+    { recipient: 'coordinator', status: 'queued', read_status: 'read' },
+  ])
+  expect(board.deliveryDetail(pending).recipients).toMatchObject([
+    { recipient: 'coordinator', status: 'queued', read_status: 'unread' },
+  ])
+  expect(board.deliveryDetail(3).recipients).toEqual([])
 })
 
 it('does not resend an admitted trigger and still requires a full read of an omitted notice', async () => {
@@ -122,6 +129,40 @@ it('keeps each eligible trigger through a lost handoff and never promotes its un
   expect(board.member('coordinator')?.status).toBe('waiting')
 })
 
+it('matches the exact handoff recipient and ordered sequences before admitting any post', async () => {
+  const { board, engine, wakes, post, read } = setup()
+  engine.park('coordinator', { since: 0 })
+  for (const text of ['First', 'Second', 'Third']) await post('lead', text, ['@coordinator'])
+  read('coordinator', 2)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(wakes).toMatchObject([{ seqs: [1, 3] }])
+  const id = wakes[0]!.deliveryId
+  expect(id).toBeDefined()
+  const outcomes = () => [1, 2, 3].map((seq) => board.deliveryDetail(seq).recipients[0]?.status)
+  for (const [recipient, seqs] of [
+    ['coordinator', [1, 2]],
+    ['coordinator', [3, 1]],
+    ['coordinator', [1]],
+    ['lead', [1, 3]],
+  ] as const) {
+    expect(engine.confirmHandoffAdmitted(recipient, id, seqs)).toBe(false)
+    expect(outcomes()).toEqual(['queued', 'queued', 'queued'])
+  }
+  expect(engine.confirmHandoffAdmitted('coordinator', id, [1, 3])).toBe(true)
+  expect(outcomes()).toEqual(['admitted', 'queued', 'admitted'])
+})
+
+it('rejects admission for a handoff before a new round marker', async () => {
+  const { board, engine, wakes, post } = setup()
+  engine.park('coordinator', { since: 0 })
+  await post('lead', 'Review', ['@coordinator'])
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(wakes).toMatchObject([{ seqs: [1] }])
+  await board.postSystem('[reopened] Next round')
+  expect(engine.confirmHandoffAdmitted('coordinator', wakes[0]!.deliveryId, [1])).toBe(false)
+  expect(board.deliveryDetail(1).recipients[0]?.status).toBe('queued')
+})
+
 it('does not turn old claims or late admissions into work in a reopened round', async () => {
   const { board, engine, wakes, post } = setup()
   engine.park('coordinator', { since: 0 })
@@ -134,7 +175,7 @@ it('does not turn old claims or late admissions into work in a reopened round', 
   await post('lead', 'new context')
   engine.handleHandoff('coordinator', 'claimed', id, 2)
   engine.handleHandoff('coordinator', 'turn_end', undefined, 2)
-  engine.confirmHandoffAdmitted('coordinator', id, [1])
+  expect(engine.confirmHandoffAdmitted('coordinator', id, [1])).toBe(false)
   await vi.advanceTimersByTimeAsync(1000)
   expect(wakes).toHaveLength(1)
   expect(board.deliveryDetail(1).recipients[0]?.status).toBe('queued')
@@ -173,6 +214,7 @@ it('requires full reads even if DSH admits the truncated notice before followup 
   expect(board.member('script-entry')?.last_nudged_seq).toBe(1)
   expect(board.isOmittedNotice(1, 'script-entry')).toBe(true)
   await post('script-entry', 'reply')
+  expect(board.member('script-entry')?.last_read_seq).toBe(0)
   expect(engine.checkStop('script-entry')).toMatchObject({ allow: false, unread: [{ seq: 1 }] })
 })
 
