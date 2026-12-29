@@ -5,36 +5,8 @@ import { createBoardSyncStore, createFetchBoardTransport } from '@client/sync'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
 import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
+import { makeStream, type StreamControl } from './helpers/sse-stream.ts'
 import { createClientTranslator } from './helpers/translator.ts'
-
-interface StreamControl {
-  enqueue(chunk: string): void
-  close(): void
-}
-
-function makeStream(): {
-  readonly stream: ReadableStream<Uint8Array>
-  readonly control: StreamControl
-} {
-  const encoder = new TextEncoder()
-  let inner: ReadableStreamDefaultController<Uint8Array> | null = null
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      inner = controller
-    },
-  })
-  return {
-    stream,
-    control: {
-      enqueue(chunk) {
-        inner?.enqueue(encoder.encode(chunk))
-      },
-      close() {
-        inner?.close()
-      },
-    },
-  }
-}
 
 async function flush(turns = 6): Promise<void> {
   for (let i = 0; i < turns; i += 1) {
