@@ -22,8 +22,21 @@ function assignedTask() {
   })
   tasks.recordTaskAssignment('coordinator', { task_id, owner: 'author', state: 'in_progress' })
   const submit = () => tasks.recordSubmission('author', { task_id, evidence: [{ seq: 1 }] })
-  return { tasks, task_id, submit }
+  return { board, tasks, task_id, submit }
 }
+
+it('advances the projected task version without publishing a board post on update', () => {
+  const { board, tasks, task_id } = assignedTask()
+  const head = board.head
+  const version = tasks.version
+
+  tasks.updateTask('author', { task_id, state: 'blocked' })
+
+  expect(board.head).toBe(head)
+  const projected = board.projectionSummary()
+  expect(projected.head).toBe(head)
+  expect(projected.task_version).toBeGreaterThan(version)
+})
 
 it('accepts progress at the total and rejects progress above it without advancing the task', () => {
   const { tasks, task_id } = assignedTask()
