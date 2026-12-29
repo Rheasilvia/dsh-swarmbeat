@@ -86,11 +86,13 @@ export function SwarmReelGallery({
           .replaceAll('{total}', totalStr)
           .replaceAll('{folders}', foldersStr)
 
+  const titleText = t(curated.mode === 'explicit' ? 'overview.reel' : 'overview.reelFallback')
+
   return (
     <section
       ref={setSectionEl}
       className={cx(primitives['col'], primitives['minW0'], css['section'])}
-      aria-label={t('overview.reel')}
+      aria-label={titleText}
     >
       <div className={cx(primitives['rowWrap'], primitives['minW0'], css['header'])}>
         <button
@@ -101,7 +103,7 @@ export function SwarmReelGallery({
           onClick={() => setCollapsed((prev) => !prev)}
         >
           <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-          <span>{t('overview.reel')}</span>
+          <span>{titleText}</span>
         </button>
         <span
           className={cx(

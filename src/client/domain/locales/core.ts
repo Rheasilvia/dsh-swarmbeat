@@ -180,8 +180,9 @@ export const CORE_LOCALE_ENTRIES = [
   ['overview.derivedHeadlineDone', '本轮 Swarm 协作已完成收尾。', 'Swarm collaboration finished.'],
   ['overview.openChat', '查看对话', 'Chat'],
   ['overview.reel', '交付预览卷', 'Reel'],
+  ['overview.reelFallback', '自动发现预览卷', 'Reel'],
   ['overview.reelModeDelivered', '显式交付', 'Delivered'],
-  ['overview.reelModeFallback', '目录代表', 'Representative'],
+  ['overview.reelModeFallback', '自动发现', 'Representative'],
   [
     'overview.reelMeta',
     '{delivered} 交付 · 共 {total} 项 · {folders} 目录',

@@ -586,7 +586,8 @@ it('links the delivery and workspace budget decisions to the model context rules
   const context = '0038-model-context-budget.md'
   expect(read('docs/adr/0033-dsh-host-admission-and-adapters.md')).toContain(workspace)
   const ownership = read('docs/adr/' + workspace)
-  for (const limit of ['435_000', '135_500', '356_000']) expect(ownership).toContain(limit)
+  for (const limit of ['435_000', '135_500', '136_000', '356_000'])
+    expect(ownership).toContain(limit)
   expect(ownership).toContain(context)
   expect(read('AGENTS.md')).toContain(context)
   expect(read('docs/adr/' + context)).toContain('7_000')

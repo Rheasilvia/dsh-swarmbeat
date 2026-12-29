@@ -3938,6 +3938,45 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await expectNoA11yViolations(container)
   })
 
+  it('uses Chinese auto-discovery labels for fallback Reel when zero explicit deliverables exist', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const artifacts: StageArtifactView[] = [
+      {
+        id: 'art-zh-disc-1',
+        dedupeKey: 'share:@artist:renders/a.html',
+        member: 'artist',
+        workspaceMode: 'share',
+        target: 'renders/a.html',
+        title: 'a.html',
+        kind: 'html',
+        source: 'discovery',
+        revision: 1,
+        seq: base.messages[0]!.seq,
+        updatedAt: '2026-12-29T10:00:00.000Z',
+        workspaceReleased: false,
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 1, artifacts },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: '自动发现预览卷' })
+    expect(within(region).getByText('自动发现')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '交付预览卷' })).toBeNull()
+    await expectNoA11yViolations(container)
+  })
+
   it('backfills open Reel slots with diverse discovery entries behind explicit deliverables without extra delivered dots', async () => {
     const base = SWARM_SCENARIO_FIXTURES.default
     const makeItem = (
