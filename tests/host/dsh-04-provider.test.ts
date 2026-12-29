@@ -174,17 +174,16 @@ function makeMemberRecord(overrides: Partial<SwarmMemberRecord> = {}): SwarmMemb
 }
 
 describe('DSH 0.4 runtime provider', () => {
-  it('translates 0.4 agent/request-finish failures while delegating successes, cancellations, retry actions, initial-turn, post-finish isolation, single-consume quota, and disposal (EXP-9)', async () => {
+  function bindRequestHooks(isFinished: () => boolean) {
     const ctx = new Context()
     const root = createMinimal04Agent('root-04-req', '/fake/repo')
     const onTurnError = vi.fn(async () => undefined)
     const onTurnAborted = vi.fn()
     const onTurnEnd = vi.fn()
-    let finished = false
     const coordinator = makeMemberRecord()
 
     const runtime: DshAdapterRuntime = {
-      isFinished: () => finished,
+      isFinished,
       resolveMember: (name) => (name === 'coordinator' ? coordinator : null),
       assembleMemberPrompt: () => ({ fullText: 'prompt', sections: [] }),
       recordLastTurnEnd: () => undefined,
@@ -209,6 +208,41 @@ describe('DSH 0.4 runtime provider', () => {
     const listener = root.requestFinishListeners[0]!
     const signal = new AbortController().signal
 
+    return { adapter, root, listener, signal, onTurnError, onTurnAborted, onTurnEnd }
+  }
+
+  it('reports repeated quota failures and turn end only once for the same turn', async () => {
+    const { adapter, root, listener, signal, onTurnError, onTurnEnd } = bindRequestHooks(
+      () => false,
+    )
+    try {
+      const turn = 2
+      const failure = { code: 'QUOTA', message: 'limit reached' }
+      const next = vi.fn(async () => ({ kind: 'retry' }))
+      const event = { agent: root.agent, turn, step: 1, reason: { kind: 'error', failure }, signal }
+      for (const notify of root.sessionEventListeners)
+        notify(root.agent.session, { type: 'turn/start', data: { turn } })
+      await expect(listener(event, next)).resolves.toBeUndefined()
+      await expect(listener(event, next)).resolves.toBeUndefined()
+      expect(next).not.toHaveBeenCalled()
+      expect(onTurnError).toHaveBeenCalledOnce()
+      for (const notify of root.sessionEventListeners)
+        notify(root.agent.session, {
+          type: 'turn/end',
+          data: { turn, reason: { kind: 'error', error: failure } },
+        })
+      expect(onTurnEnd).toHaveBeenCalledWith('coordinator', turn, false)
+      expect(onTurnError).toHaveBeenCalledOnce()
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('translates 0.4 agent/request-finish failures while delegating successes, cancellations, retry actions, initial-turn, post-finish isolation, single-consume quota, and disposal (EXP-9)', async () => {
+    let finished = false
+    const { adapter, root, listener, signal, onTurnError, onTurnAborted } = bindRequestHooks(
+      () => finished,
+    )
     const initialNext = vi.fn(async () => ({ kind: 'retry', beforeResend: async () => undefined }))
     const initialResult = await listener(
       {

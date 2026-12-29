@@ -1,14 +1,21 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
-import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import {
+  SessionSeq,
+  type Session,
+  type SessionEvent,
+  type SessionHeader,
+  type SessionId,
+} from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { provideDsh03Runtime, provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as hostPlugin from '@host'
+import { Board } from '@host/board'
 import {
   buildBlockedSwarmMemberResumeError,
   createBlockedSwarmMemberResumeError,
@@ -240,6 +247,39 @@ function makeCreatedHarness(ctx: Context, cwd: string) {
   return { emitCreated, agentsMap }
 }
 
+function mountedAdapter(
+  ctx: Context,
+  rootAgent: Agent,
+  members: ReadonlyMap<string, SwarmMemberRecord>,
+  finished: boolean,
+) {
+  const bySession = new Map<string, SwarmMemberRecord>(
+    [...members.values()].map((member) => [member.dsh_session_id!, member]),
+  )
+  const runtime: DshAdapterRuntime = {
+    isFinished: () => finished,
+    resolveMember: (name) => members.get(name) ?? null,
+    resolveMemberBySessionId: (sessionId) => bySession.get(sessionId) ?? null,
+    assembleMemberPrompt: ({ name }) => ({
+      fullText: `Prompt for ${name}`,
+      sections: [],
+    }),
+    recordLastTurnEnd: () => {},
+    onTurnStart: () => {},
+    onTurnStopping: async () => {},
+    onTurnError: async () => {},
+    onTurnAborted: () => {},
+    executeTool: async () => {
+      throw new Error('executeTool is not used in member resume guard tests')
+    },
+  }
+
+  provideDsh03RuntimeProvider(ctx)
+  const adapter = new DshAgentAdapter(ctx, rootAgent, { runtime })
+  onTestFinished(() => adapter.dispose())
+  return adapter
+}
+
 describe('member resume guard SubagentError', () => {
   it('constructs NOT_RESUMABLE SubagentError instances with actionable guidance', () => {
     const finishedError = createBlockedSwarmMemberResumeError('verifier', 'finished')
@@ -260,7 +300,7 @@ describe('member resume guard SubagentError', () => {
     expect(killedError.message).toMatch(/fresh independent subagent/i)
   })
 
-  it('rejects mounted finished and killed resumes with NOT_RESUMABLE while allowing in-flight narrator wake', async () => {
+  function finishedGuard() {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-mounted-'))
     dirs.push(root)
     const ctx = new Context()
@@ -276,61 +316,83 @@ describe('member resume guard SubagentError', () => {
         makeMember({ name: 'narrator', role: 'narrator', dsh_session_id: 'sess-narrator' }),
       ],
     ])
-    const bySession = new Map<string, SwarmMemberRecord>(
-      [...members.values()].map((member) => [member.dsh_session_id!, member]),
+    const adapter = mountedAdapter(ctx, rootAgent, members, true)
+    return { root, members, adapter, emitCreated, agentsMap }
+  }
+
+  it('rejects mounted finished and killed resumes with NOT_RESUMABLE', async () => {
+    const { root, emitCreated, agentsMap } = finishedGuard()
+    await expectNotResumable(
+      emitCreated(makeAgent('sess-verifier', root, 'root-mounted').agent),
+      /finished SwarmBeat board.*\/swarmit.*fresh independent subagent/i,
     )
-    const runtime: DshAdapterRuntime = {
-      isFinished: () => true,
-      resolveMember: (name) => members.get(name) ?? null,
-      resolveMemberBySessionId: (sessionId) => bySession.get(sessionId) ?? null,
-      assembleMemberPrompt: ({ name }) => ({
-        fullText: `Prompt for ${name}`,
-        sections: [],
-      }),
-      recordLastTurnEnd: () => {},
-      onTurnStart: () => {},
-      onTurnStopping: async () => {},
-      onTurnError: async () => {},
-      onTurnAborted: () => {},
-      executeTool: async () => {
-        throw new Error('executeTool is not used in member resume guard tests')
-      },
-    }
-
-    provideDsh03RuntimeProvider(ctx)
-    const adapter = new DshAgentAdapter(ctx, rootAgent, { runtime })
-    try {
-      await expectNotResumable(
-        emitCreated(makeAgent('sess-verifier', root, 'root-mounted').agent),
-        /finished SwarmBeat board.*\/swarmit.*fresh independent subagent/i,
-      )
-      await expectNotResumable(
-        emitCreated(makeAgent('sess-alpha', root, 'root-mounted').agent),
-        /permanently killed.*\/swarmit.*add a new worker.*fresh independent subagent/i,
-      )
-      await expectNotResumable(
-        emitCreated(makeAgent('sess-narrator', root, 'root-mounted').agent),
-        /finished SwarmBeat board.*\/swarmit/i,
-      )
-
-      const narrator = members.get('narrator')!
-      await expect(
-        adapter.deliverTurn(narrator, {
-          kind: 'wake',
-          reason: 'board_post',
-          text: 'final overview sync',
-          messages: [],
-          triggerSeq: 8,
-          seqs: [8],
-        }),
-      ).resolves.toBeUndefined()
-      expect(agentsMap.has('sess-narrator')).toBe(true)
-      expect(agentsMap.has('sess-verifier')).toBe(false)
-      expect(agentsMap.has('sess-alpha')).toBe(false)
-    } finally {
-      adapter.dispose()
-    }
+    await expectNotResumable(
+      emitCreated(makeAgent('sess-alpha', root, 'root-mounted').agent),
+      /permanently killed.*\/swarmit.*add a new worker.*fresh independent subagent/i,
+    )
+    expect(agentsMap.has('sess-verifier')).toBe(false)
+    expect(agentsMap.has('sess-alpha')).toBe(false)
   })
+
+  it('blocks external narrator resume on a finished board but permits an internal wake', async () => {
+    const { root, emitCreated, adapter, members, agentsMap } = finishedGuard()
+    await expectNotResumable(
+      emitCreated(makeAgent('sess-narrator', root, 'root-mounted').agent),
+      /finished SwarmBeat board.*\/swarmit/i,
+    )
+
+    const narrator = members.get('narrator')!
+    await expect(
+      adapter.deliverTurn(narrator, {
+        kind: 'wake',
+        reason: 'board_post',
+        text: 'final overview sync',
+        messages: [],
+        triggerSeq: 8,
+        seqs: [8],
+      }),
+    ).resolves.toBeUndefined()
+    expect(agentsMap.has('sess-narrator')).toBe(true)
+    expect(agentsMap.has('sess-verifier')).toBe(false)
+    expect(agentsMap.has('sess-alpha')).toBe(false)
+  })
+
+  it.each(['mounted', 'after restart'])(
+    'blocks a retired worker on an unfinished board %s',
+    async (phase) => {
+      const root = mkdtempSync(join(tmpdir(), 'swarmbeat-retired-'))
+      dirs.push(root)
+      const ctx = new Context()
+      contexts.push(ctx)
+      const { emitCreated } = makeCreatedHarness(ctx, root)
+      const member = makeMember({ name: 'writer', dsh_session_id: 'child', retired: true })
+      if (phase === 'mounted') {
+        mountedAdapter(ctx, makeAgent('root', root).agent, new Map([[member.name, member]]), false)
+      } else {
+        const dataDir = join(root, 'data')
+        const board = new Board({ dir: join(dataDir, 'root'), swarmId: 'root' })
+        try {
+          board.addMember({ name: 'coordinator', role: 'coordinator', dsh_session_id: 'root' })
+          board.addMember({ name: member.name, role: 'worker', dsh_session_id: 'child' })
+          board.transitionMember(member.name, {
+            type: 'retire',
+            retiredAt: new Date().toISOString(),
+            retiredSeq: 0,
+          })
+          expect(board.finished).toBe(false)
+          expect(board.member(member.name)).toMatchObject({ retired: true, killed: false })
+        } finally {
+          board.close()
+        }
+        ctx.provide('connection', { fetch: { register: () => () => undefined } })
+        await ctx.plugin(hostPlugin, { enabled: true, dataDir })
+      }
+      await expectNotResumable(
+        emitCreated(makeAgent('child', root, 'root').agent),
+        /@writer was retired.*fresh worker/i,
+      )
+    },
+  )
 
   it('rejects unmounted post-restart finished and killed members via parentSession fallback with NOT_RESUMABLE', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-unmounted-'))
@@ -421,6 +483,52 @@ describe('member resume guard SubagentError', () => {
     ).resolves.toBeUndefined()
   })
 })
+
+it.each([
+  [1, 'completed', 'child', true],
+  [2, 'completed', 'child', false],
+  [1, 'running', 'child', false],
+  [1, 'completed', 'other', false],
+] as const)(
+  'stopped check awaits end of turn %i with job %s and pause session %s',
+  async (turn, status, session, expected) => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const { agentsMap } = makeCreatedHarness(ctx, tmpdir())
+    const member = makeMember({ name: 'writer', dsh_session_id: 'child' })
+    const { agent } = makeAgent('child', tmpdir(), 'root')
+    const read = vi.fn<Session['readEvents']>().mockResolvedValue([])
+    Object.assign(agent.session, { readEvents: read })
+    agentsMap.set(agent.id, agent)
+    ctx.provide('jobs', { list: () => [{ owner: agent.id, status }] })
+    const adapter = mountedAdapter(
+      ctx,
+      makeAgent('root', tmpdir()).agent,
+      new Map([[member.name, member]]),
+      false,
+    )
+    await adapter.reattachLiveMembers([member])
+    const events = Promise.withResolvers<readonly SessionEvent[]>()
+    read.mockClear().mockReturnValueOnce(events.promise)
+    const result = adapter.isMemberStopped(member, {
+      id: 'hold',
+      state: 'unconfirmed',
+      session,
+      turn: 1,
+      brief: 'pause',
+    })
+    expect(read).toHaveBeenCalledOnce()
+    events.resolve([
+      {
+        type: 'turn/end',
+        seq: SessionSeq(1),
+        time: 1000,
+        data: { turn, reason: { kind: 'completed' } },
+      },
+    ])
+    expect(await result).toBe(expected)
+  },
+)
 
 describe('release checks for killed members', () => {
   it('requires a known session, no live agent and stopped jobs before releasing files', async () => {
