@@ -40,6 +40,12 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     vi.restoreAllMocks()
   })
 
+  it('finds only the target artifact among two containers with identical button names', () => {
+    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
+    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
+    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
+  })
+
   it('renders transient HTTP 404/410 notices without static missing badges while keeping Copy path', async () => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default

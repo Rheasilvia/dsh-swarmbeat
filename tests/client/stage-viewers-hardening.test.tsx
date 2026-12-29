@@ -71,6 +71,12 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     document.documentElement.classList.remove('dark', 'light')
   })
 
+  it('finds only the target artifact among two containers with identical button names', () => {
+    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
+    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
+    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
+  })
+
   it('injects strict HTML CSP after real head/doctype, fixes link attr replacement and data MIME spaces, inlines 1-hop transitive assets, and avoids re-fetch on object identity churn', async () => {
     const base = SWARM_SCENARIO_FIXTURES.default
     const htmlWithDoctypeOnly = makeArtifact(

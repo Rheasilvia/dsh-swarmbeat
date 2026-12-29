@@ -158,6 +158,25 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     vi.restoreAllMocks()
   })
 
+  it('finds only the target artifact among two containers with identical button names', () => {
+    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
+    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
+    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
+  })
+
+  it('updates only the subscribed session list whose snapshot changed', () => {
+    const a = createReactiveSessionList({ projectionsBySession: {} })
+    const b = createReactiveSessionList({ projectionsBySession: {} })
+    const count = (s: SessionListSnapshot) => Object.keys(s.projectionsBySession).length
+    function Counts() {
+      return <output>{[a.useSessions(count), b.useSessions(count)].join('/')}</output>
+    }
+    render(<Counts />)
+    expect(screen.getByRole('status').textContent).toBe('0/0')
+    act(() => a.setSnapshot({ projectionsBySession: { first: { values: {} } } }))
+    expect(screen.getByRole('status').textContent).toBe('1/0')
+  })
+
   it('auto-opens PiP in non-embedded [data-conversation-content], skips embedded panes, switches via Status Bar, and stays open after [done]', async () => {
     const user = userEvent.setup()
     const activeSnapshot = buildActiveSnapshot()

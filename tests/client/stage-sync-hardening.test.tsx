@@ -89,6 +89,19 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     vi.restoreAllMocks()
   })
 
+  it('updates only the subscribed session list whose snapshot changed', () => {
+    const a = createReactiveSessionList({ projectionsBySession: {} })
+    const b = createReactiveSessionList({ projectionsBySession: {} })
+    const count = (s: SessionListSnapshot) => Object.keys(s.projectionsBySession).length
+    function Counts() {
+      return <output>{[a.useSessions(count), b.useSessions(count)].join('/')}</output>
+    }
+    render(<Counts />)
+    expect(screen.getByRole('status').textContent).toBe('0/0')
+    act(() => a.setSnapshot({ projectionsBySession: { first: { values: {} } } }))
+    expect(screen.getByRole('status').textContent).toBe('1/0')
+  })
+
   it('eliminates startup SSE fan-out across unfinished historical sessions and subscribes only mounted root composers', async () => {
     const openedStreams: string[] = []
     let closedStreams = 0
