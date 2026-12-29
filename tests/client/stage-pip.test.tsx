@@ -378,6 +378,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       })
       expect(getStagePanes(container)).toHaveLength(1)
 
+      await waitFor(() => expect(sseControllers.length).toBeGreaterThan(0))
       act(() => {
         currentLiveSnapshot = finishedActiveSnapshot
         for (const ctrl of sseControllers) {
