@@ -9,8 +9,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { NATIVE_MEMBER_KEYS } from '@shared'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NATIVE_MEMBER_KEYS, type BoardRecord } from '@shared'
 import {
   Board,
   inspectPersistedSwarmMemberBySession,
@@ -22,9 +23,14 @@ import {
   BOARD_MIGRATION_JOURNAL_REL,
   BOARD_MIGRATION_LATEST_BACKUP_REL,
   BoardWriterLease,
+  createHostIo,
+  createStorageMigration,
   DEFAULT_BOARD_FORMAT_READERS,
   hasPersistedBoardData,
+  inspectInterruptedBoardMigration,
+  loadValidatedBoardMetadata,
   migrateBoardUnderLease,
+  resolveBoardConversionChain,
   type BoardFormatConverter,
   type BoardFormatPolicy,
   type BoardMigrationFaultHooks,
@@ -65,7 +71,7 @@ afterEach(() => {
 describe('Board format detection and storage migration', () => {
   const manifest = 'manifests/50ba71ae-6cff-4773-84dc-fc3575279664.json'
 
-  function seedLegacy(version: 1 | 2) {
+  function seedLegacy(version: 1 | 2, finished = true) {
     const dir = makeTempDir()
     const swarmId = 'legacy'
     const time = '2026-12-25T00:00:00Z'
@@ -85,7 +91,7 @@ describe('Board format detection and storage migration', () => {
         format_version: version,
         swarm_id: swarmId,
         created_at: time,
-        finished: true,
+        finished,
         members: {
           coordinator: { status: 'waiting' },
           reviewer: {
@@ -252,12 +258,23 @@ describe('Board format detection and storage migration', () => {
       )
       expect(inspectPersistedSwarmStatus(dir)).toEqual({ status: 'finished' })
       const path = join(dir, 'board.jsonl')
-      writeFileSync(
-        path,
-        readFileSync(path, 'utf8') +
-          JSON.stringify({ seq: 5, agent: 'coordinator', text: '@all', time: 'now', route }) +
-          '\n',
-      )
+      const post = JSON.stringify({
+        seq: 5,
+        agent: 'coordinator',
+        text: '@all',
+        time: 'now',
+        route,
+      })
+      expect(() =>
+        loadValidatedBoardMetadata({
+          ...options,
+          membersFile: join(dir, 'members.json'),
+          runtimeFile: join(dir, 'runtime.json'),
+          defaultCreatedAt: 'now',
+          records: [JSON.parse(post) as BoardRecord],
+        }),
+      ).toThrow(/route/i)
+      writeFileSync(path, readFileSync(path, 'utf8') + post + '\n')
       const before = snapshotDirBytes(dir)
       expect(inspectPersistedSwarmStatus(dir)).toMatchObject({
         status: 'corrupt',
@@ -289,27 +306,62 @@ describe('Board format detection and storage migration', () => {
     },
   )
 
+  function migrationFailure(input: Parameters<typeof migrateBoardUnderLease>[0]) {
+    try {
+      migrateBoardUnderLease(input)
+    } catch (error) {
+      if (isBoardStorageError(error)) return error
+      throw error
+    }
+    throw new Error('Expected the board migration to fail')
+  }
+
+  function interruptMigration(finished = true) {
+    const options = seedLegacy(2, finished)
+    const lease = BoardWriterLease.acquire(options.dir)
+    try {
+      expect(() =>
+        migrateBoardUnderLease({
+          ...options,
+          lease,
+          faultHooks: {
+            onAfterWriteJournal: () => {
+              throw new Error('pause migration')
+            },
+          },
+        }),
+      ).toThrow('pause migration')
+    } finally {
+      lease.release()
+    }
+    return options
+  }
+
+  it.each(['unfinished', 'finished', 'damaged'])(
+    'checks automatic recovery eligibility for an interrupted %s board without writing',
+    async (state) => {
+      const { dir } = interruptMigration(state === 'finished')
+      if (state === 'damaged') writeFileSync(join(dir, BOARD_MIGRATION_JOURNAL_REL), '{}')
+      const before = snapshotDirBytes(dir)
+      const ctx = new Context()
+      const io = createHostIo(ctx)
+      const migration = createStorageMigration(ctx, io)
+      try {
+        expect(migration.canAutoRecoverInterruptedBoard(dir)).toBe(state === 'unfinished')
+        expect(snapshotDirBytes(dir)).toEqual(before)
+      } finally {
+        migration.dispose()
+        await io.dispose()
+        await ctx.fiber.dispose()
+      }
+    },
+  )
+
   it.each(['live', 'backup', 'journal'])(
     'preserves interrupted format 3 migration material on manifest mismatch in %s',
     (change) => {
-      const options = seedLegacy(2)
+      const options = interruptMigration()
       const { dir } = options
-      const lease = BoardWriterLease.acquire(dir)
-      try {
-        expect(() =>
-          migrateBoardUnderLease({
-            ...options,
-            lease,
-            faultHooks: {
-              onAfterWriteJournal: () => {
-                throw new Error('pause migration')
-              },
-            },
-          }),
-        ).toThrow('pause migration')
-      } finally {
-        lease.release()
-      }
       const journalFile = join(dir, BOARD_MIGRATION_JOURNAL_REL)
       const journal = JSON.parse(readFileSync(journalFile, 'utf8')) as {
         backupDir: string
@@ -323,6 +375,20 @@ describe('Board format detection and storage migration', () => {
         writeFileSync(journalFile, JSON.stringify(journal))
       }
       const before = snapshotDirBytes(dir)
+      expect(inspectInterruptedBoardMigration(dir)).toEqual({
+        present: true,
+        journal: change === 'journal' ? null : journal,
+      })
+      const lease = BoardWriterLease.acquire(dir)
+      try {
+        expect(migrationFailure({ ...options, lease }).diagnostic).toMatchObject({
+          code: 'migration_incomplete',
+          file: 'migration',
+        })
+      } finally {
+        lease.release()
+      }
+      expect(snapshotDirBytes(dir)).toEqual(before)
       expect(() => new Board(options)).toThrow(/migration/i)
       expect(snapshotDirBytes(dir)).toEqual(before)
     },
@@ -711,6 +777,25 @@ describe('Board format detection and storage migration', () => {
     }
   }
 
+  describe('board conversion chains', () => {
+    const first = { ...makeV1ToV2Converter(), affectedFiles: ['runtime.json'] as const }
+    const second = { ...first, fromVersion: 2, toVersion: 3 }
+    const cycle = { ...first, fromVersion: 2, toVersion: 1 }
+    const mixed = ['runtime.json', 'alien.txt'] as BoardFormatConverter['affectedFiles']
+
+    it.each([
+      ['a managed step', 2, [first], [first]],
+      ['an already compatible source', 1, [first], []],
+      ['an empty file list', 2, [{ ...first, affectedFiles: [] }], null],
+      ['an unmanaged file among managed files', 2, [{ ...first, affectedFiles: mixed }], null],
+      ['a reachable multi-step target', 3, [second, first], [first, second]],
+      ['an unreachable target with a cycle', 3, [first, cycle], null],
+    ] as const)('resolves %s', (_scenario, target, converters, expected) => {
+      const policy = buildPolicy({ readable: [1, 2, 3], compatible: [target], converters })
+      expect(resolveBoardConversionChain(1, policy)).toEqual(expected)
+    })
+  })
+
   it('interprets supported older v1 format strictly in memory on read-only paths and converts only on first writable mount under the lease', async () => {
     const dir = makeTempDir('swarmbeat-ro-vs-rw-')
     const ws = makeTempDir('swarmbeat-ro-ws-')
@@ -779,19 +864,18 @@ describe('Board format detection and storage migration', () => {
     )
   })
 
-  it('aborts before replacement on backup failure or target validation failure across identities, sequences, tasks, receipts, lifecycle, and stage refs', async () => {
-    const failureModes = [
-      'backup',
-      'identity',
-      'board_seq',
-      'event_seq',
-      'tasks',
-      'receipts',
-      'lifecycle',
-      'stage_ref',
-    ] as const
-
-    for (const mode of failureModes) {
+  it.each([
+    ['backup', 'migration', /backup failed/i],
+    ['identity', 'extensions', /public_role/i],
+    ['board_seq', 'board', /board\.jsonl/i],
+    ['event_seq', 'events', /events\.jsonl/i],
+    ['tasks', 'tasks', /swarmId/i],
+    ['receipts', 'migration', /receipts\.jsonl/i],
+    ['lifecycle', 'runtime', /lifecycle/i],
+    ['stage_ref', 'migration', /stage\.json/i],
+  ] as const)(
+    'aborts before replacement on %s failure and retains the failed run',
+    async (mode, file, message) => {
       const dir = makeTempDir(`swarmbeat-fail-${mode}-`)
       const ws = makeTempDir(`swarmbeat-fail-ws-${mode}-`)
       const board = seedRichV1Board(dir, ws, `swarm-${mode}`)
@@ -826,28 +910,21 @@ describe('Board format detection and storage migration', () => {
         compatible: [2],
         converters: [makeV1ToV2Converter(mode === 'backup' ? {} : { corruptTarget: mode })],
       })
-      const faultHooks: BoardMigrationFaultHooks | undefined =
-        mode === 'backup'
-          ? {
-              onBeforeBackupFile: (name) => {
-                if (name === 'runtime.json') throw new Error('simulated disk full on backup')
-              },
-            }
-          : undefined
+      const onBeforeReplaceFile = vi.fn()
+      const faultHooks: BoardMigrationFaultHooks = {
+        onBeforeReplaceFile,
+        onBeforeBackupFile: (name) => {
+          if (mode === 'backup' && name === 'runtime.json')
+            throw new Error('simulated disk full on backup')
+        },
+      }
 
       const lease = BoardWriterLease.acquire(dir)
       try {
-        expect(
-          () =>
-            migrateBoardUnderLease({
-              dir,
-              swarmId: `swarm-${mode}`,
-              lease,
-              policy,
-              ...(faultHooks !== undefined ? { faultHooks } : {}),
-            }),
-          `mode=${mode}`,
-        ).toThrow()
+        const error = migrationFailure({ dir, swarmId: `swarm-${mode}`, lease, policy, faultHooks })
+        expect(error.diagnostic).toMatchObject({ code: 'migration_failed', file })
+        expect(error.message).toMatch(message)
+        expect(onBeforeReplaceFile).not.toHaveBeenCalled()
       } finally {
         lease.release()
       }
@@ -858,14 +935,16 @@ describe('Board format detection and storage migration', () => {
       expect(liveFilesAfter, mode).toEqual(liveFilesBefore)
       expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), mode).toBe(false)
       expect(existsSync(join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL)), mode).toBe(false)
-      expect(readdirSync(join(dir, BOARD_MIGRATION_DIR, 'runs')).length, mode).toBe(1)
-    }
-  })
+      const runs = join(dir, BOARD_MIGRATION_DIR, 'runs')
+      const failed = readdirSync(runs)
+      expect(failed).toHaveLength(1)
+      expect(existsSync(join(runs, failed[0]!, 'error.json'))).toBe(true)
+    },
+  )
 
-  it('blocks mixed-generation reads and recovers idempotently on crash at every replacement step (both finish and restore paths)', async () => {
-    const crashPoints = ['after_journal', 'replace_0', 'replace_1', 'before_commit'] as const
-
-    for (const crashPoint of crashPoints) {
+  it.each(['after_journal', 'replace_0', 'replace_1', 'before_commit'])(
+    'blocks mixed-generation reads and recovers idempotently after a crash at %s',
+    async (crashPoint) => {
       const dir = makeTempDir(`swarmbeat-crash-${crashPoint}-`)
       const ws = makeTempDir(`swarmbeat-crash-ws-${crashPoint}-`)
       const board = seedRichV1Board(dir, ws, `crash-${crashPoint}`)
@@ -955,8 +1034,10 @@ describe('Board format detection and storage migration', () => {
       expect(recovered.events.all().filter((e) => e.type === 'task_created')).toHaveLength(1)
       recovered.close()
       expect(existsSync(join(dir, BOARD_MIGRATION_JOURNAL_REL)), crashPoint).toBe(false)
-    }
+    },
+  )
 
+  it('restores original bytes and removes a newly created view when staging is corrupt', async () => {
     const restoreDir = makeTempDir('swarmbeat-restore-path-')
     const restoreWs = makeTempDir('swarmbeat-restore-ws-')
     const restoreBoard = seedRichV1Board(restoreDir, restoreWs, 'restore-board')
@@ -1071,31 +1152,50 @@ describe('Board format detection and storage migration', () => {
     }
   })
 
-  it('leaves unresolved board recovery material alone when a stale backup pointer names it', () => {
-    const dir = makeTempDir()
-    const workspaceRoot = makeTempDir()
-    const swarmId = 'preserve-runs'
-    saveV1Fixture(seedRichV1Board(dir, workspaceRoot, swarmId))
-    const migrationId = '1800000000000-12345678'
-    const backupPath = `runs/${migrationId}`
-    const folder = join(dir, BOARD_MIGRATION_DIR, backupPath)
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'failed.json'), '{}')
-    writeFileSync(
-      join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL),
-      JSON.stringify({
-        schemaVersion: 1,
-        migrationId,
-        backupPath,
-        fromVersion: 1,
-        toVersion: 2,
-        completedAt: new Date().toISOString(),
-      }),
-    )
-    const formatPolicy = buildPolicy({ converters: [makeV1ToV2Converter()] })
-    new Board({ dir, swarmId, workspaceRoot, formatPolicy }).close()
-    expect(existsSync(join(folder, 'failed.json'))).toBe(true)
-  })
+  it.each(['lease', 'mount'])(
+    'leaves unresolved board recovery material alone when a stale backup pointer names it during %s',
+    (entry) => {
+      const dir = makeTempDir()
+      const workspaceRoot = makeTempDir()
+      const swarmId = 'preserve-runs'
+      saveV1Fixture(seedRichV1Board(dir, workspaceRoot, swarmId))
+      const migrationId = '1800000000000-12345678'
+      const backupPath = `runs/${migrationId}`
+      const folder = join(dir, BOARD_MIGRATION_DIR, backupPath)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'failed.json'), '{}')
+      writeFileSync(
+        join(dir, BOARD_MIGRATION_LATEST_BACKUP_REL),
+        JSON.stringify({
+          schemaVersion: 1,
+          migrationId,
+          backupPath,
+          fromVersion: 1,
+          toVersion: 2,
+          completedAt: new Date().toISOString(),
+        }),
+      )
+      const formatPolicy = buildPolicy({ converters: [makeV1ToV2Converter()] })
+      if (entry === 'mount') {
+        new Board({ dir, swarmId, workspaceRoot, formatPolicy }).close()
+      } else {
+        const lease = BoardWriterLease.acquire(dir)
+        try {
+          expect(
+            migrateBoardUnderLease({ dir, swarmId, lease, policy: formatPolicy }),
+          ).toMatchObject({
+            status: 'migrated',
+            fromVersion: 1,
+            toVersion: 2,
+          })
+        } finally {
+          lease.release()
+        }
+      }
+      expect(existsSync(join(folder, 'failed.json'))).toBe(true)
+      expect(readFileSync(join(folder, 'failed.json'), 'utf8')).toBe('{}')
+    },
+  )
 
   it('rotates last verified backup only after next migration succeeds and preserves all failed recovery material', async () => {
     const dir = makeTempDir('swarmbeat-backup-rotate-')
