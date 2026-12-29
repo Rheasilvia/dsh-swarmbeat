@@ -11,8 +11,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
+  assessHandoff,
   WorkspaceManager,
   type WorkspaceGitSpawnOptions,
   type WorkspaceGitSpawnResult,
@@ -104,6 +105,86 @@ describe('workspace package', () => {
     expect(existsSync(join(root, 'README.md'))).toBe(true)
   })
 
+  function privateWorkspace() {
+    const root = makeTempDir('swarm-input-')
+    const baseDir = makeTempDir('swarm-board-')
+    const manager = new WorkspaceManager({ root, baseDir })
+    onTestFinished(() => manager.project.close())
+    return manager
+  }
+
+  function gitWorkspace() {
+    const manager = privateWorkspace()
+    const { root } = manager
+    readCleanGit(['init'], root)
+    readCleanGit(['config', 'user.name', 'Test User'], root)
+    readCleanGit(['config', 'user.email', 'test@example.com'], root)
+    writeFileSync(join(root, 'input'), 'base')
+    readCleanGit(['add', 'input'], root)
+    readCleanGit(['commit', '-m', 'initial'], root)
+    return manager
+  }
+
+  it.each([
+    ['missing paths', {}],
+    ['empty paths', { paths: [] }],
+  ] as const)('rejects a new share with %s before allocating a root', async (_, scope) => {
+    const manager = privateWorkspace()
+    writeFileSync(join(manager.root, 'input'), 'unselected')
+    await expect(manager.create({ memberName: 'writer', kind: 'share', ...scope })).rejects.toThrow(
+      /share requires nonempty relative input paths/,
+    )
+    expect(existsSync(manager.worktreeRoot)).toBe(false)
+  })
+
+  it.each(['../input', '/input', '  '])('rejects unsafe relative share input %j', async (input) => {
+    const manager = privateWorkspace()
+    mkdirSync(manager.worktreeRoot)
+    await expect(
+      manager.create({ memberName: 'writer', kind: 'share', paths: [input] }),
+    ).rejects.toThrow(/share paths must be safe relative inputs/)
+    expect(readdirSync(manager.worktreeRoot)).toEqual([])
+  })
+
+  it.each(['inherit', 'branch'] as const)(
+    'rejects input paths for %s before allocation',
+    async (kind) => {
+      const manager = kind === 'branch' ? gitWorkspace() : privateWorkspace()
+      await expect(
+        manager.create({ memberName: 'writer', kind, paths: ['input'] }),
+      ).rejects.toThrow(/paths are only valid when creating a new share workspace/)
+      expect(existsSync(manager.worktreeRoot)).toBe(false)
+    },
+  )
+
+  function scopedShare() {
+    const manager = privateWorkspace()
+    const { root } = manager
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src', '.env'), 'private value')
+    writeFileSync(join(root, 'src', 'main'), 'selected')
+    writeFileSync(join(root, 'other'), 'not selected')
+    return (input: string) =>
+      manager.create({ memberName: 'writer', kind: 'share', paths: [input] })
+  }
+
+  it('rejects a sensitive input explicitly named in the share scope', async () => {
+    const create = scopedShare()
+    await expect(create('src/.env')).rejects.toThrow(
+      'required input is excluded: ' + join('src', '.env'),
+    )
+  })
+
+  it('omits the sensitive input under a selected directory and reports only its path', async () => {
+    const create = scopedShare()
+    const share = await create('src')
+    expect(readdirSync(share.path)).toEqual(['src'])
+    expect(readdirSync(join(share.path, 'src'))).toEqual(['main'])
+    expect(readFileSync(join(share.path, 'src', 'main'), 'utf8')).toBe('selected')
+    expect(share.note).toContain(JSON.stringify([join('src', '.env')]))
+    expect(share.note).not.toContain('private value')
+  })
+
   it('creates isolated share copy excluding .git and node_modules and deletes it on remove', async () => {
     const root = makeTempDir('dsh-agy-ws-share-')
     const baseDir = makeTempDir('dsh-agy-ws-share-data-')
@@ -157,6 +238,26 @@ describe('workspace package', () => {
 
     await gitManager.remove(worktreeHandle)
     expect(existsSync(worktreeHandle.path)).toBe(false)
+  })
+
+  it.each([
+    ['stash', ['stash', 'push'], /Stashed changes/],
+    ['unmerged commit', ['commit', '-am', 'private'], /Unmerged local commits/],
+    [
+      'index assume-unchanged',
+      ['update-index', '--assume-unchanged', 'input'],
+      /hidden by index flags/,
+    ],
+    ['index skip-worktree', ['update-index', '--skip-worktree', 'input'], /hidden by index flags/],
+  ] as const)('rejects Git handoff for %s despite a clean status', async (_, command, reason) => {
+    const manager = gitWorkspace()
+    const branch = await manager.create({ kind: 'branch', memberName: 'writer' })
+    const recheck = await assessHandoff(manager, branch)
+    await recheck()
+    writeFileSync(join(branch.path, 'input'), 'private change')
+    readCleanGit(command, branch.path)
+    expect(readCleanGit(['status', '--porcelain'], branch.path)).toBe('')
+    await expect(assessHandoff(manager, branch)).rejects.toThrow(reason)
   })
 
   it('forks share workspaces with uncommitted changes, returns null for inherit, and cleans up on copy failure', async () => {
