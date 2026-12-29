@@ -10602,21 +10602,6 @@ describe('host package', () => {
         attachments: [],
         signal: new AbortController().signal,
       } as CommandInvocation)
-    const runTurn = async (turn: number, work: () => Promise<void>) => {
-      for (const listener of session.sessionEventListeners) {
-        listener(session.agent.session, { type: 'turn/start', data: { turn } })
-      }
-      await work()
-      for (const listener of session.stopListeners) {
-        await listener({ agent: session.agent, turn, signal: new AbortController().signal })
-      }
-      for (const listener of session.sessionEventListeners) {
-        listener(session.agent.session, {
-          type: 'turn/end',
-          data: { turn, reason: { kind: 'completed' } },
-        })
-      }
-    }
 
     expect((await invoke('cmd-first', 'initial task')).kind).toBe('success')
 
@@ -10625,12 +10610,12 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await runTurn(1, async () => {
+    await runMockTurn(session, 1, async () => {
       await session.tools
         .get('swarm')!
         .execute({ action: 'add', name: 'worker-1', brief: 'Finish first round' }, exec)
     })
-    await runTurn(2, async () => {
+    await runMockTurn(session, 2, async () => {
       await session.tools
         .get('post_message')!
         .execute({ to: [], text: '[done] first round done' }, exec)
