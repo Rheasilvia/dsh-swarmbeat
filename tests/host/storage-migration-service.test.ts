@@ -8,15 +8,7 @@ import {
   type SessionSeq,
 } from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -32,6 +24,7 @@ import {
   StorageMigrationService,
   type BoardFormatConverter,
 } from '@host/persistence'
+import { snapshotDirBytes } from './helpers/snapshot-dir-bytes.ts'
 import { saveV1Fixture } from './storage-migration-fixture.ts'
 
 const dirs: string[] = []
@@ -41,22 +34,6 @@ function makeTempDir(prefix = 'swarmbeat-svc-mig-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   dirs.push(dir)
   return dir
-}
-
-function snapshotDirBytes(dir: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  const walk = (current: string, prefix: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
-      const full = join(current, entry.name)
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
-      if (entry.isDirectory()) walk(full, rel)
-      else if (entry.isFile()) out[rel] = readFileSync(full).toString('base64')
-    }
-  }
-  if (existsSync(dir)) walk(dir, '')
-  return out
 }
 
 function makeFakeAgent(
