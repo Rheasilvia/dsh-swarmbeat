@@ -148,7 +148,6 @@ describe('fetch + ReadableStream SSE transport', () => {
     await flushAsync()
     expect(requests).toHaveLength(2)
     expect(requests[1]!.url).toBe('/api/agy-swarm/events?swarmIds=s-1')
-    expect(requests[1]!.url).not.toContain('afterSeq')
     expect(requests[1]!.lastEventId).toBe('s-1:2')
 
     unsub()
