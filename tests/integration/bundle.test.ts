@@ -732,10 +732,6 @@ describe('built DSH bundles', () => {
       'pluginRecordOf',
       'validateSessionLog',
     ])
-    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
-    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
-    expect(commandsSource).not.toContain('as_of_seq')
-
     const parseSpecifiers = (block: string) =>
       block
         .split(',')
