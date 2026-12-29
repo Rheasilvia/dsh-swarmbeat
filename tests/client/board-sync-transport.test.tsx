@@ -155,6 +155,30 @@ describe('fetch + ReadableStream SSE transport', () => {
     await flushAsync()
   })
 
+  it('cancels an open reader exactly once on unsubscribe without events or reconnects', async () => {
+    vi.useFakeTimers()
+    const cancel = vi.fn()
+    const stream = new ReadableStream<Uint8Array>({ cancel })
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(stream))
+    const transport = createFetchBoardTransport({ fetchImpl })
+    const events: string[] = []
+    const unsubscribe = transport.subscribeEvents('s-cancel', {
+      onOpen: () => events.push('open'),
+      onFrame: (event) => events.push(event),
+      onError: () => events.push('error'),
+    })
+    await flushAsync()
+    expect(events).toEqual(['open'])
+    expect(cancel).not.toHaveBeenCalled()
+    unsubscribe()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    unsubscribe()
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(events).toEqual(['open'])
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps stream alive on : keepalive bytes, expires watchdog after 60s silence, and enforces 15s HTTP timeouts on headers and body', async () => {
     vi.useFakeTimers()
     const streams: SseStreamController[] = []

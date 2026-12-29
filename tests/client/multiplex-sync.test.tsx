@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBoardSyncStore, createFetchBoardTransport } from '@client/sync'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
+import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 interface StreamControl {
@@ -107,6 +108,53 @@ describe('multiplexed board stream & leader coordination', () => {
     expect(requests[1]!.lastEventId).toBe('s-1:2,s-2:5')
 
     unsub()
+  })
+
+  it('keeps split frames and reconnect cursors independent when one subscription ends', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const a = makeStream()
+    const b = makeStream()
+    const nextA = makeStream()
+    const nextB = makeStream()
+    const fetchImpl = vi.fn<typeof fetch>()
+    for (const { stream } of [a, b, nextA, nextB])
+      fetchImpl.mockResolvedValueOnce(new Response(stream))
+    const transport = createFetchBoardTransport({ basePath: '/api/agy-swarm', fetchImpl })
+    const frames: string[] = []
+    const subscribe = (id: string) =>
+      transport.subscribeEvents(id, {
+        onOpen: () => {},
+        onError: () => {},
+        onFrame: (_event, data) => frames.push(`${id}:${data}`),
+      })
+    const stopA = subscribe('a')
+    const stopB = subscribe('b')
+    await flush()
+    a.control.enqueue('event: message\nid: a:2\ndata: {"swarmId":"a","data":')
+    b.control.enqueue('event: message\nid: b:5\ndata: {"swarmId":"b","data":')
+    await flush()
+    expect(frames).toEqual([])
+    a.control.enqueue('2}\n\n')
+    b.control.enqueue('5}\n\n')
+    await flush()
+    expect(frames).toEqual(['a:2', 'b:5'])
+    a.control.close()
+    b.control.close()
+    await flush()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const reconnects = fetchImpl.mock.calls
+      .slice(2)
+      .map(([url, init]) => [url, new Headers(init?.headers).get('Last-Event-ID')])
+    expect(reconnects).toEqual([
+      ['/api/agy-swarm/events?swarmIds=a', 'a:2'],
+      ['/api/agy-swarm/events?swarmIds=b', 'b:5'],
+    ])
+    stopA()
+    nextB.control.enqueue('event: message\nid: b:6\ndata: {"swarmId":"b","data":6}\n\n')
+    await flush()
+    expect(frames).toEqual(['a:2', 'b:5', 'b:6'])
+    stopB()
   })
 
   it('multiplexes active swarms over one debounced ?swarmIds= stream, carries vector Last-Event-ID, and honors lingerMs with immediate LRU eviction', async () => {
@@ -848,6 +896,56 @@ describe('multiplexed board stream & leader coordination', () => {
     unsub()
     store.dispose()
   })
+
+  it.each([
+    { status: 'live', killed: false, retired: false, closes: 0 },
+    { status: 'killed', killed: true, retired: false, closes: 1 },
+    { status: 'retired', killed: false, retired: true, closes: 1 },
+  ])(
+    'settles the initial stream according to the $status working narrator on a finished swarm',
+    async ({ killed, retired, closes }) => {
+      vi.useFakeTimers()
+      const fixture = SWARM_SCENARIO_FIXTURES.default
+      const snapshot = {
+        ...fixture.snapshot,
+        finished: true,
+        counts: { ...fixture.snapshot.counts, working: 0 },
+        members: [
+          {
+            ...fixture.snapshot.members[0]!,
+            name: 'narrator',
+            role: 'narrator' as const,
+            state: 'working' as const,
+            killed,
+            retired,
+          },
+        ],
+      }
+      const { swarmId } = snapshot
+      const transport = createMemoryBoardTransport({
+        swarms: { [swarmId]: { ...fixture, snapshot } },
+      })
+      const pending = transport.deferNext('snapshot')
+      const close = vi.fn()
+      const subscribeMultiplexed = vi.fn(() => close)
+      const store = createBoardSyncStore({
+        transport: { ...transport, subscribeMultiplexed },
+        channelName: null,
+      })
+      try {
+        store.subscribe(swarmId, () => {})
+        await vi.advanceTimersByTimeAsync(120)
+        expect(subscribeMultiplexed).toHaveBeenCalledTimes(1)
+        expect(close).not.toHaveBeenCalled()
+        pending.resolve()
+        await vi.advanceTimersByTimeAsync(120)
+        expect(store.getSnapshot(swarmId).status).toBe('ready')
+        expect(close).toHaveBeenCalledTimes(closes)
+      } finally {
+        store.dispose()
+      }
+    },
+  )
 
   it('keeps SSE open for a finished swarm when counts.working > 0 even without a live narrator, and settles only once working reaches 0 with no working narrator', async () => {
     vi.useFakeTimers()
