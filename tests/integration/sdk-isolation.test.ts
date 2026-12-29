@@ -72,6 +72,19 @@ describe.each([
     expect(result.stderr).toContain('@deepseek-ai/dsh-agent@' + version)
   })
 
+  it('checks the version of a transitive declaration without a pinned root', () => {
+    const selected = loadSdkTarget(line)
+    const foreign = loadSdkTarget(other)
+    const agent = '@deepseek-ai/dsh-agent'
+    const roots = new Map(selected.roots)
+    roots.delete(agent)
+    const transitive = { ...selected, roots }
+    expect(() => assertSdkSources(transitive, selected.paths[agent]!)).not.toThrow()
+    expect(() => assertSdkSources(transitive, foreign.paths[agent]!)).toThrow(
+      'Mixed DSH ' + version + ' SDK',
+    )
+  })
+
   it('rejects transitive imports from the other installation', () => {
     const selected = loadSdkTarget(line)
     const foreign = loadSdkTarget(other)

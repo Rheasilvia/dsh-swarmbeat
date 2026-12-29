@@ -132,6 +132,17 @@ describe('host SSE stream', () => {
     }
   })
 
+  it('rejects a snapshot POST before looking up a board and advertises GET and HEAD', async () => {
+    const harness = await createSseTestHarness()
+    cleanups.push(() => harness.dispose())
+    const route = harness.routes.get('/api/agy-swarm/snapshot')!
+    const response = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=missing', { method: 'POST' }),
+    )
+    expect(response.status).toBe(405)
+    expect(response.headers.get('Allow')).toBe('GET, HEAD')
+  })
+
   it('sends anti-buffering headers on GET/HEAD, rejects POST, and shares one unref keepalive timer', async () => {
     vi.useFakeTimers()
     const unrefSpy = vi.fn()
