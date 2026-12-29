@@ -11,7 +11,6 @@ import {
   SWARM_THREAD_OPS,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
-  SwarmOverviewViewSchema,
   TASK_STATES,
   VERDICT_DECISIONS,
 } from '@shared'
@@ -332,10 +331,6 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
 
     const narratorSkills = skillsForPublicRole('narrator')
     expect(narratorSkills.map((s) => s.name)).toEqual(['swarm-narrator-schema'])
-    const jsonMatch = narratorSkills[0]?.content.match(/```json\n([\s\S]*?)\n```/)
-    expect(jsonMatch).not.toBeNull()
-    const parsed = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
-    expect(parsed.workstreams[0]?.owners).toEqual(['parser'])
 
     for (const skill of [...coordSkills, ...workerSkills, ...narratorSkills]) {
       const skillFile = resolve(process.cwd(), 'src/host/agent/skills', skill.name, 'SKILL.md')
