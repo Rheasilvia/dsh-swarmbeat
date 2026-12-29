@@ -6,6 +6,15 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.5
+
+[GitHub Release `v0.3.5`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.5) · [#28](https://github.com/Rheasilvia/dsh-swarmbeat/issues/28)
+
+- **Keep pre-existing workspace files out of Stage discovery.** Baseline scans record a sub-millisecond start boundary before opening `fs.watch`, avoid tagging brand-new startup files as baseline-only, and drop stale baseline-window flush events after a short grace window while still catching fresh writes made during startup.
+- **Handle large workspaces and metadata touches safely.** When a workspace exceeds the 10,000-entry baseline budget or hits a transient non-`ENOENT` directory read error, later scans silently seed pre-baseline files instead of reporting them as new artifacts, and queued subdirectory rescans replay once the baseline completes. Passive fingerprints compare size and `mtimeMs` without `ctimeMs`.
+- **Scope passive discovery to active members in the same workspace.** Stage watchers check that an active member belongs to the watched workspace root before attributing passive file events, keeping edits in unrelated roots or idle shared directories off the Stage.
+- **Clarify Chinese Overview Reel fallback labels.** When no explicit Stage delivery exists yet, Chinese UI labels display `自动发现预览卷` and `自动发现` instead of reusing the explicit delivery label (`交付预览卷`).
+
 ## v0.3.4
 
 [GitHub Release `v0.3.4`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4)
