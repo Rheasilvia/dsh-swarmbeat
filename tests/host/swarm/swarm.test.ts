@@ -147,6 +147,51 @@ describe('swarm package', () => {
     }
   })
 
+  it.each(['root', 'Executor'])(
+    'pins the %s model for an entire batch during async validation',
+    async (source) => {
+      const workspaceRoot = createTempDir()
+      dirs.push(workspaceRoot)
+      const dir = join(workspaceRoot, 'board')
+      const base = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot })
+      const create = vi.spyOn(base, 'createMember')
+      const root = { provider: 'mock', model: source === 'root' ? 'mock-fast' : 'mock-backup' }
+      const executor = { provider: 'mock', model: 'mock-fast', effort: '' }
+      const swarm = new SwarmOrchestrator({
+        dir,
+        workspaceRoot,
+        swarmId: 'batch-selection',
+        maxLiveWorkers: 3,
+        getExecutorModelConfig: () =>
+          source === 'root' ? { provider: '', model: '', effort: '' } : executor,
+        adapter: wrapScriptedAdapter(base, {
+          currentModel: () => root,
+          validateModel: async () => {
+            await Promise.resolve()
+            const selected = source === 'root' ? root : executor
+            selected.model = 'mock-backup'
+          },
+        }),
+      })
+      swarms.push(swarm)
+      swarm.ensureCoordinator({ model: root.model })
+      const add = (name: string, n: number) =>
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name,
+          n,
+          brief: 'Check model selection',
+        })
+      expect(await add('batch', 2)).toMatchObject({ ok: true })
+      expect(await add('later', 1)).toMatchObject({ ok: true })
+      expect(create.mock.calls.map(([spec]) => spec.selection)).toStrictEqual([
+        { provider: 'mock', model: 'mock-fast' },
+        { provider: 'mock', model: 'mock-fast' },
+        { provider: 'mock', model: 'mock-backup' },
+      ])
+    },
+  )
+
   it('enforces coordinator 1-turn unlock gate and supports collaborative swarm actions', async () => {
     const root = createTempDir()
     dirs.push(root)
