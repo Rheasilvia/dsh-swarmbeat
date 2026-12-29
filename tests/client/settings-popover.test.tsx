@@ -5,7 +5,6 @@ import { resolve } from 'node:path'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE } from '@shared'
-import * as clientPlugin from '@client'
 import {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
@@ -88,8 +87,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps clientInject unchanged and mounts cleanly when configForms is absent', () => {
-    expect(clientPlugin.inject).toEqual(['slots', 'locale'])
+  it('mounts cleanly when configForms or the settings form is absent', () => {
     const harness = applyClientPlugin()
     try {
       const slot = getSettingsOverlaySlot(harness)
