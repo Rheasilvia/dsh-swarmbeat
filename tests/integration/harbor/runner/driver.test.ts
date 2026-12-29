@@ -248,6 +248,8 @@ it.each([
 })
 
 it.each([
+  ['a repeated command', [run, run, done, message('user', goal)]],
+  ['a repeated success receipt', [run, done, done, message('user', goal)]],
   ['a second plain user message', [...activation, message('user', 'Inspect quotas')]],
   ['two goals in one message', [run, done, message('user', goal, goal)]],
   [
