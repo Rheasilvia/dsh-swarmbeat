@@ -983,14 +983,12 @@ describe('DSH 0.4 member creation, forks, ownership, cancellation, and local Exe
     },
   )
 
-  it('supports Cold start (native activation & empty agents.create), Ordinary Fork (with parentSource), and Repaired Fork (omitting parentSource)', async () => {
+  it('supports cold start through native activation and empty agents.create', async () => {
     const base = createScratchDir('dsh04-slice2-lifecycle-')
     dirs.push(base)
     const repo = join(base, 'repo')
     const wtCold = join(base, 'wt-cold')
-    const wtOrd = join(base, 'wt-ord')
-    const wtRep = join(base, 'wt-rep')
-    for (const d of [repo, wtCold, wtOrd, wtRep]) mkdirSync(d, { recursive: true })
+    for (const d of [repo, wtCold]) mkdirSync(d, { recursive: true })
 
     const provider = createDsh04RuntimeProvider()
 
@@ -1045,7 +1043,17 @@ describe('DSH 0.4 member creation, forks, ownership, cancellation, and local Exe
       hostExplicitlyPassed: true,
     })
     await createdEmpty.cleanup()
+  })
 
+  it('distinguishes ordinary and repaired forks by parentSource and inherited event count', async () => {
+    const base = createScratchDir('dsh04-fork-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const wtOrd = join(base, 'wt-ord')
+    const wtRep = join(base, 'wt-rep')
+    for (const d of [repo, wtOrd, wtRep]) mkdirSync(d, { recursive: true })
+    const provider = createDsh04RuntimeProvider()
+    const emptyHost = createStrict04Host({ repoDir: repo, omitSubagents: true })
     const ordSeed = makeOrdinarySeed(emptyHost.rootAgent.id)
     const ordWs: WorkspaceDescriptor = { kind: 'share', path: wtOrd, owned: true }
     const ordController = new AbortController()

@@ -17,7 +17,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type { ResumeAgentOptions } from '@deepseek-ai/dsh-agent'
 import type { Dsh03CreateAgentOptions as CreateAgentOptions } from '@host/adapter/dsh-03'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { SwarmMemberRecord } from '@shared'
 import {
   DshAgentAdapter,
@@ -25,7 +25,7 @@ import {
   type DshMemberSeedInput,
   type DshRuntimeProvider,
 } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmAddCodedError, type PreparedForkSnapshot } from '@host/swarm'
 
 function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {
@@ -576,6 +576,35 @@ describe('fork repair metadata fidelity and strict boundary validation', () => {
     adapter.dispose()
   })
 
+  it.each(['direct', 'cause-wrapped', 'message only'])(
+    'maps an inherited-count mismatch from %s evidence to fork_boundary_unsupported',
+    async (evidence) => {
+      const root = makeLiveAgent('parent', makeOrdinaryClosedTurnEvents())
+      const mismatch = Object.assign(new Error('request rejected'), {
+        code: 'SESSION_FORK_INHERITED_COUNT_MISMATCH',
+      })
+      const recorder = createRecordingProvider(() => {
+        if (evidence === 'message only') throw new Error('fork inherits 9 events but shares 5')
+        if (evidence === 'cause-wrapped') throw new Error('storage rejected', { cause: mismatch })
+        throw mismatch
+      })
+      const adapter = new DshAgentAdapter(new Context(), root.agent, {
+        provider: recorder.provider,
+      })
+      onTestFinished(() => adapter.dispose())
+      const cursor = adapter.captureForkCursor(makeSourceMember('coordinator', 'parent'))
+      if (!cursor.ok) throw new Error(cursor.reason)
+      const snapshot = await adapter.prepareForkSnapshot(cursor.value)
+      if (!snapshot.ok) throw new Error(snapshot.reason)
+      await expect(
+        adapter.createMember(makeForkMemberSpec('child', 'parent', snapshot.value)),
+      ).rejects.toMatchObject({
+        code: 'fork_boundary_unsupported',
+      })
+      expect(recorder.receivedInputs).toHaveLength(1)
+    },
+  )
+
   it('maps SESSION_FORK_INHERITED_COUNT_MISMATCH (direct and cause-wrapped) to fork_boundary_unsupported while leaving unrelated errors intact', async () => {
     const ctx = new Context()
     const root = makeLiveAgent('sess-mismatch', makeOrdinaryClosedTurnEvents())
@@ -631,6 +660,47 @@ describe('fork repair metadata fidelity and strict boundary validation', () => {
 
     expect(unregistered).toHaveLength(3)
     adapter.dispose()
+  })
+
+  describe.each([
+    ['0.3', createDsh03RuntimeProvider],
+    ['0.4', createDsh04RuntimeProvider],
+  ] as const)('DSH %s persisted fork boundaries', (_line, createProvider) => {
+    it.each(['a sequence gap', 'a missing recorded end'])(
+      'rejects %s as source_unavailable and closes the read handle once',
+      async (fault) => {
+        const ctx = new Context()
+        const events = makeOrdinaryClosedTurnEvents()
+        if (fault === 'a sequence gap') events[2] = { ...events[2]!, seq: SessionSeq(3) }
+        const close = vi.fn(async () => undefined)
+        const open = vi.fn(async (id: string, _access: string) => ({
+          header: { id },
+          read: async () => ({ events }),
+          close,
+        }))
+        ctx.provide('sessionPersistence', { open })
+        const root = makeLiveAgent('root', [])
+        const provider = createProvider()
+        const create = vi.spyOn(provider, 'createMemberSession')
+        const adapter = new DshAgentAdapter(ctx, root.agent, { provider })
+        onTestFinished(() => adapter.dispose())
+        const source = makeSourceMember('offline', 'worker', {
+          role: 'worker',
+          status: 'waiting',
+          desired_state: 'waiting',
+          dsh_last_turn_end: fault === 'a sequence gap' ? 5 : 9,
+        })
+        const cursor = adapter.captureForkCursor(source)
+        if (!cursor.ok) throw new Error(cursor.reason)
+        expect(await adapter.prepareForkSnapshot(cursor.value)).toMatchObject({
+          ok: false,
+          code: 'source_unavailable',
+        })
+        expect(open.mock.calls).toEqual([['worker', 'read']])
+        expect(close).toHaveBeenCalledOnce()
+        expect(create).not.toHaveBeenCalled()
+      },
+    )
   })
 
   it('forks unloaded waiting members through read-only persistence while keeping active sourceState and rejecting unloaded working or stopping members', async () => {

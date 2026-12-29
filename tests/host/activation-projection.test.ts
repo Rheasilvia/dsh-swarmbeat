@@ -366,6 +366,23 @@ describe('pure command-event Session Projection and legacy writer removal', () =
     ).toBe(1)
   })
 
+  it('clears completed and pending commands at an inherited end-seed with no initial offset', async () => {
+    const ws = makeTempDir('swarmbeat-projection-seed-')
+    const { projections, rootAgent } = await mountProjectionHost(ws, join(ws, 'data'))
+    const activation = projections.get('agySwarmActivation')!
+    const header = rootAgent.session.header
+    const events = [
+      makeCommandRun(0, 'complete', 'swarmit'),
+      makeCommandDone(1, 'complete', 'success'),
+      makeCommandRun(2, 'pending', 'swarmit'),
+    ]
+    expect(foldEvents(activation, header, events, 0).view).toBe(1)
+    events.push(makeEndSeed(3, true))
+    expect(foldEvents(activation, header, events, 0).view).toBeNull()
+    events.push(makeCommandDone(4, 'pending', 'success'))
+    expect(foldEvents(activation, header, events, 0).view).toBeNull()
+  })
+
   it('keeps legacy agySwarm projection read-only while never writing plugin:agy-swarm/state on live swarm transitions', async () => {
     const root = makeTempDir('swarmbeat-no-writer-')
     const ws = join(root, 'ws')
