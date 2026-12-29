@@ -353,6 +353,66 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     prefsStore.dispose()
   })
 
+  it('scopes Stage focus, PiP and stream teardown to the requested session', async () => {
+    const user = userEvent.setup()
+    const fixture = SWARM_SCENARIO_FIXTURES.stall
+    const seed = (swarmId: string) => ({
+      ...fixture,
+      snapshot: makeActiveSnapshot(swarmId),
+      stage: {
+        swarmId,
+        head: fixture.snapshot.head,
+        artifacts: [
+          makeArtifact(`${swarmId}-first`, 'first.png', { kind: 'image' }),
+          makeArtifact(`${swarmId}-last`, 'last.png', {
+            kind: 'image',
+            updatedAt: '2026-12-18T10:01:00.000Z',
+          }),
+        ],
+      },
+    })
+    const transport = createMemoryBoardTransport({
+      swarms: { left: seed('left'), right: seed('right') },
+    })
+    const sync = createBoardSyncStore({ transport })
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setStagePrefs({ host: 'board-tab' })
+    const t = createClientTranslator('en')
+    function Session({ id }: { readonly id: string }) {
+      const syncState = useBoardSync(sync, id)
+      return (
+        <>
+          <SwarmBoardTab syncState={syncState} initialTab="stage" prefsStore={prefsStore} t={t} />
+          <SwarmStagePipWindow syncState={syncState} prefsStore={prefsStore} t={t} />
+        </>
+      )
+    }
+    const left = render(<Session id="left" />)
+    const right = render(<Session id="right" />)
+    try {
+      const a = within(left.container)
+      const b = within(right.container)
+      expect(await a.findByRole('region', { name: 'last.png' })).toBeInTheDocument()
+      expect(await b.findByRole('region', { name: 'last.png' })).toBeInTheDocument()
+      act(() => sync.requestTab('right', 'stage', 'right-first'))
+      expect(b.getByRole('region', { name: 'first.png' })).toBeInTheDocument()
+      expect(prefsStore.getStageRuntime('right').selectedArtifactId).toBe('right-first')
+      expect(a.getByRole('region', { name: 'last.png' })).toBeInTheDocument()
+      await user.click(b.getByRole('button', { name: 'Pop out to PiP' }))
+      expect(b.getByRole('region', { name: 'PiP' })).toBeInTheDocument()
+      expect(a.queryByRole('region', { name: 'PiP' })).toBeNull()
+      expect(transport.activeStreamCount('right')).toBe(1)
+      right.unmount()
+      expect(transport.activeStreamCount('right')).toBe(0)
+      expect(transport.activeStreamCount('left')).toBe(1)
+      expect(prefsStore.getStageRuntime('left').selectedArtifactId).toBe('left-last')
+    } finally {
+      cleanup()
+      sync.dispose()
+      prefsStore.dispose()
+    }
+  })
+
   it('gates StagePipSlot SSE on finished state and autoOpenStage on pip host, and avoids redundant dock writes', async () => {
     const openedStreams: string[] = []
     const finishedSnapshot = makeActiveSnapshot('swarm-fin-board', {

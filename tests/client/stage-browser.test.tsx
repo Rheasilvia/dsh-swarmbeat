@@ -229,6 +229,56 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     expect(row1Again.dataset['unread']).toBe('false')
   })
 
+  it.each([
+    { count: 12, expanded: false },
+    { count: 13, expanded: true },
+  ])(
+    'defaults the rail to expanded=$expanded for $count artifacts in a wide pane',
+    ({ count, expanded }) => {
+      const base = SWARM_SCENARIO_FIXTURES.default
+      const { swarmId } = base.snapshot
+      const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+      prefsStore.setSwarmStageHost(swarmId, 'board-tab')
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 960, 640),
+      )
+      const artifacts = Array.from({ length: count }, (_, i) =>
+        makeArtifact({ id: `art-${String(i)}`, seq: i + 1 }),
+      )
+      try {
+        render(
+          <SwarmBoardTab
+            syncState={createStaticBoardSyncState({
+              ...base,
+              stage: { swarmId, head: count, artifacts },
+            })}
+            initialTab="stage"
+            t={createClientTranslator('en')}
+            prefsStore={prefsStore}
+          />,
+        )
+        expect(screen.getByRole('button', { name: 'Rail' })).toHaveAttribute(
+          'aria-expanded',
+          String(expanded),
+        )
+        expect(screen.queryAllByRole('complementary', { name: 'Stage Browser' })).toHaveLength(
+          expanded ? 1 : 0,
+        )
+      } finally {
+        vi.unstubAllGlobals()
+        prefsStore.dispose()
+      }
+    },
+  )
+
   it('auto-opens Stage Browser rail on wide panes with >12 artifacts, filters/groups/paginates, removes flat tablist, and steps wrap-around in TopBar', async () => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
