@@ -611,6 +611,20 @@ describe('assembleSystemPrompt', () => {
     }
   })
 
+  it('gives a custom-named Verifier its subscribed channel and default posting channel', () => {
+    const prompt = assembleSystemPrompt({
+      name: 'qa',
+      role: 'worker',
+      duty: 'verifier',
+      capabilities: { channels: true },
+      channels: ['api'],
+    })
+    expect(prompt.publicRole).toBe('verifier')
+    expect(prompt.sections[1]?.text).toContain(
+      "You are in #api and #main. Post in #api (post_message's default).",
+    )
+  })
+
   it('injects the native worker channels paragraph into agy-swarm:runtime only for eligible workers', () => {
     const expectedParagraph =
       "You are in #api, #web and #main. Post in #api (post_message's default)."

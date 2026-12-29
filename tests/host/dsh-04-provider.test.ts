@@ -894,6 +894,95 @@ describe('DSH 0.4 member creation, forks, ownership, cancellation, and local Exe
     while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
   })
 
+  function verifierSession(preset: 'auto' | 'danger-full-access', leaked = false) {
+    const repoDir = createScratchDir('dsh04-verifier-')
+    dirs.push(repoDir)
+    const host = createStrict04Host({ repoDir })
+    const { ctx, rootAgent } = host
+    host.setSandboxMode(rootAgent.id, 'danger-full-access')
+    ctx.provide('permissionPresets', {
+      current: (session: Session) => (session === rootAgent.session || leaked ? preset : 'custom'),
+    })
+    const childId = 'verifier-child' as SessionId
+    const create = (seed: DshMemberSeedInput | null = null) =>
+      createDsh04RuntimeProvider().createMemberSession({
+        ctx,
+        rootAgent,
+        parentAgent: rootAgent,
+        childId,
+        dshSubagentName: 'qa',
+        spec: makeCreateSpec(
+          { kind: 'inherit', path: repoDir, owned: false },
+          {
+            name: 'qa',
+            duty: 'verifier',
+            publicRole: 'verifier',
+          },
+        ),
+        seed,
+        initialTurnViaSubagent: false,
+      })
+    return { host, childId, create }
+  }
+
+  it('starts a read-only Verifier without copying a dangerous parent preset', async () => {
+    const { host, childId, create } = verifierSession('danger-full-access')
+    const child = await create()
+    try {
+      const events = host.agents.get(childId)!.session.snapshotEvents()
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'sandbox/mode',
+          data: { mode: 'read-only', source: 'delegation' },
+        }),
+      )
+      expect(events.map((event) => event.type)).not.toContain('permission/preset')
+    } finally {
+      await child.cleanup()
+    }
+  })
+
+  it('overrides an inherited auto preset on a seeded Verifier with read-only', async () => {
+    const { host, childId, create } = verifierSession('auto')
+    const seed = makeOrdinarySeed(host.rootAgent.id)
+    const events = [
+      {
+        type: 'permission/preset',
+        seq: SessionSeq(0),
+        time: 1_699_999_999_999,
+        data: { preset: 'auto' },
+      } as unknown as SessionEvent,
+      ...seed.events.map((event, index) => ({ ...event, seq: SessionSeq(index + 1) })),
+    ]
+    const child = await create({
+      ...seed,
+      events,
+      inheritedEventCount: events.length,
+      parentEndSeq: events.length,
+    })
+    try {
+      const presets = host.agents
+        .get(childId)!
+        .session.snapshotEvents()
+        .filter((event) => String(event.type) === 'permission/preset')
+        .map((event) => event.data)
+      expect(presets).toEqual([{ preset: 'auto' }, { preset: 'read-only' }])
+    } finally {
+      await child.cleanup()
+    }
+  })
+
+  it.each(['auto', 'danger-full-access'] as const)(
+    'disposes a Verifier child that retains the elevated %s preset',
+    async (preset) => {
+      const { host, childId, create } = verifierSession(preset, true)
+      await expect(create()).rejects.toThrow(/inherited elevated permission preset/)
+      expect(host.createCalls).toHaveLength(1)
+      expect(host.agents.has(childId)).toBe(false)
+      expect(host.agents.get(host.rootAgent.id)).toBe(host.rootAgent)
+    },
+  )
+
   it('supports Cold start (native activation & empty agents.create), Ordinary Fork (with parentSource), and Repaired Fork (omitting parentSource)', async () => {
     const base = createScratchDir('dsh04-slice2-lifecycle-')
     dirs.push(base)

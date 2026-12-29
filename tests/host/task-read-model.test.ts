@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
+import { DshAgentComposer, DshSessionRegistry, type DshRuntimeProvider } from '@host/adapter'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -63,18 +63,28 @@ interface TaskOutcome {
   readonly duplicate?: boolean
 }
 
-async function captureRoleTools(spec: {
-  readonly name: string
-  readonly role: SwarmMemberRole
-  readonly duty?: SwarmMemberDuty
-  readonly publicRole?: SwarmPublicRole
-}): Promise<ReadonlyMap<string, ToolDefinition>> {
+async function captureRoleTools(
+  spec: {
+    readonly name: string
+    readonly role: SwarmMemberRole
+    readonly duty?: SwarmMemberDuty
+    readonly publicRole?: SwarmPublicRole
+  },
+  provider: DshRuntimeProvider = createDsh03RuntimeProvider(),
+) {
   const tools = new Map<string, ToolDefinition>()
+  const skills = new Set<string>()
   const fakeAgent = {
     id: `agent-${spec.name}`,
     session: { id: `agent-${spec.name}`, header: { cwd: '/tmp' } },
     ctx: {
       on: () => () => undefined,
+      skills: {
+        register: ({ name }: { name: string }) => {
+          skills.add(name)
+          return () => skills.delete(name)
+        },
+      },
       tools: {
         register: (def: ToolDefinition) => {
           tools.set(def.name, def)
@@ -91,7 +101,7 @@ async function captureRoleTools(spec: {
   } as unknown as Agent
   const composer = new DshAgentComposer({
     ctx: {} as Context,
-    provider: createDsh03RuntimeProvider(),
+    provider,
     registry: new DshSessionRegistry(),
     requireRuntime: () => ({
       channelsEnabled: true,
@@ -123,7 +133,7 @@ async function captureRoleTools(spec: {
     })
   }
   if (!tools.has('swarm')) throw new Error(`missing swarm tool for ${spec.name}`)
-  return tools
+  return { tools, skills }
 }
 
 async function callTask(
@@ -642,17 +652,36 @@ describe('Ticket 01 bounded task read model and flat args', () => {
     }
   })
 
+  it.each([
+    { line: '0.3', create: createDsh03RuntimeProvider },
+    { line: '0.4', create: createDsh04RuntimeProvider },
+  ])(
+    'registers post_message for Workers and hides it from Narrators on DSH $line',
+    async ({ create }) => {
+      const provider = create()
+      const worker = await captureRoleTools({ name: 'alpha', role: 'worker' }, provider)
+      const narrator = await captureRoleTools({ name: 'scribe', role: 'narrator' }, provider)
+      expect(worker.tools.has('post_message')).toBe(true)
+      expect(narrator.tools.has('post_message')).toBe(false)
+      expect([...worker.skills]).toEqual(['swarm-worker-ops'])
+      expect([...narrator.skills]).toEqual(['swarm-narrator-schema'])
+    },
+  )
+
   it('registers the task operations available to each role', async () => {
-    const coordTools = await captureRoleTools({ name: 'coordinator', role: 'coordinator' })
-    const workerTools = await captureRoleTools({ name: 'alpha', role: 'worker' })
-    const verifierTools = await captureRoleTools({
+    const { tools: coordTools } = await captureRoleTools({
+      name: 'coordinator',
+      role: 'coordinator',
+    })
+    const { tools: workerTools } = await captureRoleTools({ name: 'alpha', role: 'worker' })
+    const { tools: verifierTools } = await captureRoleTools({
       name: 'checker',
       role: 'worker',
       duty: 'verifier',
       publicRole: 'verifier',
     })
-    const monitorTools = await captureRoleTools({ name: 'watcher', role: 'monitor' })
-    const narratorTools = await captureRoleTools({ name: 'scribe', role: 'narrator' })
+    const { tools: monitorTools } = await captureRoleTools({ name: 'watcher', role: 'monitor' })
+    const { tools: narratorTools } = await captureRoleTools({ name: 'scribe', role: 'narrator' })
     const actionEnum = (tool: ToolDefinition | undefined) => {
       if (!tool) return undefined
       const params = tool.parameters as {

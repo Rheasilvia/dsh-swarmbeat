@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NATIVE_MEMBER_KEYS, SWARM_MEMBER_ROLES } from '@shared'
+import { NATIVE_MEMBER_KEYS, resolvePublicRole, SWARM_MEMBER_ROLES } from '@shared'
 import { Board, isBoardStorageError } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
@@ -400,7 +400,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     }
   })
 
-  it('normalizes legacy v1 role=verifier safely without writing back 5th enum and rejects corrupt v2 extensions', () => {
+  function legacyVerifierBoard() {
     const legacyDir = mkdtempSync(join(tmpdir(), 'swarmbeat-legacy-v-'))
     tempDirs.push(legacyDir)
     writeFileSync(
@@ -477,6 +477,24 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
         },
       }),
     )
+    return legacyDir
+  }
+
+  it('preserves a legacy Verifier origin without granting review rights on a read-only mount', () => {
+    const dir = legacyVerifierBoard()
+    const board = new Board({ dir, swarmId: 'legacy-v', workspaceRoot: dir, readOnly: true })
+    try {
+      const member = board.member('legacyrev')!
+      expect(member).toMatchObject({ role: 'worker', legacy_role_origin: 'verifier' })
+      expect(member.duty).toBeUndefined()
+      expect(resolvePublicRole(member)).toBe('worker')
+    } finally {
+      board.close()
+    }
+  })
+
+  it('normalizes legacy v1 role=verifier safely without writing back 5th enum and rejects corrupt v2 extensions', () => {
+    const legacyDir = legacyVerifierBoard()
     const legacyBoard = new Board({ dir: legacyDir, swarmId: 'legacy-v', workspaceRoot: legacyDir })
     expect(legacyBoard.member('legacyrev')?.role).toBe('worker')
     expect(legacyBoard.member('legacyrev')?.legacy_role_origin).toBe('verifier')
