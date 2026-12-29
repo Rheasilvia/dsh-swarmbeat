@@ -213,6 +213,13 @@ afterEach(async () => {
   while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
 })
 
+it('includes deep/raw.dat bytes in service migration snapshots', () => {
+  const dir = makeTempDir()
+  mkdirSync(join(dir, 'deep'))
+  writeFileSync(join(dir, 'deep', 'raw.dat'), Buffer.from([0x00, 0xff, 0x01]))
+  expect(snapshotDirBytes(dir)).toEqual({ 'deep/raw.dat': 'AP8B' })
+})
+
 describe('Common Cordis StorageMigrationService and end-to-end host storage isolation', () => {
   it('mounts StorageMigrationService only on admitted hosts after HostIoService and before AgySwarmService without creating SQLite or scanning idle boards', async () => {
     const root = makeTempDir('swarmbeat-mig-admit-')

@@ -68,6 +68,13 @@ afterEach(() => {
   }
 })
 
+it('includes deep/raw.dat bytes in board migration snapshots', () => {
+  const dir = makeTempDir()
+  mkdirSync(join(dir, 'deep'))
+  writeFileSync(join(dir, 'deep', 'raw.dat'), Buffer.from([0x00, 0xff, 0x01]))
+  expect(snapshotDirBytes(dir)).toEqual({ 'deep/raw.dat': 'AP8B' })
+})
+
 describe('Board format detection and storage migration', () => {
   const manifest = 'manifests/50ba71ae-6cff-4773-84dc-fc3575279664.json'
 
