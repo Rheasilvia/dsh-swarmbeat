@@ -26,6 +26,17 @@ describe('Desktop host startup before plugin installation', () => {
     expect(host.waitForResult.mock.calls).toEqual([[45000], [75000]])
   })
 
+  it('propagates the browser error that interrupts the extended boot wait', async () => {
+    const host = boot()
+    const error = new Error('web contents destroyed')
+    host.loading.mockResolvedValue(true)
+    host.waitForResult
+      .mockRejectedValueOnce(new errors.TimeoutError('still booting'))
+      .mockRejectedValueOnce(error)
+    await expect(waitForDesktopBoot(host)).rejects.toBe(error)
+    expect(host.waitForResult.mock.calls).toEqual([[45000], [75000]])
+  })
+
   it('does not extend the wait when navigation is missing without the boot spinner', async () => {
     const host = boot()
     const error = new errors.TimeoutError('missing navigation')
