@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,6 +26,8 @@ import {
   inspectPersistedSwarmMemberBySession,
   RateLimiter,
   readPersistedSwarmStatus,
+  resolveStageOrigin,
+  stageWorkspaceOrigin,
 } from '@host/board'
 
 const createdDirs: string[] = []
@@ -70,6 +73,67 @@ afterEach(() => {
   for (const dir of createdDirs.splice(0, createdDirs.length)) {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('private Stage origins', () => {
+  const legacy = () => ({ kind: 'share' as const, owned: true, path: makeTempDir() })
+  const ref = { workspaceMode: 'share' } as const
+
+  it('resolves a single live legacy root and rejects ambiguous legacy roots', () => {
+    const project = makeTempDir()
+    const workspace = legacy()
+    const owner = { workspace, killed: false }
+    const origin = resolveStageOrigin(ref, project, owner)
+    expect(origin?.root).toBe(workspace.path)
+    expect(origin?.workspaceIdentity).toMatch(/^[a-f0-9]{64}$/)
+    expect(origin?.workspaceId).toBe(`legacy-${origin?.workspaceIdentity}`)
+    expect(
+      resolveStageOrigin(ref, project, { ...owner, workspaces: [workspace, legacy()] }),
+    ).toBeNull()
+  })
+
+  it('rejects an unpinned reference to an identified root', () => {
+    const workspace = { ...legacy(), id: 'first' }
+    expect(resolveStageOrigin(ref, makeTempDir(), { workspace, killed: false })).toBeNull()
+  })
+
+  function pinned() {
+    const project = makeTempDir()
+    const workspace = { ...legacy(), id: 'first' }
+    const owner = { workspace, killed: false }
+    const origin = stageWorkspaceOrigin(workspace, project)!
+    const pinnedRef = { ...ref, ...origin }
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toEqual({
+      ...origin,
+      root: workspace.path,
+    })
+    return { project, workspace, owner, pinnedRef }
+  }
+
+  it('rejects duplicate workspace IDs even if one root matches the original identity', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    const workspaces = [workspace, { ...legacy(), id: workspace.id }]
+    expect(resolveStageOrigin(pinnedRef, project, { ...owner, workspaces })).toBeNull()
+  })
+
+  it('rejects a killed owner even when the original root still exists', () => {
+    const { project, owner, pinnedRef } = pinned()
+    expect(resolveStageOrigin(pinnedRef, project, { ...owner, killed: true })).toBeNull()
+  })
+
+  it('rejects a missing private root instead of resolving the project copy', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    writeFileSync(join(project, 'output.html'), 'other')
+    rmSync(workspace.path, { recursive: true })
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toBeNull()
+  })
+
+  it('rejects a replaced private root at the same path', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    renameSync(workspace.path, join(project, 'old'))
+    mkdirSync(workspace.path)
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toBeNull()
+  })
 })
 
 describe('board package', () => {
@@ -2459,6 +2523,29 @@ describe('board package', () => {
       vi.doUnmock('node:fs')
       vi.useRealTimers()
       vi.resetModules()
+    }
+  })
+
+  it('ignores a missing notification for a live Stage file without publishing a change', () => {
+    const dir = makeTempDir()
+    const workspaceRoot = makeTempDir()
+    const board = new Board({ dir, swarmId: 'live-target', workspaceRoot })
+    try {
+      writeFileSync(join(workspaceRoot, 'live.png'), 'present')
+      const { artifact, snapshot } = board.upsertStageArtifact({
+        member: 'alpha',
+        workspaceMode: 'inherit',
+        dedupeKey: 'inherit:live.png',
+        target: 'live.png',
+        kind: 'image',
+      })
+      const changed = vi.fn()
+      board.onStageChange(changed)
+      expect(board.handleStageTargetMissing(artifact.dedupeKey)).toBe(false)
+      expect(board.stageSnapshot()).toEqual(snapshot)
+      expect(changed).not.toHaveBeenCalled()
+    } finally {
+      board.close()
     }
   })
 
