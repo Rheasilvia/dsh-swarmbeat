@@ -1,12 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  createAssistantMessage,
-  createUserMessage,
-  type AssistantMessage,
-  type ToolCallId,
-  type UserMessage,
-} from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import {
   buildSessionHeader,
   SessionLogOffset,
@@ -27,40 +21,7 @@ import {
 } from '@host/adapter'
 import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import { SwarmAddCodedError, type PreparedForkSnapshot } from '@host/swarm'
-
-function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {
-  const message: UserMessage = createUserMessage({
-    content: [{ type: 'text', text }],
-    source: { kind: 'user' },
-  })
-  return {
-    type: 'user/message',
-    seq: SessionSeq(seq),
-    time,
-    data: message,
-    surfaceOp: 'append',
-  }
-}
-
-function makeAssistantTextEvent(
-  seq: number,
-  turn: number,
-  step: number,
-  text: string,
-  time = 1_700_000_000_000 + seq,
-): SessionEvent {
-  const message: AssistantMessage = createAssistantMessage({
-    content: [{ type: 'text', text }],
-    source: { provider: 'mock', model: 'mock-fast' },
-  })
-  return {
-    type: 'assistant/message',
-    seq: SessionSeq(seq),
-    time,
-    data: { turn, step, message, stream: [] },
-    surfaceOp: 'append',
-  }
-}
+import { makeAssistantTextEvent, makeUserEvent } from './helpers/fork-events'
 
 function makeOrdinaryClosedTurnEvents(): SessionEvent[] {
   return [
