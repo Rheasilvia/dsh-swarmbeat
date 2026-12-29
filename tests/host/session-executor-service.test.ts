@@ -98,6 +98,46 @@ describe('createSessionExecutorService (in-memory Hexagonal port tests)', () => 
     service.dispose()
   })
 
+  it.each([
+    { field: 'creation time', createdAt: 999, rev: 0 },
+    { field: 'revision', createdAt: 1000, rev: 1 },
+  ])(
+    'rejects a mismatched $field before writing any executor settings',
+    async ({ createdAt, rev }) => {
+      const root = createStubAgent('root', 1000)
+      const ctx = createStubContext(new Map([[root.id, root]]))
+      const initial = JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', effort: '' })
+      const { repository } = createFakeRepository(initial)
+      const save = vi.spyOn(repository, 'saveRootCas')
+      const confirmSessionDurable = vi.fn(async () => undefined)
+      const service = createSessionExecutorService(
+        ctx,
+        { repository, confirmSessionDurable, validateConfig: async () => null },
+        () => true,
+      )
+      try {
+        const input = {
+          sessionId: root.id,
+          createdAt,
+          rev,
+          provider: 'deepseek',
+          model: 'deepseek-reasoner',
+          effort: 'high',
+        }
+        expect(await service.saveForSession(input)).toEqual({ ok: false, status: 409 })
+        expect(confirmSessionDurable).not.toHaveBeenCalled()
+        expect(save).not.toHaveBeenCalled()
+        expect(await service.getForSession(root.id)).toEqual({
+          ok: true,
+          snapshot: { createdAt: 1000, rev: 0, provider: '', model: '', effort: '' },
+        })
+        expect(await repository.readHomeDefault()).toBe(initial)
+      } finally {
+        service.dispose()
+      }
+    },
+  )
+
   it('orchestrates lookup, CAS save, optimistic conflict, validator errors, and home-default seeding without SQLite or HTTP', async () => {
     const rootA = createStubAgent('root-a', 1000)
     const workerChild = createStubAgent('child-1', 1001)
@@ -233,8 +273,7 @@ describe('createSessionExecutorService (in-memory Hexagonal port tests)', () => 
     )
     try {
       ctx.emit('session/created', rootC.session)
-      ctx.emit('agent/created', { agent: rootC, source: 'startup' })
-      await new Promise((r) => setTimeout(r, 10))
+      await ctx.serial('agent/created', { agent: rootC, source: 'startup' })
       const recovered = await service.getForSession('root-c')
       expect(recovered).toEqual({
         ok: true,

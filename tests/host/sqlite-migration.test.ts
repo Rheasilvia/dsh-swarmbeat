@@ -75,6 +75,36 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
     }
   })
 
+  it('accepts only the first save at revision zero and reopens with its root settings and home default', async () => {
+    const { home, profileDir } = makeHome()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir: profileDir })
+    const key = '["root",1000]'
+    const winner = { provider: 'a', model: 'first', effort: 'high' }
+    const rawValue = JSON.stringify(winner)
+    const io = createHostIo(ctx)
+    try {
+      const repo = createSessionExecutorRepository(io)
+      const first = await repo.readRoot(key)
+      const second = await repo.readRoot(key)
+      expect([first.rev, second.rev]).toEqual([0, 0])
+      expect(await repo.saveRootCas({ key, rev: first.rev, rawValue })).toBe(true)
+      const stale = JSON.stringify({ ...winner, model: 'second' })
+      expect(await repo.saveRootCas({ key, rev: second.rev, rawValue: stale })).toBe(false)
+    } finally {
+      await io.dispose()
+    }
+    const reopened = createHostIo(ctx)
+    try {
+      const repo = createSessionExecutorRepository(reopened)
+      expect(await repo.readRoot(key)).toEqual({ ...winner, rev: 1 })
+      expect(await repo.readHomeDefault()).toBe(rawValue)
+    } finally {
+      await reopened.dispose()
+    }
+  })
+
   it('captures a verified WAL-inclusive snapshot before schema migration, preserves unrelated components, serializes concurrent runs, and rotates backups only on next success', async () => {
     const { home, profileDir } = makeHome('swarmbeat-sql-wal-')
     const swarmbeatDir = join(home, 'swarmbeat')
