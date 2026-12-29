@@ -28,14 +28,16 @@ function assignedTask() {
 it('advances the projected task version without publishing a board post on update', () => {
   const { board, tasks, task_id } = assignedTask()
   const head = board.head
-  const version = tasks.version
+  const before = board.projectionSummary()
+  expect(before.task_version).toBe(tasks.version)
 
   tasks.updateTask('author', { task_id, state: 'blocked' })
 
   expect(board.head).toBe(head)
   const projected = board.projectionSummary()
   expect(projected.head).toBe(head)
-  expect(projected.task_version).toBeGreaterThan(version)
+  expect(projected.task_version).toBeGreaterThan(before.task_version!)
+  expect(projected.task_version).toBe(tasks.version)
 })
 
 it('accepts progress at the total and rejects progress above it without advancing the task', () => {
