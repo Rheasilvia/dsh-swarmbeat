@@ -318,8 +318,6 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
     expect(cardText('w100k')).toBe('100K tokens · 89% cache')
     expect(cardText('w1m')).toBe('1.2M tokens · 80% cache')
     expect(cardText('wzero')).toBe('0 tokens · —')
-    expect(cardText('wzero')).not.toContain('NaN')
-    expect(cardText('wzero')).not.toContain('100%')
     expect(cardText('wnocache')).toBe('600 tokens · 0% cache')
     expect(cardText('wfull')).toBe('10.5K tokens · 100% cache')
     expect(cardText('w9996')).toBe('10K tokens · 99.96% cache')
