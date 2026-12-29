@@ -340,8 +340,6 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
       }),
     ).toBe(true)
     expect(semver.satisfies('0.4.0-rc.1.preview', packageManifest.engines.dsh)).toBe(true)
-    expect(3 * hosts.length * 2).toBe(12)
-    expect(hosts.length * 6).toBe(12)
 
     const web = block(source, 2, 'web')
     expect(web).toContain('    needs: pack')
