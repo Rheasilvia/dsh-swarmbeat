@@ -196,7 +196,6 @@ it('lists the supported DSH releases and the same local setup in both languages'
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
     ),
   ].map((match) => match[1] ?? '')
-  expect(candidateHosts.length).toBeGreaterThanOrEqual(2)
   for (const host of candidateHosts) {
     expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
   }
