@@ -5,8 +5,13 @@ import { resolve } from 'node:path'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE } from '@shared'
-import * as clientPlugin from '@client'
-import { SwarmCommandCard } from '@client/ui'
+import {
+  assignSwarmSettingsField,
+  DEFAULT_SWARM_SETTINGS_VALUES,
+  SwarmCommandCard,
+  SwarmSettingsPopover,
+  type SwarmSettingsPopoverProps,
+} from '@client/ui'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type FakeConfigFormsService } from './helpers/client-slot-harness.ts'
 import { createClientTranslator } from './helpers/translator.ts'
@@ -82,8 +87,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps clientInject unchanged and mounts cleanly when configForms is absent', () => {
-    expect(clientPlugin.inject).toEqual(['slots', 'locale'])
+  it('mounts cleanly when configForms or the settings form is absent', () => {
     const harness = applyClientPlugin()
     try {
       const slot = getSettingsOverlaySlot(harness)
@@ -2019,33 +2023,78 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     }
   })
 
-  it('aborts in-flight catalog fetches on close and ignores stale responses', async () => {
+  it.each(['models', 'executor?sessionId=sess-abort'])(
+    'aborts the in-flight %s request on Escape',
+    async (endpoint) => {
+      const user = userEvent.setup()
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(() => new Promise<Response>(() => {}))
+      const harness = applyClientPlugin({ configForms: createFakeConfigForms().service })
+      try {
+        const slot = getSettingsOverlaySlot(harness)!
+        render(
+          createElement(slot.component, {
+            sessionId: 'sess-abort',
+            t: createClientTranslator('en'),
+          }),
+        )
+        act(() => {
+          harness.emitCommandExecuted('sess-abort', 'swarmit', {
+            kind: 'success',
+            text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+          })
+        })
+        const request = fetchSpy.mock.calls.find(([url]) => url === `/api/agy-swarm/${endpoint}`)
+        const signal = request?.[1]?.signal
+        expect(signal).toHaveProperty('aborted', false)
+        await user.keyboard('{Escape}')
+        expect(signal).toHaveProperty('aborted', true)
+      } finally {
+        fetchSpy.mockRestore()
+        harness.disposeEffects()
+      }
+    },
+  )
+
+  it('keeps the reopened catalog when the previous request resolves late', async () => {
     const user = userEvent.setup()
-    let abortSignal: AbortSignal | undefined
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-      (_input, init) =>
-        new Promise<Response>(() => {
-          abortSignal = init?.signal ?? undefined
-        }),
-    )
-    const fake = createFakeConfigForms()
-    const harness = applyClientPlugin({ configForms: fake.service })
+    const previous = Promise.withResolvers<Response>()
+    const catalog = (id: string) =>
+      Response.json({
+        models: [{ provider: 'p', id, display_name: id, efforts: [], metadata_status: 'ready' }],
+      })
+    let requests = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === '/api/agy-swarm/models')
+        return ++requests === 1 ? previous.promise : catalog('new')
+      return Response.json({ provider: '', model: '', effort: '', createdAt: 1, rev: 0 })
+    })
+    const harness = applyClientPlugin({ configForms: createFakeConfigForms().service })
     try {
       const slot = getSettingsOverlaySlot(harness)!
       render(
-        createElement(slot.component, { sessionId: 'sess-abort', t: createClientTranslator('en') }),
+        createElement(slot.component, { sessionId: 'sess-late', t: createClientTranslator('en') }),
       )
-      act(() => {
-        harness.emitCommandExecuted('sess-abort', 'swarmit', {
-          kind: 'success',
-          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+      const open = () =>
+        act(() => {
+          harness.emitCommandExecuted('sess-late', 'swarmit', {
+            kind: 'success',
+            text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+          })
         })
-      })
-      expect(abortSignal?.aborted).toBe(false)
+      open()
       await user.keyboard('{Escape}')
-      expect(abortSignal?.aborted).toBe(true)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      open()
+      expect(await screen.findByRole('option', { name: 'p · new' })).toBeInTheDocument()
+      await act(async () => {
+        previous.resolve(catalog('old'))
+        await previous.promise
+      })
+      expect(screen.getByRole('option', { name: 'p · new' })).toBeInTheDocument()
+      expect(screen.queryByRole('option', { name: 'p · old' })).toBeNull()
     } finally {
-      fetchSpy.mockRestore()
       harness.disposeEffects()
     }
   })
@@ -2224,5 +2273,78 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       fetchSpy.mockRestore()
       harness.disposeEffects()
     }
+  })
+})
+
+describe('Settings field assignment', () => {
+  it.each([1, 32])('accepts the worker limit %i', (value) => {
+    const target = { maxLiveWorkers: 8 }
+    expect(assignSwarmSettingsField(target, 'maxLiveWorkers', value)).toBe(true)
+    expect(target.maxLiveWorkers).toBe(value)
+  })
+
+  it.each([0, 33, 1.5, '12'])('rejects %j without changing the worker limit', (value) => {
+    const target = { maxLiveWorkers: 8 }
+    expect(assignSwarmSettingsField(target, 'maxLiveWorkers', value)).toBe(false)
+    expect(target.maxLiveWorkers).toBe(8)
+  })
+})
+
+describe('SwarmSettingsPopover save outcomes', () => {
+  afterEach(cleanup)
+
+  async function editSettings(onSave: SwarmSettingsPopoverProps['onSave']) {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const popover = (maxLiveWorkers: number, revision: number) => (
+      <SwarmSettingsPopover
+        open
+        t={createClientTranslator('en')}
+        onSave={onSave}
+        onClose={onClose}
+        form={{
+          status: 'ready',
+          writable: true,
+          revision,
+          user: undefined,
+          base: DEFAULT_SWARM_SETTINGS_VALUES,
+          value: { ...DEFAULT_SWARM_SETTINGS_VALUES, maxLiveWorkers },
+        }}
+      />
+    )
+    const view = render(popover(8, 1))
+    const input = screen.getByRole('spinbutton', { name: 'Max live workers' })
+    await user.clear(input)
+    await user.type(input, '12')
+    view.rerender(popover(20, 2))
+    expect(input).toHaveValue(12)
+    const save = screen.getByRole('button', { name: 'Save' })
+    await user.click(save)
+    expect(onClose).not.toHaveBeenCalled()
+    return { user, input, save }
+  }
+
+  it('restores the latest host values on refusal', async () => {
+    const { input, save } = await editSettings(async () => false)
+    expect(screen.getByRole('alert')).toHaveTextContent(/modified concurrently/)
+    expect(input).toHaveValue(20)
+    expect(save).toBeDisabled()
+  })
+
+  it('retries the same draft at its original revision after a transport failure', async () => {
+    const onSave = vi
+      .fn<SwarmSettingsPopoverProps['onSave']>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(true)
+    const { user, input, save } = await editSettings(onSave)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Failed to save settings/)
+    expect(input).toHaveValue(12)
+    expect(save).toBeEnabled()
+    await user.click(save)
+    expect(onSave).toHaveBeenNthCalledWith(
+      2,
+      [{ op: 'set', path: ['maxLiveWorkers'], value: 12 }],
+      1,
+    )
   })
 })

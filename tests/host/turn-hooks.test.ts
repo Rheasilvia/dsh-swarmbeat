@@ -1,4 +1,4 @@
-import { provideDsh03Runtime } from '@fixtures/dsh-runtime'
+import { createDsh03RuntimeProvider, provideDsh03Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
@@ -29,7 +29,8 @@ import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import * as hostPlugin from '@host'
 import * as commandsPlugin from '@host/commands'
 import * as toolsPlugin from '@host/tools'
@@ -410,6 +411,11 @@ async function runPreStep(
   return invoke(0)
 }
 
+function admit(handle: HookAgentHandle, data: UserMessage) {
+  for (const listen of handle.sessionEventListeners)
+    listen(handle.agent.session, { type: 'user/message', data })
+}
+
 function emitTurnStart(handle: HookAgentHandle, turn: number): void {
   for (const listener of handle.statusListeners) {
     listener({ agent: handle.agent, status: 'running' })
@@ -491,6 +497,103 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  function bindAdapter(status: 'running' | 'idle') {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const root = setupHookHarness(ctx, '/ws').createMockAgent('root')
+    root.setStatus(status)
+    const confirm = vi.fn()
+    const runtime = {
+      resolveMember: () => null,
+      assembleMemberPrompt: () => ({ fullText: '', sections: [] }),
+      recordLastTurnEnd: vi.fn(),
+      onTurnStart: vi.fn(),
+      onTurnEnd: vi.fn(),
+      onTurnError: vi.fn(async () => undefined),
+      onTurnAborted: vi.fn(),
+      onTurnStopping: async (_name, blocked) =>
+        blocked('Read the post', undefined, {
+          seq: 3,
+          text: 'Review the full post',
+          confirm,
+        }),
+      executeTool: async () => {
+        throw new Error('Unexpected tool execution')
+      },
+    } satisfies DshAdapterRuntime
+    const adapter = new DshAgentAdapter(ctx, root.agent, { provider: createDsh03RuntimeProvider() })
+    onTestFinished(() => adapter.dispose())
+    adapter.bindRuntime(runtime, { awaitInitialCoordinatorTurnStart: true })
+    return { root, runtime, confirm }
+  }
+
+  it.each(['idle', 'running'] as const)(
+    'ignores a pre-activation quota failure and turn end when the root is %s',
+    async (status) => {
+      const { root, runtime } = bindAdapter(status)
+      const failure = {
+        code: 'RESOURCE_EXHAUSTED',
+        status: 429,
+        message: 'quota exhausted',
+      } as LlmFailure
+      const next = vi.fn(async () => 'retry')
+      const result = await root.requestErrorListeners[0]!(
+        {
+          agent: root.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        next,
+      )
+      expect(result).toBe('retry')
+      expect(next).toHaveBeenCalledOnce()
+      for (const notify of root.sessionEventListeners)
+        notify(root.agent.session, {
+          type: 'turn/end',
+          data: { turn: 1, reason: { kind: 'error', error: failure } },
+        })
+      expect(runtime.onTurnError).not.toHaveBeenCalled()
+      expect(runtime.onTurnEnd).not.toHaveBeenCalled()
+      expect(runtime.recordLastTurnEnd).not.toHaveBeenCalled()
+      emitTurnStart(root, 2)
+      emitTurnEnd(root, 2)
+      expect(runtime.onTurnEnd).toHaveBeenCalledWith('coordinator', 2, false)
+    },
+  )
+
+  it.each(['exact', 'wrong ID', 'truncated text', 'extra block', 'next turn'])(
+    'confirms a repeated park receipt once only for an exact current-turn admission (%s)',
+    async (admission) => {
+      const { root, confirm } = bindAdapter('idle')
+      emitTurnStart(root, 1)
+      await emitTurnStopping(root, 1)
+      await emitTurnStopping(root, 1)
+      const [note, receipt] = root.steered
+      expect(root.steered).toHaveLength(2)
+      expect(receipt!.source).toMatchObject({ reason: 'park_guard_read', seqs: [3] })
+      if (admission === 'wrong ID') admit(root, { ...receipt!, id: note!.id })
+      if (admission === 'truncated text')
+        admit(root, { ...receipt!, content: [{ type: 'text', text: 'Review' }] })
+      if (admission === 'extra block')
+        admit(root, {
+          ...receipt!,
+          content: [...receipt!.content, { type: 'text', text: 'extra' }],
+        })
+      if (admission === 'next turn') {
+        emitTurnEnd(root, 1)
+        emitTurnStart(root, 2)
+      }
+      expect(confirm).not.toHaveBeenCalled()
+      admit(root, receipt!)
+      admit(root, receipt!)
+      expect(confirm).toHaveBeenCalledTimes(admission === 'next turn' ? 0 : 1)
+    },
+  )
 
   it('defers coordinator silent swarm_wait via DSH tool-definitions and parks on agent/turn-stopping after visible reply', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-defer-park-'))
@@ -750,10 +853,6 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     emitTurnStart(alphaHandle, 1)
 
     alphaHandle.setStatus('running')
-    const admit = (handle: HookAgentHandle, data: UserMessage) => {
-      for (const listen of handle.sessionEventListeners)
-        listen(handle.agent.session, { type: 'user/message', data })
-    }
     const instruction = 'Stop alpha now.'
     const authorize = () =>
       admit(

@@ -7,36 +7,8 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin } from './helpers/client-slot-harness.ts'
+import { makeStream, type StreamControl } from './helpers/sse-stream.ts'
 import { createClientTranslator } from './helpers/translator.ts'
-
-interface StreamControl {
-  enqueue(chunk: string): void
-  close(): void
-}
-
-function makeStream(): {
-  readonly stream: ReadableStream<Uint8Array>
-  readonly control: StreamControl
-} {
-  const encoder = new TextEncoder()
-  let inner: ReadableStreamDefaultController<Uint8Array> | null = null
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      inner = controller
-    },
-  })
-  return {
-    stream,
-    control: {
-      enqueue(chunk) {
-        inner?.enqueue(encoder.encode(chunk))
-      },
-      close() {
-        inner?.close()
-      },
-    },
-  }
-}
 
 function createFakeConnection(
   initialState: ConnectionState | undefined,

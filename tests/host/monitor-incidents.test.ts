@@ -241,6 +241,18 @@ it('requires a current host Tick and expires it when the Monitor ends the Turn',
   expect(board.head).toBe(2)
 })
 
+it('keeps a Tick spent after its first alert is read before dispatch', async () => {
+  const { swarm, board, alert, deliveries } = await investigation()
+  await startTick(swarm)
+  expect(await alert('first')).toMatchObject({ seq: 3 })
+  board.read('coordinator', { seqs: [3], acknowledgeMentions: 'tool' })
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(board.deliveryDetail(3).recipients[0]?.read_status).toBe('read')
+  expect(deliveries.filter((d) => d.kind === 'wake')).toEqual([])
+  await expect(alert('second')).rejects.toThrow(/already reported/i)
+  expect(board.head).toBe(3)
+})
+
 it('commits one alert under contention and replays only its matching request', async () => {
   const { swarm, alert, board, park, deliveries, ticks } = await investigation()
   await startTick(swarm)
@@ -324,8 +336,9 @@ it('rechecks the alert after asynchronous attachment and rolls back only the pro
   })
 })
 
-it('leaves a pending independent verdict with the bound Verifier', async () => {
-  const { add, task, thread, swarm, alert, board, park } = await investigation()
+async function pendingReview() {
+  const state = await investigation()
+  const { add, task, thread, swarm, board, park } = state
   await add('verify', 'verifier')
   await thread()
   await task('create', {
@@ -345,6 +358,26 @@ it('leaves a pending independent verdict with the bound Verifier', async () => {
   })
   expect(board.tasks.reviewStatus(board.tasks.requireTask('job'))).toBe('pending')
   park('coordinator')
+  return state
+}
+
+it('does not treat a manually paused reviewer as missing', async () => {
+  const { board, ticks, park, swarm, alert } = await pendingReview()
+  board.transitionMember('verify', {
+    type: 'hold',
+    pause: { id: 'p', session: 's', turn: 1, state: 'paused', brief: '' },
+  })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(ticks()).toEqual([])
+  expect(board.tasks.requireTask('job').reviewer_id).toBe('verify')
+  board.transitionMember('verify', { type: 'release_hold' })
+  park('verify')
+  await startTick(swarm)
+  expect((await alert('resumed', 'verify')).ok).toBe(true)
+})
+
+it('leaves a pending independent verdict with the bound Verifier', async () => {
+  const { swarm, alert, board } = await pendingReview()
   await startTick(swarm)
   await expect(alert('wrong', 'worker')).rejects.toThrow(/actionable/i)
   const result = await alert('right', 'verify')

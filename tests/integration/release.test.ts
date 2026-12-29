@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -424,21 +425,47 @@ it('blocks a tarball that includes contributor material or omits runtime files',
   expect(result.stderr).toContain('archive contents')
 })
 
-it('blocks a tarball whose dependencies include any @deepseek-ai/dsh* package', () => {
+function inspectModifiedPackage(edit: (root: string) => void) {
+  const stage = mkdtempSync(join(dir, 'inventory-'))
   const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n')
+  execFileSync('tar', ['-xzf', archive, '-C', stage])
+  edit(join(stage, 'package'))
+  const tampered = join(stage, 'tampered.tgz')
+  execFileSync('tar', ['-czf', tampered, '-C', stage, ...entries])
+  return run('--inventory', tampered)
+}
+
+it('rejects a hard link even with the complete archive file list', () => {
+  const result = inspectModifiedPackage((root) => {
+    const icon = join(root, 'assets/icon.svg')
+    rmSync(icon)
+    linkSync(join(root, 'LICENSE'), icon)
+  })
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('Archive must contain only regular files')
+})
+
+it.each(['empty', 'modified'])('rejects %s runtime contents under the expected name', (mode) => {
+  const result = inspectModifiedPackage((root) => {
+    const path = join(root, 'lib/client.js')
+    const bytes = readFileSync(path)
+    bytes[0] = bytes[0]! ^ 1
+    writeFileSync(path, mode === 'empty' ? bytes.subarray(0, 0) : bytes)
+  })
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('Stale or empty archive file lib/client.js')
+})
+
+it('blocks a tarball whose dependencies include any @deepseek-ai/dsh* package', () => {
   for (const forbidden of ['@deepseek-ai/dsh-brand', '@deepseek-ai/dsh']) {
-    const stage = join(dir, 'guardrail-' + forbidden.replace(/[^a-z0-9-]/g, '_'))
-    mkdirSync(stage, { recursive: true })
-    execFileSync('tar', ['-xzf', archive, '-C', stage])
-    const manifestPath = join(stage, 'package', 'package.json')
-    const parsed = z
-      .looseObject({ dependencies: z.record(z.string(), z.string()).optional() })
-      .parse(JSON.parse(readFileSync(manifestPath, 'utf8')))
-    parsed.dependencies = { ...parsed.dependencies, [forbidden]: '0.4.0-rc.1' }
-    writeFileSync(manifestPath, JSON.stringify(parsed, null, 2) + '\n')
-    const tampered = join(stage, 'tampered.tgz')
-    execFileSync('tar', ['-czf', tampered, '-C', stage, ...entries])
-    const result = run('--inventory', tampered)
+    const result = inspectModifiedPackage((root) => {
+      const manifestPath = join(root, 'package.json')
+      const parsed = z
+        .looseObject({ dependencies: z.record(z.string(), z.string()).optional() })
+        .parse(JSON.parse(readFileSync(manifestPath, 'utf8')))
+      parsed.dependencies = { ...parsed.dependencies, [forbidden]: '0.4.0-rc.1' }
+      writeFileSync(manifestPath, JSON.stringify(parsed, null, 2) + '\n')
+    })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('dependencies')
     expect(result.stderr).toContain(forbidden)
@@ -764,10 +791,9 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
-  const dryRun = z
-    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) })
-    .parse(JSON.parse(ok.stdout))
-  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 12 })
+  z.looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) }).parse(
+    JSON.parse(ok.stdout),
+  )
 
   const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
@@ -828,37 +854,84 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   expect(result.stderr).not.toContain('macos/web-rc4/report.json')
 }, 20_000)
 
-it('enforces identical candidate archive SHA-256 independently across every report file', () => {
+function rejectStaleDigest(relPath: string, row = 0) {
   const candidate = currentCandidate()
   const wrongSha = candidate.sha256.startsWith('0')
     ? '1' + candidate.sha256.slice(1)
     : '0' + candidate.sha256.slice(1)
-  const files = [
-    'compatibility.json',
-    'web-rc3/report.json',
-    'web-rc4/report.json',
-    'desktop-rc3/report.json',
-    'desktop-rc4/report.json',
-    'boundaries-rc3.json',
-    'boundaries-rc4.json',
-    'profiles-rc3.jsonl',
-    'profiles-rc4.jsonl',
-    'sources-rc3-11.log',
-    'sources-rc4-12.log',
-    'macos/web-rc4/report.json',
-    'macos/boundaries-rc4.json',
-    'windows/desktop-rc3/report.json',
-    'windows/boundaries-rc4.json',
-  ] as const
-  for (const relPath of files) {
-    const input = join(dir, 'sha-' + relPath.replace(/[^a-z0-9]/g, '_'))
-    writeCompleteEvidence(input, true)
-    const targetPath = join(input, relPath)
-    const original = readFileSync(targetPath, 'utf8')
-    expect(original, relPath).toContain(candidate.sha256)
-    writeFileSync(targetPath, original.replace(candidate.sha256, wrongSha))
-    const result = run(input, archive, '--cross-platform')
-    expect(result.status, relPath).toBe(1)
-    expect(result.stderr, relPath).toContain(`${relPath} failed`)
+  const input = mkdtempSync(join(dir, 'sha-'))
+  writeCompleteEvidence(input, true)
+  const targetPath = join(input, relPath)
+  const original = readFileSync(targetPath, 'utf8')
+  const lines = relPath.endsWith('.jsonl') ? original.split('\n') : [original]
+  const location = relPath + ' row ' + (row + 1)
+  const line = lines[row]
+  if (!line) throw new Error('Missing evidence in ' + location)
+  expect(line, location).toContain(candidate.sha256)
+  lines[row] = line.replace(candidate.sha256, wrongSha)
+  writeFileSync(targetPath, lines.join('\n'))
+  const result = run(input, archive, '--cross-platform')
+  expect(result.status, location).toBe(1)
+  expect(result.stderr, location).toContain(relPath + ' failed')
+}
+
+it('enforces identical candidate archive SHA-256 independently across every report file', () => {
+  rejectStaleDigest('compatibility.json')
+  for (const key of hostKeys) {
+    for (const prefix of ['', 'macos/', 'windows/']) {
+      rejectStaleDigest(`${prefix}web-${key}/report.json`)
+      rejectStaleDigest(`${prefix}desktop-${key}/report.json`)
+      rejectStaleDigest(`${prefix}boundaries-${key}.json`)
+    }
+    rejectStaleDigest(`profiles-${key}.jsonl`)
+    for (const major of [11, 12]) rejectStaleDigest(`sources-${key}-${major}.log`)
   }
 }, 20_000)
+
+it.each(hostKeys)(
+  'checks the archive digest after the first %s profile row',
+  (key) => {
+    for (let row = 1; row < 6; row++) rejectStaleDigest(`profiles-${key}.jsonl`, row)
+  },
+  20_000,
+)
+
+it.each([
+  { fault: 'out-of-order', frames: ['snapshot #9', 'message #5', 'message #10', 'message #12'] },
+  { fault: 'missing', frames: ['message #5', 'snapshot #9', 'message #12'] },
+  {
+    fault: 'duplicate',
+    frames: ['message #5', 'snapshot #9', 'message #10', 'message #10', 'message #12'],
+  },
+])('rejects $fault Desktop event frames', ({ frames }) => {
+  const input = mkdtempSync(join(dir, 'events-'))
+  writeCompleteEvidence(input)
+  const file = 'desktop-rc4/report.json'
+  const path = join(input, file)
+  const report = z
+    .looseObject({ frames: z.array(z.string()) })
+    .parse(JSON.parse(readFileSync(path, 'utf8')))
+  writeFileSync(path, JSON.stringify({ ...report, frames }))
+
+  const result = run(input)
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain(file + ' failed')
+})
+
+it.each([
+  { phase: 'loaded', core: true },
+  { phase: 'restored', core: false },
+])('rejects the wrong core service state in a $phase profile', ({ phase, core }) => {
+  const input = join(dir, `services-${phase}`)
+  writeCompleteEvidence(input)
+  const file = 'profiles-rc4.jsonl'
+  const path = join(input, file)
+  const original = readFileSync(path, 'utf8')
+  const damaged = original.replace(`"core":${core}`, `"core":${!core}`)
+  expect(damaged).not.toBe(original)
+  writeFileSync(path, damaged)
+
+  const result = run(input)
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain(`${file} failed`)
+})

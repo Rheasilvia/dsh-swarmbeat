@@ -147,6 +147,51 @@ describe('swarm package', () => {
     }
   })
 
+  it.each(['root', 'Executor'])(
+    'pins the %s model for an entire batch during async validation',
+    async (source) => {
+      const workspaceRoot = createTempDir()
+      dirs.push(workspaceRoot)
+      const dir = join(workspaceRoot, 'board')
+      const base = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot })
+      const create = vi.spyOn(base, 'createMember')
+      const root = { provider: 'mock', model: source === 'root' ? 'mock-fast' : 'mock-backup' }
+      const executor = { provider: 'mock', model: 'mock-fast', effort: '' }
+      const swarm = new SwarmOrchestrator({
+        dir,
+        workspaceRoot,
+        swarmId: 'batch-selection',
+        maxLiveWorkers: 3,
+        getExecutorModelConfig: () =>
+          source === 'root' ? { provider: '', model: '', effort: '' } : executor,
+        adapter: wrapScriptedAdapter(base, {
+          currentModel: () => root,
+          validateModel: async () => {
+            await Promise.resolve()
+            const selected = source === 'root' ? root : executor
+            selected.model = 'mock-backup'
+          },
+        }),
+      })
+      swarms.push(swarm)
+      swarm.ensureCoordinator({ model: root.model })
+      const add = (name: string, n: number) =>
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name,
+          n,
+          brief: 'Check model selection',
+        })
+      expect(await add('batch', 2)).toMatchObject({ ok: true })
+      expect(await add('later', 1)).toMatchObject({ ok: true })
+      expect(create.mock.calls.map(([spec]) => spec.selection)).toStrictEqual([
+        { provider: 'mock', model: 'mock-fast' },
+        { provider: 'mock', model: 'mock-fast' },
+        { provider: 'mock', model: 'mock-backup' },
+      ])
+    },
+  )
+
   it('enforces coordinator 1-turn unlock gate and supports collaborative swarm actions', async () => {
     const root = createTempDir()
     dirs.push(root)
@@ -5122,7 +5167,7 @@ describe('swarm package', () => {
     ).toHaveLength(0)
   })
 
-  it('defers coordinator silent swarm_wait on user-initiated turns and parks normally on visible reply, board-wake turns, or non-coordinators', async () => {
+  async function startCoordinatorTurnWithWorker() {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-defer-park')
@@ -5150,6 +5195,69 @@ describe('swarm package', () => {
     orchestrator.onTurnEnd('coordinator')
 
     orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    return orchestrator
+  }
+
+  it.each([
+    ['coordinator', 'Status update [done] for one task'],
+    ['alpha', '[done] Finished one task'],
+  ])('keeps the board open for a non-closing completion marker from %s', async (author, text) => {
+    const swarm = await startCoordinatorTurnWithWorker()
+    const result = await swarm.executeTool(author, 'post_message', { to: [], text })
+    expect(result.ok).toBe(true)
+    expect(swarm.board.posts().at(-1)).toMatchObject({ agent: author, text })
+    expect(swarm.board.finished).toBe(false)
+  })
+
+  it('publishes a deferred suggestion with its original sequence only after parking', async () => {
+    const swarm = await startCoordinatorTurnWithWorker()
+    const seq = swarm.board.head
+    const text = 'Check the current build'
+    expect(
+      await swarm.executeTool('coordinator', 'swarm_wait', {
+        since: seq,
+        suggest_prompt: text,
+      }),
+    ).toMatchObject({ ok: true, parked: false, deferred: true })
+    expect(swarm.board.projectionSummary().prompt_suggestion).toBeUndefined()
+    swarm.onAssistantText('coordinator', true)
+    expect(await swarm.settleAfterTurn('coordinator')).toEqual({ action: 'parked' })
+    expect(swarm.board.projectionSummary().prompt_suggestion).toMatchObject({ seq, text })
+  })
+
+  it('discards a deferred suggestion when a newer post blocks parking', async () => {
+    const swarm = await startCoordinatorTurnWithWorker()
+    const since = swarm.board.head
+    expect(
+      await swarm.executeTool('coordinator', 'swarm_wait', {
+        since,
+        suggest_prompt: 'Check the current build',
+      }),
+    ).toMatchObject({ ok: true, parked: false, deferred: true })
+    const post = await swarm.board.append({
+      agent: 'alpha',
+      to: ['@coordinator'],
+      text: '@coordinator Build failed',
+    })
+    swarm.onAssistantText('coordinator', true)
+    expect(swarm.checkStop('coordinator')).toMatchObject({
+      allow: false,
+      unread: [{ seq: post.seq }],
+    })
+    expect(swarm.board.projectionSummary().prompt_suggestion).toBeUndefined()
+    await swarm.executeTool('coordinator', 'read_board', { since })
+    expect(await swarm.executeTool('coordinator', 'swarm_wait', { since: post.seq })).toMatchObject(
+      {
+        ok: true,
+        parked: true,
+        since: post.seq,
+      },
+    )
+    expect(swarm.board.projectionSummary().prompt_suggestion).toBeUndefined()
+  })
+
+  it('defers coordinator silent swarm_wait on user-initiated turns and parks normally on visible reply, board-wake turns, or non-coordinators', async () => {
+    const orchestrator = await startCoordinatorTurnWithWorker()
     const deferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
       since: orchestrator.board.head,
       mentions_only: true,

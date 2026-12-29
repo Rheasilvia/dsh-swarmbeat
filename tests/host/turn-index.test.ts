@@ -16,7 +16,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import * as hostPlugin from '@host'
+import { createTurnIndexService, type TurnIndexRepositoryPort } from '@host/service'
 import { SwarmTurnIndexResponseSchema } from '@shared'
 
 const dirs: string[] = []
@@ -226,6 +228,85 @@ function provideDsh03Host(
   return { routes }
 }
 
+describe('Turn index service boundaries', () => {
+  const own = { turnNumber: 1, openingSeq: 2 }
+  const inherited = { turnNumber: 1, openingSeq: 1 }
+  const snapshot = SWARM_SCENARIO_FIXTURES.default.snapshot
+
+  function setup(openingSeq: number | null = 2, parentSession?: string) {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const { agent } = makeFakeAgent(ctx, 'root', '/ws', {
+      createdAt: 1000,
+      isSeeded: true,
+      inheritedEventCount: 2,
+      ...(parentSession ? { parentSession } : {}),
+    })
+    ctx.provide('agents', {
+      get: () => agent,
+      turnBoundaryOf: () => ({ openTurnStartSeq: openingSeq, lastTurn: 1 }),
+    })
+    const upsert = vi.fn<TurnIndexRepositoryPort['upsert']>().mockResolvedValue(undefined)
+    const readBatch = vi.fn<TurnIndexRepositoryPort['readBatch']>().mockResolvedValue({})
+    const index = createTurnIndexService(ctx, { upsert, readBatch })
+    return { index, agent, upsert, readBatch }
+  }
+
+  it.each([
+    ['an inherited opening', 1, undefined],
+    ['a closed turn', null, undefined],
+    ['a child session', 2, 'parent'],
+  ] as const)('skips writes for %s', async (_label, opening, parent) => {
+    const { index, agent, upsert } = setup(opening, parent)
+    index.recordConfirmedState(agent, snapshot)
+    await index.readBatch(agent.id, [own])
+    expect(upsert).not.toHaveBeenCalled()
+  })
+
+  it('records workers for a turn opening exactly at the inherited boundary', async () => {
+    const { index, agent, upsert } = setup()
+    index.recordConfirmedState(agent, snapshot)
+    await index.readBatch(agent.id, [own])
+    expect(upsert.mock.calls).toEqual([
+      [
+        { rootSessionId: agent.id, sessionCreatedAt: 1000, ...own },
+        { finished: true, hasWorkers: true },
+      ],
+    ])
+  })
+
+  it('records no workers for a coordinator-only turn', async () => {
+    const { index, agent, upsert } = setup()
+    const members = snapshot.members.filter((member) => member.role === 'coordinator')
+    expect(members).toHaveLength(1)
+    index.recordConfirmedState(agent, {
+      ...snapshot,
+      members,
+      counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+      finished: false,
+    })
+    await index.readBatch(agent.id, [own])
+    expect(upsert.mock.calls).toEqual([
+      [
+        { rootSessionId: agent.id, sessionCreatedAt: 1000, ...own },
+        { finished: false, hasWorkers: false },
+      ],
+    ])
+  })
+
+  it('reads only root turns starting at the inherited boundary', async () => {
+    const { index, agent, readBatch } = setup()
+    await index.readBatch(agent.id, [inherited, own], { createdAt: 1000 })
+    expect(readBatch.mock.calls).toEqual([[agent.id, 1000, [own], undefined]])
+  })
+
+  it('rejects reads for a different creation time before querying the repository', async () => {
+    const { index, agent, readBatch } = setup()
+    expect(await index.readBatch(agent.id, [own], { createdAt: 999 })).toEqual({ turns: {} })
+    expect(readBatch).not.toHaveBeenCalled()
+  })
+})
+
 describe('SwarmBeat-owned Turn Index', () => {
   it('records only { finished, hasWorkers } for the last confirmed state within each open root Turn in SQLite and serves batch reads', async () => {
     const root = makeTempDir('swarmbeat-turn-idx-')
@@ -266,6 +347,13 @@ describe('SwarmBeat-owned Turn Index', () => {
       lastTurn: 1,
     })
     orchestrator.onTurnStart('coordinator')
+    const firstTurn = await turnsRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/turns?swarmId=root-ti&turns=1:2'),
+    )
+    expect(firstTurn.status).toBe(200)
+    expect(SwarmTurnIndexResponseSchema.parse(await firstTurn.json())).toEqual({
+      turns: { '1:2': { finished: false, hasWorkers: false } },
+    })
 
     orchestrator.board.addMember({
       name: 'alpha',

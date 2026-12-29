@@ -82,7 +82,20 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
     expect(order).toEqual(['commit', 'write'])
   })
 
-  it('retries SQLITE_BUSY/LOCKED errors including extended WAL codes and propagates non-busy errors immediately', async () => {
+  it.each([5, 6, 261, 262])(
+    'retries SQLite lock code %i once before succeeding',
+    async (errcode) => {
+      let attempts = 0
+      const result = retrySqliteBusy(() => {
+        if (++attempts === 1) throw Object.assign(new Error('database is locked'), { errcode })
+        return 'ok'
+      }, [1, 0])
+      await expect(result).resolves.toBe('ok')
+      expect(attempts).toBe(2)
+    },
+  )
+
+  it('retries consecutive extended and base SQLITE_BUSY errors within the same budget', async () => {
     let attempts = 0
     const res = await retrySqliteBusy(() => {
       attempts += 1
@@ -92,15 +105,62 @@ describe('HostIoService and session executor HTTP/SQLite contract', () => {
     }, [1, 1, 0])
     expect(res).toBe('ok')
     expect(attempts).toBe(3)
+  })
 
-    let nonBusyCalls = 0
-    await expect(
-      retrySqliteBusy(() => {
-        nonBusyCalls += 1
-        throw Object.assign(new Error('constraint'), { errcode: 19 })
-      }, [1, 1, 0]),
-    ).rejects.toThrow('constraint')
-    expect(nonBusyCalls).toBe(1)
+  it('propagates the original SQLite constraint error 19 without retrying', async () => {
+    const error = Object.assign(new Error('constraint'), { errcode: 19 })
+    const action = vi.fn(() => {
+      throw error
+    })
+    const failed = retrySqliteBusy(action, [1, 1, 0])
+    await expect(failed).rejects.toThrow('constraint')
+    await expect(failed).rejects.toBe(error)
+    expect(action).toHaveBeenCalledTimes(1)
+  })
+
+  async function openWriteProbe() {
+    const home = mkdtempSync(join(tmpdir(), 'swarmbeat-sqlite-retry-'))
+    dirs.push(home)
+    const dir = join(home, 'profiles', 'default')
+    mkdirSync(dir, { recursive: true })
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir })
+    await ctx.plugin(hostPlugin.HostIoService)
+    const io = ctx.agySwarmIo!.io
+    await io.runSqliteWrite((db) =>
+      db.exec(
+        'CREATE TABLE probe(id INTEGER PRIMARY KEY, n INTEGER NOT NULL) STRICT; INSERT INTO probe VALUES(1,0)',
+      ),
+    )
+    return io
+  }
+
+  it('commits one update after a competing real SQLite writer releases its lock', async () => {
+    const io = await openWriteProbe()
+    const locker = new DatabaseSync(io.sqliteFilePath()!)
+    const attempts = io.readSqliteSync((db) => vi.spyOn(db, 'exec'))
+    const write = vi.fn((db: DatabaseSync) => db.prepare('UPDATE probe SET n=n+1').run().changes)
+    try {
+      locker.exec('BEGIN IMMEDIATE')
+      const pending = io.runSqliteWrite(write)
+      locker.exec('ROLLBACK')
+      await expect(pending).resolves.toBe(1)
+      expect(attempts.mock.results[0]).toMatchObject({ type: 'throw', value: { errcode: 5 } })
+      expect(write).toHaveBeenCalledTimes(1)
+      expect(locker.prepare('SELECT n FROM probe').all()).toEqual([{ n: 1 }])
+    } finally {
+      attempts.mockRestore()
+      locker.close()
+    }
+  })
+
+  it('does not retry a real SQLite primary key violation', async () => {
+    const io = await openWriteProbe()
+    const insert = vi.fn((db: DatabaseSync) => db.exec('INSERT INTO probe VALUES(1,1)'))
+    await expect(io.runSqliteWrite(insert)).rejects.toMatchObject({ errcode: 1555 })
+    expect(insert).toHaveBeenCalledTimes(1)
+    expect(io.readSqliteSync((db) => db.prepare('SELECT n FROM probe').all())).toEqual([{ n: 0 }])
   })
 
   it('registers HostIoService on Cordis, locks config/json/sqlite I/O, verifies session durability, and disposes cleanly', async () => {

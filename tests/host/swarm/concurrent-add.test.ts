@@ -226,7 +226,6 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   expect(wait).toMatchObject({ parked: false, blocked: true })
   if (stop.allow) throw new Error('expected a park guard')
   expect(stop.note).toContain('since=1')
-  expect(wait).toMatchObject({ parked: false, blocked: true })
   if (wait.parked || !wait.blocked) throw new Error('expected blocked wait result')
   expect(wait.note).toContain('since=1')
   const page = await swarm.executeTool('alpha', 'read_board', { since: 1 })

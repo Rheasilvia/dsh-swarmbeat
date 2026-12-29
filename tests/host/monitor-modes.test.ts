@@ -62,6 +62,20 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
     vi.setSystemTime(new Date('2026-12-23T12:00:00.000Z'))
   })
 
+  it('reports the same default passive threshold in the tool and board projection', async () => {
+    const { swarm } = makeHarness()
+    try {
+      const result = await swarm.executeTool('coordinator', 'swarm', {
+        action: 'monitor',
+        mode: 'passive',
+      })
+      expect(result).toMatchObject({ mode: 'passive', threshold_ms: 1_200_000 })
+      expect(swarm.board.projectionSummary().monitor_threshold_ms).toBe(1_200_000)
+    } finally {
+      swarm.close()
+    }
+  })
+
   it('defaults to passive at 20 minutes without spawning virtual members, emits once per incident, and resets after progress', async () => {
     const { swarm, deliveries, snapshots, dir, root } = makeHarness()
     try {
@@ -99,6 +113,7 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
       const firstAlert = swarm.board.projectionSummary().stall_alert
       expect(firstAlert).not.toBeNull()
       expect(firstAlert?.board_seq).toBe(headBefore)
+      expect(firstAlert?.idle_ms).toBe(1_200_000)
       expect(swarm.board.head).toBe(headBefore)
       expect(deliveries.length).toBe(turnsBefore)
       expect(snapshots.some((s) => s.stall_alert?.incident_key === firstAlert?.incident_key)).toBe(
@@ -298,12 +313,14 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
           action: 'monitor',
           mode: 'off',
         })
+        const head = reloadedOff.swarm.board.head
         await expect(
           reloadedOff.swarm.executeTool('team-watch', 'post_message', {
             to: ['@coordinator'],
-            text: '@coordinator [stall] stale alert after mode off',
+            text: '[stall] #2 stale alert after mode off',
           }),
-        ).rejects.toThrow(/monitor|off|stale|active/i)
+        ).rejects.toThrow(/monitor mode is "off"/i)
+        expect(reloadedOff.swarm.board.head).toBe(head)
       } finally {
         reloadedOff.swarm.close()
       }

@@ -36,7 +36,7 @@ afterEach(() => {
 
 describe('Ticket 04 post_message idempotency', () => {
   it('deduplicates 8 concurrent identical keyed posts without repeating wakeups or charging extra tokens', async () => {
-    const { swarm } = makeHarness()
+    const { swarm, adapter } = makeHarness()
     try {
       await swarm.executeTool('coordinator', 'swarm', {
         action: 'add',
@@ -61,6 +61,10 @@ describe('Ticket 04 post_message idempotency', () => {
       expect(seqs.size).toBe(1)
       const duplicates = results.filter((r) => (r as { duplicate?: boolean }).duplicate === true)
       expect(duplicates).toHaveLength(7)
+      const turns = adapter.getConversationsSnapshot()['alpha']!.messages
+      const wakes = turns.filter((m) => m.meta?.['kind'] === 'wake')
+      expect(wakes).toHaveLength(1)
+      expect(wakes[0]?.content).toContain('@alpha check')
     } finally {
       swarm.close()
     }

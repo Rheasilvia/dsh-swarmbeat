@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SwarmGraphPanel } from '@client/ui'
@@ -178,8 +178,84 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
     expect(screen.getByRole('status').textContent).toMatch(/incomplete/i)
   })
 
-  it('paginates across hasMore history responses and flags incomplete if truncation persists', async () => {
+  async function renderPagedReplay(fetchMock: typeof fetch) {
     const t = createClientTranslator('en')
+    const ts = '2026-12-23T12:00:00.000Z'
+    render(
+      <SwarmGraphPanel
+        snapshot={{
+          swarmId: 'page-ui',
+          title: 'Page Swarm',
+          head: 2,
+          finished: false,
+          counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+          members: [],
+          channels: [
+            { name: 'main', topic: '', created_by: 'coordinator', archived: false, default: true },
+          ],
+        }}
+        messages={[
+          { seq: 1, agent: 'coordinator', text: 'p1', time: ts, channel: 'main', mentions: [] },
+          { seq: 2, agent: 'coordinator', text: 'p2', time: ts, channel: 'main', mentions: [] },
+        ]}
+        graph={{ nodes: [], edges: [] }}
+        fetchImpl={fetchMock}
+        t={t}
+      />,
+    )
+    await act(async () => {
+      fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
+        target: { value: '1' },
+      })
+    })
+  }
+
+  it.each([
+    { limit: 'repeated cursor', pages: 2 },
+    { limit: '25-page cap', pages: 25 },
+  ])(
+    'stops at the $limit and reports incomplete history despite a valid checkpoint',
+    async ({ pages }) => {
+      const cursors: Array<string | null> = []
+      const fetchPage: typeof fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input, 'http://localhost')
+        cursors.push(url.searchParams.get('afterEventSeq'))
+        const seq = cursors.length
+        return Response.json({
+          events: [
+            {
+              event_seq: seq,
+              board_seq: 0,
+              cut_phase: 'between_posts',
+              time: '2026-12-23T12:00:00.000Z',
+              actor: 'coordinator',
+              type: 'goal_updated',
+              data: {},
+              ...(seq === 1
+                ? {
+                    checkpoint: {
+                      goal: null,
+                      threads: [],
+                      tasks: [],
+                      members: {},
+                      finished: false,
+                    },
+                  }
+                : {}),
+            },
+          ],
+          hasMore: true,
+          nextAfterEventSeq: pages === 2 ? 1 : seq,
+          incomplete: false,
+        })
+      }
+      await renderPagedReplay(fetchPage)
+      expect(cursors).toEqual([null, ...Array.from({ length: pages - 1 }, (_, i) => String(i + 1))])
+      expect(screen.getByRole('status')).toHaveTextContent(/incomplete/i)
+    },
+  )
+
+  it('paginates across hasMore history responses and flags incomplete if truncation persists', async () => {
     const ts = '2026-12-23T12:00:00.000Z'
     const calls: string[] = []
     const fetchMock: typeof fetch = async (input) => {
@@ -225,31 +301,7 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
         }),
       )
     }
-    render(
-      <SwarmGraphPanel
-        snapshot={{
-          swarmId: 'page-ui',
-          title: 'Page Swarm',
-          head: 2,
-          finished: false,
-          counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
-          members: [],
-          channels: [
-            { name: 'main', topic: '', created_by: 'coordinator', archived: false, default: true },
-          ],
-        }}
-        messages={[
-          { seq: 1, agent: 'coordinator', text: 'p1', time: ts, channel: 'main', mentions: [] },
-          { seq: 2, agent: 'coordinator', text: 'p2', time: ts, channel: 'main', mentions: [] },
-        ]}
-        graph={{ nodes: [], edges: [] }}
-        fetchImpl={fetchMock}
-        t={t}
-      />,
-    )
-    fireEvent.change(screen.getByRole('slider', { name: 'Timeline scrubber' }), {
-      target: { value: '1' },
-    })
+    await renderPagedReplay(fetchMock)
     await screen.findByRole('status')
     await waitFor(() => {
       expect(calls.some((u) => u.includes('afterEventSeq=1'))).toBe(true)

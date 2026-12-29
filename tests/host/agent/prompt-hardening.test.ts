@@ -14,18 +14,11 @@ describe('prompt hardening and role-scoped stage isolation', () => {
   it('slices prompt suggestions by Unicode code points without splitting surrogate pairs', () => {
     const rockets = '🚀'.repeat(SWARM_PROMPT_SUGGESTION_MAX_CHARS + 5)
     const normalizedRockets = normalizePromptSuggestionText(rockets)
-    expect(normalizedRockets).toBeDefined()
-    expect(Array.from(normalizedRockets!)).toHaveLength(SWARM_PROMPT_SUGGESTION_MAX_CHARS)
     expect(normalizedRockets).toBe('🚀'.repeat(SWARM_PROMPT_SUGGESTION_MAX_CHARS))
-    expect(normalizedRockets!.includes('\uFFFD')).toBe(false)
 
     const boundaryMix = `${'a'.repeat(SWARM_PROMPT_SUGGESTION_MAX_CHARS - 1)}🧪tail`
     const normalizedMix = normalizePromptSuggestionText(boundaryMix)
     expect(normalizedMix).toBe(`${'a'.repeat(SWARM_PROMPT_SUGGESTION_MAX_CHARS - 1)}🧪`)
-    expect(Array.from(normalizedMix!)).toHaveLength(SWARM_PROMPT_SUGGESTION_MAX_CHARS)
-    const lastCodeUnit = normalizedMix!.charCodeAt(normalizedMix!.length - 1)
-    expect(lastCodeUnit).toBeGreaterThanOrEqual(0xdc00)
-    expect(lastCodeUnit).toBeLessThanOrEqual(0xdfff)
   })
 
   it('isolates coordinator and worker stage_artifact guidance and turn-1 dispatch discipline across all variants', () => {

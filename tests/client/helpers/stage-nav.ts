@@ -43,3 +43,9 @@ export async function selectBoardStageItem(
   await user.click(item)
   return item
 }
+
+export function getArtifactButtons(container: HTMLElement): HTMLElement[] {
+  return within(container)
+    .getAllByRole('button')
+    .filter((el) => el.dataset['artifactId'] !== undefined)
+}

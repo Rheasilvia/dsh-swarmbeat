@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -418,6 +419,71 @@ describe('stage discovery (watcher and reconciliation)', () => {
         .artifacts.find((item) => item.target === 'pending-before-close.png'),
     ).toBeUndefined()
     expect(afterCloseCount).toBe(1)
+  })
+
+  it('ends an in-flight Stage scan on close without reading the next file or publishing late', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-close-'))
+    tempDirs.push(root)
+    const workspaceRoot = join(root, 'ws')
+    const dir = join(root, 'board')
+    mkdirSync(workspaceRoot)
+    const inputs = ['one.png', 'two.png']
+    for (const name of inputs) writeFileSync(join(workspaceRoot, name), name)
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const visited: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs/promises', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFsPromises>()
+      return {
+        ...actual,
+        stat: async (...args: Parameters<typeof actual.stat>) => {
+          const path = String(args[0])
+          if (path.startsWith(dir) && path.endsWith('.png')) {
+            visited.push(path)
+            entered.resolve()
+            await resume.promise
+          }
+          return actual.stat(...args)
+        },
+      }
+    })
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const orch = new IsolatedOrchestrator({
+        dir,
+        swarmId: 'stage-close',
+        workspaceRoot,
+        adapter: createMockAdapter().adapter,
+      })
+      orchestrators.push(orch)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const publish = vi.spyOn(orch.board, 'upsertStageArtifact')
+      orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+      const adding = orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'artist',
+        workspace: 'share',
+        paths: inputs,
+        brief: 'Inspect the images',
+      })
+      await entered.promise
+      const path = orch.board.member('artist')!.workspace!.path
+      expect(readdirSync(path).sort()).toEqual(inputs)
+      expect(inputs.map((name) => join(path, name))).toContain(visited[0])
+      orch.close()
+      resume.resolve()
+      await expect(adding).resolves.toMatchObject({ ok: false })
+      await vi.runAllTimersAsync()
+      expect(visited).toHaveLength(1)
+      expect(publish).not.toHaveBeenCalled()
+      expect(orch.board.stageSnapshot()).toMatchObject({ stageVersion: 0, artifacts: [] })
+    } finally {
+      resume.resolve()
+      vi.useRealTimers()
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
   })
 
   it('keeps the first live file event when the asynchronous baseline also observes the write', async () => {

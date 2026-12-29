@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StageArtifactView } from '@shared'
@@ -7,13 +7,8 @@ import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { getArtifactButtons } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
-
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
-}
 
 function makeArtifact(
   overrides: Partial<StageArtifactView> & { readonly id: string },
@@ -38,6 +33,12 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('finds only the target artifact among two containers with identical button names', () => {
+    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
+    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
+    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
   })
 
   it('renders transient HTTP 404/410 notices without static missing badges while keeping Copy path', async () => {
@@ -99,9 +100,11 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     )
 
     fireEvent.error(screen.getByRole('img', { name: 'Hero Render' }))
-    const notice = await screen.findByRole('alert')
-    expect(notice).toHaveTextContent('Artifact file not found')
-    expect(notice).toHaveTextContent('renders/hero.png')
+    await waitFor(() => {
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent('Artifact file not found')
+      expect(notice).toHaveTextContent('renders/hero.png')
+    })
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     expect(screen.queryByText('Missing')).toBeNull()
@@ -228,6 +231,56 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     const row1Again = within(rail).getByRole('button', { name: /Frame A/ })
     expect(row1Again.dataset['unread']).toBe('false')
   })
+
+  it.each([
+    { count: 12, expanded: false },
+    { count: 13, expanded: true },
+  ])(
+    'defaults the rail to expanded=$expanded for $count artifacts in a wide pane',
+    ({ count, expanded }) => {
+      const base = SWARM_SCENARIO_FIXTURES.default
+      const { swarmId } = base.snapshot
+      const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+      prefsStore.setSwarmStageHost(swarmId, 'board-tab')
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 960, 640),
+      )
+      const artifacts = Array.from({ length: count }, (_, i) =>
+        makeArtifact({ id: `art-${String(i)}`, seq: i + 1 }),
+      )
+      try {
+        render(
+          <SwarmBoardTab
+            syncState={createStaticBoardSyncState({
+              ...base,
+              stage: { swarmId, head: count, artifacts },
+            })}
+            initialTab="stage"
+            t={createClientTranslator('en')}
+            prefsStore={prefsStore}
+          />,
+        )
+        expect(screen.getByRole('button', { name: 'Rail' })).toHaveAttribute(
+          'aria-expanded',
+          String(expanded),
+        )
+        expect(screen.queryAllByRole('complementary', { name: 'Stage Browser' })).toHaveLength(
+          expanded ? 1 : 0,
+        )
+      } finally {
+        vi.unstubAllGlobals()
+        prefsStore.dispose()
+      }
+    },
+  )
 
   it('auto-opens Stage Browser rail on wide panes with >12 artifacts, filters/groups/paginates, removes flat tablist, and steps wrap-around in TopBar', async () => {
     const user = userEvent.setup()

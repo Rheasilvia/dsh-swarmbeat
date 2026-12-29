@@ -152,6 +152,7 @@ describe('Ticket 11 historical cut replay', () => {
     expect(cut2.members.map((m) => m.name).sort()).toEqual(['alpha', 'beta'])
     expect(cut2.members.find((m) => m.name === 'alpha')?.retired).toBe(true)
     expect(cut2.finished).toBe(false)
+    expect(reconstructBoardCut(events.toReversed(), { targetBoardSeq: 2 })).toEqual(cut2)
 
     const cutAfterFinish = reconstructBoardCut(events, {
       targetBoardSeq: 2,
@@ -160,12 +161,45 @@ describe('Ticket 11 historical cut replay', () => {
     expect(cutAfterFinish.finished).toBe(true)
   })
 
-  it('marks missing or truncated history incomplete without borrowing live values', () => {
-    const emptyCut = reconstructBoardCut([], { targetBoardSeq: 3 })
-    expect(emptyCut.historyIncomplete).toBe(true)
-    expect(emptyCut.missingFields.length).toBeGreaterThan(0)
-    expect(emptyCut.tasks).toHaveLength(0)
+  it('includes a committed change but excludes the next between-post update at the same board sequence', () => {
+    const committed = {
+      event_seq: 1,
+      board_seq: 1,
+      cut_phase: 'post_commit',
+      time: '2026-12-23T12:00:00.000Z',
+      actor: 'coordinator',
+      type: 'goal_updated',
+      data: { goal: { title: 'current' } },
+    } satisfies BoardEventRecord
+    const events: BoardEventRecord[] = [
+      committed,
+      {
+        ...committed,
+        event_seq: 2,
+        cut_phase: 'between_posts',
+        data: { goal: { title: 'later' } },
+      },
+    ]
+    expect(reconstructBoardCut(events, { targetBoardSeq: 1 })).toMatchObject({
+      eventSeq: 1,
+      goal: { title: 'current' },
+    })
+    expect(
+      reconstructBoardCut(events, { targetBoardSeq: 1, includeBetweenPosts: true }),
+    ).toMatchObject({ eventSeq: 2, goal: { title: 'later' } })
+  })
 
+  it.each([1, 3])(
+    'marks an empty cut at post %i incomplete without borrowing live tasks',
+    (targetBoardSeq) => {
+      const emptyCut = reconstructBoardCut([], { targetBoardSeq })
+      expect(emptyCut.historyIncomplete).toBe(true)
+      expect(emptyCut.missingFields).toEqual(['events', 'tasks', 'members'])
+      expect(emptyCut.tasks).toHaveLength(0)
+    },
+  )
+
+  it('marks truncated history incomplete even when an event is present', () => {
     const gapCut = reconstructBoardCut(
       [
         {

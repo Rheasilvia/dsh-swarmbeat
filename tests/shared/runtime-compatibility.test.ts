@@ -166,11 +166,13 @@ describe('DSH runtime compatibility policy', () => {
     }
   })
 
-  it('requires one unambiguous valid release across multiple sources', () => {
+  it('rejects a missing runtime source list', () => {
     const empty = evaluateDshRuntimeSources([])
     expect(empty.compatible).toBe(false)
     if (!empty.compatible) expect(empty.reason).toBe('missing')
+  })
 
+  it('accepts runtime sources differing only in build metadata', () => {
     const matching = evaluateDshRuntimeSources([
       { source: 'profileContext.runtimeVersion', version: '0.4.0-rc.1+abc' },
       { source: 'pluginPackages(@deepseek-ai/dsh-app-boot)', version: '0.4.0-rc.1' },
@@ -180,7 +182,9 @@ describe('DSH runtime compatibility policy', () => {
       expect(matching.line).toBe('0.4')
       expect(matching.version).toBe('0.4.0-rc.1')
     }
+  })
 
+  it('rejects conflicting runtime releases after normalization', () => {
     const conflicting = evaluateDshRuntimeSources([
       { source: 'profileContext.runtimeVersion', version: '0.4.0-rc.1' },
       { source: 'pluginPackages(@deepseek-ai/dsh-app-boot)', version: '0.3.0-rc.5' },
@@ -191,7 +195,9 @@ describe('DSH runtime compatibility policy', () => {
       expect(conflicting.detail).toContain('0.4.0-rc.1')
       expect(conflicting.detail).toContain('0.3.0-rc.5')
     }
+  })
 
+  it('rejects a malformed runtime source alongside a valid release', () => {
     const malformedAmongValid = evaluateDshRuntimeSources([
       { source: 'profileContext.runtimeVersion', version: 'bad' },
       { source: 'pluginPackages(@deepseek-ai/dsh-app-boot)', version: '0.4.0-rc.1' },

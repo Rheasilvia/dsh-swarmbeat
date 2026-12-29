@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
-import { createDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
+import { DshAgentComposer, DshSessionRegistry, type DshRuntimeProvider } from '@host/adapter'
+import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -63,18 +63,28 @@ interface TaskOutcome {
   readonly duplicate?: boolean
 }
 
-async function captureRoleTools(spec: {
-  readonly name: string
-  readonly role: SwarmMemberRole
-  readonly duty?: SwarmMemberDuty
-  readonly publicRole?: SwarmPublicRole
-}): Promise<ReadonlyMap<string, ToolDefinition>> {
+async function captureRoleTools(
+  spec: {
+    readonly name: string
+    readonly role: SwarmMemberRole
+    readonly duty?: SwarmMemberDuty
+    readonly publicRole?: SwarmPublicRole
+  },
+  provider: DshRuntimeProvider = createDsh03RuntimeProvider(),
+) {
   const tools = new Map<string, ToolDefinition>()
+  const skills = new Set<string>()
   const fakeAgent = {
     id: `agent-${spec.name}`,
     session: { id: `agent-${spec.name}`, header: { cwd: '/tmp' } },
     ctx: {
       on: () => () => undefined,
+      skills: {
+        register: ({ name }: { name: string }) => {
+          skills.add(name)
+          return () => skills.delete(name)
+        },
+      },
       tools: {
         register: (def: ToolDefinition) => {
           tools.set(def.name, def)
@@ -91,7 +101,7 @@ async function captureRoleTools(spec: {
   } as unknown as Agent
   const composer = new DshAgentComposer({
     ctx: {} as Context,
-    provider: createDsh03RuntimeProvider(),
+    provider,
     registry: new DshSessionRegistry(),
     requireRuntime: () => ({
       channelsEnabled: true,
@@ -123,7 +133,7 @@ async function captureRoleTools(spec: {
     })
   }
   if (!tools.has('swarm')) throw new Error(`missing swarm tool for ${spec.name}`)
-  return tools
+  return { tools, skills }
 }
 
 async function callTask(
@@ -417,10 +427,9 @@ describe('Ticket 01 bounded task read model and flat args', () => {
       })
       expect(byThread.tasks?.map((t) => t.id)).toEqual(['t-1', 't-5'])
       expect(byThread.threads?.map((th) => th.id)).toEqual(['th-1'])
-      expect(byThread.submissions?.every((s) => s.task_id === 't-1' || s.task_id === 't-5')).toBe(
-        true,
-      )
-      expect(byThread.verdicts?.every((v) => v.task_id === 't-1' || v.task_id === 't-5')).toBe(true)
+      expect(byThread.submissions?.map((s) => s.task_id)).toEqual(['t-1', 't-5'])
+      expect(byThread.verdicts?.map((v) => v.task_id)).toEqual(['t-1', 't-5'])
+      expect(byThread).not.toHaveProperty('assign_requests')
 
       const byState = await callTask(swarm, 'coordinator', {
         task_op: 'list',
@@ -442,8 +451,16 @@ describe('Ticket 01 bounded task read model and flat args', () => {
       })
       expect(intersection.tasks?.map((t) => t.id)).toEqual(['t-5'])
       expect(intersection.threads?.map((th) => th.id)).toEqual(['th-1'])
-      expect(intersection.submissions).toHaveLength(1)
-      expect(intersection.verdicts).toHaveLength(1)
+      expect(intersection.submissions?.map((s) => s.task_id)).toEqual(['t-5'])
+      expect(intersection.verdicts?.map((v) => v.task_id)).toEqual(['t-5'])
+
+      const otherOwner = await callTask(swarm, 'coordinator', {
+        task_op: 'list',
+        thread_id: 'th-1',
+        state: 'done',
+        owner: 'beta',
+      })
+      expect(otherOwner).toMatchObject({ tasks: [], threads: [], submissions: [], verdicts: [] })
 
       const empty = await callTask(swarm, 'coordinator', {
         task_op: 'list',
@@ -503,38 +520,33 @@ describe('Ticket 01 bounded task read model and flat args', () => {
     }
   })
 
-  it('merges flat args cleanly, rejects conflicts without mutating, keeps title independent, and deduplicates assign request_id', async () => {
+  async function createFlatTask(swarm: SwarmOrchestrator) {
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'task',
+      task_op: 'create_thread',
+      title: 'Flat Thread',
+      payload: JSON.stringify({ id: 'flat-th' }),
+    })
+    return callTask(swarm, 'coordinator', {
+      task_op: 'create',
+      thread_id: 'flat-th',
+      title: 'Flat Task',
+      acceptance: 'Works',
+      review_policy: 'ordinary',
+      payload: JSON.stringify({ id: 'flat-t', title: 'Flat Task' }),
+    })
+  }
+
+  it('merges flat args with matching payloads and rejects malformed or conflicting fields without writing', async () => {
     const { swarm } = makeHarness()
     try {
-      await swarm.executeTool('coordinator', 'swarm', {
-        action: 'add',
-        name: 'alpha',
-        role: 'worker',
-        brief: 'Alpha',
-        workspace: 'inherit',
-      })
-      swarm.onTurnStart('coordinator')
-
       const titled = await swarm.executeTool('coordinator', 'swarm', {
         action: 'title',
         title: 'Swarm Title',
       })
       expect(titled).toMatchObject({ ok: true, title: 'Swarm Title' })
 
-      await swarm.executeTool('coordinator', 'swarm', {
-        action: 'task',
-        task_op: 'create_thread',
-        title: 'Flat Thread',
-        payload: JSON.stringify({ id: 'flat-th' }),
-      })
-      const created = await callTask(swarm, 'coordinator', {
-        task_op: 'create',
-        thread_id: 'flat-th',
-        title: 'Flat Task',
-        acceptance: 'Works',
-        review_policy: 'ordinary',
-        payload: JSON.stringify({ id: 'flat-t', title: 'Flat Task' }),
-      })
+      const created = await createFlatTask(swarm)
       expect(created.task).toMatchObject({
         id: 'flat-t',
         title: 'Flat Task',
@@ -569,7 +581,24 @@ describe('Ticket 01 bounded task read model and flat args', () => {
         eventHead: swarm.board.events.eventHead,
         head: swarm.board.head,
       }).toEqual(beforeConflict)
+    } finally {
+      swarm.close()
+    }
+  })
 
+  it('deduplicates assign request_id retries and rejects changed briefs without reposting', async () => {
+    const { swarm } = makeHarness()
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        role: 'worker',
+        brief: 'Alpha',
+        workspace: 'inherit',
+      })
+      swarm.onTurnStart('coordinator')
+
+      await createFlatTask(swarm)
       const firstAssign = await callTask(swarm, 'coordinator', {
         task_op: 'assign',
         task_id: 'flat-t',
@@ -605,6 +634,9 @@ describe('Ticket 01 bounded task read model and flat args', () => {
           payload: JSON.stringify({ brief: 'Different brief', request_id: 'assign-1' }),
         }),
       ).rejects.toThrow(/conflict/)
+      expect(swarm.board.head).toBe(headAfterFirst)
+      expect(swarm.board.tasks.version).toBe(versionAfterFirst)
+      expect(swarm.board.events.eventHead).toBe(eventsAfterFirst)
 
       await expect(
         swarm.executeTool('coordinator', 'swarm', {
@@ -615,49 +647,70 @@ describe('Ticket 01 bounded task read model and flat args', () => {
           expected_revision: 99,
         }),
       ).rejects.toThrow(/revision conflict/)
-
-      const coordTools = await captureRoleTools({ name: 'coordinator', role: 'coordinator' })
-      const workerTools = await captureRoleTools({ name: 'alpha', role: 'worker' })
-      const verifierTools = await captureRoleTools({
-        name: 'checker',
-        role: 'worker',
-        duty: 'verifier',
-        publicRole: 'verifier',
-      })
-      const monitorTools = await captureRoleTools({ name: 'watcher', role: 'monitor' })
-      const narratorTools = await captureRoleTools({ name: 'scribe', role: 'narrator' })
-      const actionEnum = (tool: ToolDefinition | undefined) => {
-        if (!tool) return undefined
-        const params = tool.parameters as {
-          properties?: { action?: { enum?: readonly string[] } }
-          action?: { enum?: readonly string[] }
-        }
-        return params.properties?.action?.enum ?? params.action?.enum
-      }
-      expect(actionEnum(coordTools.get('swarm'))).not.toContain('task')
-      expect(actionEnum(coordTools.get('swarm_thread'))).toEqual([
-        'set_goal',
-        'create',
-        'update',
-        'list',
-      ])
-      expect(actionEnum(coordTools.get('swarm_task'))).toEqual([
-        'list',
-        'get',
-        'create',
-        'assign',
-        'assign_reviewer',
-        'update',
-        'move',
-        'reopen',
-      ])
-      expect(workerTools.get('swarm_thread')).toBeUndefined()
-      expect(actionEnum(workerTools.get('swarm_task'))).toEqual(['list', 'get', 'update', 'submit'])
-      expect(actionEnum(verifierTools.get('swarm_task'))).toEqual(['list', 'get', 'verdict'])
-      expect(monitorTools.get('swarm_task')).toBeUndefined()
-      expect(actionEnum(narratorTools.get('swarm_task'))).toEqual(['list', 'get'])
     } finally {
       swarm.close()
     }
+  })
+
+  it.each([
+    { line: '0.3', create: createDsh03RuntimeProvider },
+    { line: '0.4', create: createDsh04RuntimeProvider },
+  ])(
+    'registers post_message for Workers and hides it from Narrators on DSH $line',
+    async ({ create }) => {
+      const provider = create()
+      const worker = await captureRoleTools({ name: 'alpha', role: 'worker' }, provider)
+      const narrator = await captureRoleTools({ name: 'scribe', role: 'narrator' }, provider)
+      expect(worker.tools.has('post_message')).toBe(true)
+      expect(narrator.tools.has('post_message')).toBe(false)
+      expect([...worker.skills]).toEqual(['swarm-worker-ops'])
+      expect([...narrator.skills]).toEqual(['swarm-narrator-schema'])
+    },
+  )
+
+  it('registers the task operations available to each role', async () => {
+    const { tools: coordTools } = await captureRoleTools({
+      name: 'coordinator',
+      role: 'coordinator',
+    })
+    const { tools: workerTools } = await captureRoleTools({ name: 'alpha', role: 'worker' })
+    const { tools: verifierTools } = await captureRoleTools({
+      name: 'checker',
+      role: 'worker',
+      duty: 'verifier',
+      publicRole: 'verifier',
+    })
+    const { tools: monitorTools } = await captureRoleTools({ name: 'watcher', role: 'monitor' })
+    const { tools: narratorTools } = await captureRoleTools({ name: 'scribe', role: 'narrator' })
+    const actionEnum = (tool: ToolDefinition | undefined) => {
+      if (!tool) return undefined
+      const params = tool.parameters as {
+        properties?: { action?: { enum?: readonly string[] } }
+        action?: { enum?: readonly string[] }
+      }
+      return params.properties?.action?.enum ?? params.action?.enum
+    }
+    expect(actionEnum(coordTools.get('swarm'))).not.toContain('task')
+    expect(actionEnum(coordTools.get('swarm_thread'))).toEqual([
+      'set_goal',
+      'create',
+      'update',
+      'list',
+    ])
+    expect(actionEnum(coordTools.get('swarm_task'))).toEqual([
+      'list',
+      'get',
+      'create',
+      'assign',
+      'assign_reviewer',
+      'update',
+      'move',
+      'reopen',
+    ])
+    expect(workerTools.get('swarm_thread')).toBeUndefined()
+    expect(actionEnum(workerTools.get('swarm_task'))).toEqual(['list', 'get', 'update', 'submit'])
+    expect(actionEnum(verifierTools.get('swarm_task'))).toEqual(['list', 'get', 'verdict'])
+    expect(monitorTools.get('swarm_task')).toBeUndefined()
+    expect(actionEnum(narratorTools.get('swarm_task'))).toEqual(['list', 'get'])
   })
 })
