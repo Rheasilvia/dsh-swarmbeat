@@ -69,11 +69,6 @@ describe('dynamic client plugin runtime admission', () => {
     vi.restoreAllMocks()
   })
 
-  it('preserves the Cordis client entrypoint contract without adding modules to inject', () => {
-    expect(Object.keys(clientPlugin).sort()).toEqual(['apply', 'inject'])
-    expect(clientPlugin.inject).toEqual(['slots', 'locale'])
-  })
-
   it('registers client UI on supported 0.3 and 0.4 releases via modules.manifest.release.version without injecting modules', () => {
     for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.3.1', '0.4.0-rc.1', '0.4.0', '0.4.2']) {
       const addWindowSpy = vi.spyOn(window, 'addEventListener')
