@@ -1,12 +1,16 @@
 import { spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -415,6 +419,71 @@ describe('stage discovery (watcher and reconciliation)', () => {
         .artifacts.find((item) => item.target === 'pending-before-close.png'),
     ).toBeUndefined()
     expect(afterCloseCount).toBe(1)
+  })
+
+  it('ends an in-flight Stage scan on close without reading the next file or publishing late', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-close-'))
+    tempDirs.push(root)
+    const workspaceRoot = join(root, 'ws')
+    const dir = join(root, 'board')
+    mkdirSync(workspaceRoot)
+    const inputs = ['one.png', 'two.png']
+    for (const name of inputs) writeFileSync(join(workspaceRoot, name), name)
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const visited: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs/promises', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFsPromises>()
+      return {
+        ...actual,
+        stat: async (...args: Parameters<typeof actual.stat>) => {
+          const path = String(args[0])
+          if (path.startsWith(dir) && path.endsWith('.png')) {
+            visited.push(path)
+            entered.resolve()
+            await resume.promise
+          }
+          return actual.stat(...args)
+        },
+      }
+    })
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const orch = new IsolatedOrchestrator({
+        dir,
+        swarmId: 'stage-close',
+        workspaceRoot,
+        adapter: createMockAdapter().adapter,
+      })
+      orchestrators.push(orch)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const publish = vi.spyOn(orch.board, 'upsertStageArtifact')
+      orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+      const adding = orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'artist',
+        workspace: 'share',
+        paths: inputs,
+        brief: 'Inspect the images',
+      })
+      await entered.promise
+      const path = orch.board.member('artist')!.workspace!.path
+      expect(readdirSync(path).sort()).toEqual(inputs)
+      expect(inputs.map((name) => join(path, name))).toContain(visited[0])
+      orch.close()
+      resume.resolve()
+      await expect(adding).resolves.toMatchObject({ ok: false })
+      await vi.runAllTimersAsync()
+      expect(visited).toHaveLength(1)
+      expect(publish).not.toHaveBeenCalled()
+      expect(orch.board.stageSnapshot()).toMatchObject({ stageVersion: 0, artifacts: [] })
+    } finally {
+      resume.resolve()
+      vi.useRealTimers()
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
   })
 
   it('keeps the first live file event when the asynchronous baseline also observes the write', async () => {
@@ -2085,5 +2154,481 @@ describe('stage discovery (watcher and reconciliation)', () => {
       vi.doUnmock('node:fs')
       vi.resetModules()
     }
+  })
+
+  async function runWithMockedStageWatch(
+    options: {
+      readonly ws: string
+      readonly dir: string
+      readonly swarmId: string
+      readonly debounceMs?: number
+      readonly manualWatch?: boolean
+      readonly onFirstExistsSync?: () => void
+      readonly readdirOverride?: (
+        actual: typeof nodeFsPromises.readdir,
+        ...args: Parameters<typeof nodeFsPromises.readdir>
+      ) => ReturnType<typeof nodeFsPromises.readdir>
+    },
+    run: (ctx: {
+      readonly orch: SwarmOrchestrator
+      readonly subscription: Promise<nodeFs.FSWatcher>
+    }) => Promise<void>,
+  ): Promise<void> {
+    const subscription = Promise.withResolvers<nodeFs.FSWatcher>()
+    let triggeredExists = false
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      return {
+        ...actual,
+        existsSync: (target: nodeFs.PathLike) => {
+          if (
+            options.onFirstExistsSync !== undefined &&
+            !triggeredExists &&
+            String(target) === options.ws
+          ) {
+            triggeredExists = true
+            options.onFirstExistsSync()
+          }
+          return actual.existsSync(target)
+        },
+        watch: (...args: Parameters<typeof actual.watch>) => {
+          const rawArgs: readonly unknown[] = args
+          if (options.manualWatch === true && String(rawArgs[0]) === options.ws) {
+            const fake = Object.assign(new EventEmitter(), {
+              close: () => undefined,
+              ref: () => fake,
+              unref: () => fake,
+            }) as unknown as nodeFs.FSWatcher
+            const listener = typeof rawArgs[1] === 'function' ? rawArgs[1] : rawArgs[2]
+            if (typeof listener === 'function') {
+              fake.on('change', listener as (...eventArgs: unknown[]) => void)
+            }
+            subscription.resolve(fake)
+            return fake
+          }
+          const watcher = actual.watch(...args)
+          if (String(rawArgs[0]) === options.ws) subscription.resolve(watcher)
+          return watcher
+        },
+      }
+    })
+    if (options.readdirOverride !== undefined) {
+      const override = options.readdirOverride
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const actual = await importOriginal<typeof nodeFsPromises>()
+        return {
+          ...actual,
+          readdir: (...args: Parameters<typeof actual.readdir>) =>
+            override(actual.readdir, ...args),
+        }
+      })
+    }
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const orch = new IsolatedOrchestrator({
+        dir: options.dir,
+        swarmId: options.swarmId,
+        workspaceRoot: options.ws,
+        adapter: createMockAdapter().adapter,
+        stageWatchDebounceMs: options.debounceMs ?? 30,
+      })
+      try {
+        await run({ orch, subscription: subscription.promise })
+      } finally {
+        orch.close()
+      }
+    } finally {
+      vi.doUnmock('node:fs')
+      if (options.readdirOverride !== undefined) vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
+  }
+
+  it('ignores unchanged pre-existing, future-mtime, same-ms, and ctime-only baseline events while staging real edits', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-baseline-guards-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(join(ws, 'archive'), { recursive: true })
+    const oldDate = new Date('2026-06-15T08:00:00.000Z')
+    const futureDate = new Date(Date.now() + 86_400_000)
+
+    const oldHtml = join(ws, 'archive/old.html')
+    const futureHtml = join(ws, 'archive/future.html')
+    const chmodHtml = join(ws, 'archive/chmod-only.html')
+    const sameMsHtml = join(ws, 'archive/same-ms.html')
+    writeFileSync(oldHtml, '<html>old</html>', 'utf8')
+    utimesSync(oldHtml, oldDate, oldDate)
+    writeFileSync(futureHtml, '<html>future</html>', 'utf8')
+    utimesSync(futureHtml, futureDate, futureDate)
+    writeFileSync(chmodHtml, '<html>chmod</html>', 'utf8')
+    utimesSync(chmodHtml, oldDate, oldDate)
+
+    await runWithMockedStageWatch(
+      {
+        ws,
+        dir: join(root, 'board'),
+        swarmId: 'stage-baseline-guards',
+        onFirstExistsSync: () => {
+          writeFileSync(sameMsHtml, '<html>same-ms-preexisting</html>', 'utf8')
+        },
+      },
+      async ({ orch, subscription }) => {
+        orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+        const watcher = await subscription
+        await sleep(120)
+
+        watcher.emit('change', 'change', 'archive/old.html')
+        watcher.emit('change', 'change', 'archive/future.html')
+        watcher.emit('change', 'change', 'archive/same-ms.html')
+        chmodSync(chmodHtml, 0o640)
+        watcher.emit('change', 'change', 'archive/chmod-only.html')
+        await sleep(120)
+
+        expect(orch.board.stageSnapshot().artifacts).toEqual([])
+
+        writeFileSync(oldHtml, '<html>edited-old</html>', 'utf8')
+        watcher.emit('change', 'change', 'archive/old.html')
+        await vi.waitFor(() => {
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'archive/old.html',
+          ])
+        })
+      },
+    )
+  })
+
+  it('stages baseline-window writes via startup catch-up or grace window and suppresses them after grace expires', async () => {
+    const catchupRoot = mkdtempSync(join(tmpdir(), 'dsh-stage-catchup-'))
+    tempDirs.push(catchupRoot)
+    const catchupWs = join(catchupRoot, 'ws')
+    mkdirSync(catchupWs, { recursive: true })
+    const catchupEntered = Promise.withResolvers<void>()
+    const catchupResume = Promise.withResolvers<void>()
+    let catchupCalls = 0
+
+    try {
+      await runWithMockedStageWatch(
+        {
+          ws: catchupWs,
+          dir: join(catchupRoot, 'board'),
+          swarmId: 'stage-catchup',
+          manualWatch: true,
+          readdirOverride: async (actual, ...args) => {
+            if (String(args[0]) === catchupWs) {
+              catchupCalls += 1
+              if (catchupCalls === 1) {
+                catchupEntered.resolve()
+                await catchupResume.promise
+              }
+            }
+            return actual(...args)
+          },
+        },
+        async ({ orch, subscription }) => {
+          orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+          await catchupEntered.promise
+          const watcher = await subscription
+          await sleep(5)
+          writeFileSync(join(catchupWs, 'catchup-live.html'), '<html>catchup</html>', 'utf8')
+          catchupResume.resolve()
+
+          await vi.waitFor(() => {
+            expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+              'catchup-live.html',
+            ])
+          })
+          watcher.emit('change', 'change', 'catchup-live.html')
+          await sleep(90)
+          expect(orch.board.stageSnapshot().artifacts[0]?.revision).toBe(1)
+        },
+      )
+    } finally {
+      catchupResume.resolve()
+    }
+
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-grace-window-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let wsReaddirCalls = 0
+
+    try {
+      await runWithMockedStageWatch(
+        {
+          ws,
+          dir: join(root, 'board'),
+          swarmId: 'stage-grace-window',
+          manualWatch: true,
+          readdirOverride: async (actual, ...args) => {
+            if (String(args[0]) === ws) {
+              wsReaddirCalls += 1
+              if (wsReaddirCalls === 1) {
+                entered.resolve()
+                await resume.promise
+                return actual(...args)
+              }
+              throw Object.assign(new Error('skip catchup'), { code: 'EBUSY' })
+            }
+            return actual(...args)
+          },
+        },
+        async ({ orch, subscription }) => {
+          orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+          await entered.promise
+          const watcher = await subscription
+          await sleep(5)
+          writeFileSync(join(ws, 'delayed-in-grace.html'), '<html>in-grace</html>', 'utf8')
+          writeFileSync(join(ws, 'late-after-grace.html'), '<html>after-grace</html>', 'utf8')
+          resume.resolve()
+          await sleep(140)
+
+          watcher.emit('change', 'change', 'delayed-in-grace.html')
+          await vi.waitFor(() => {
+            expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+              'delayed-in-grace.html',
+            ])
+          })
+          watcher.emit('change', 'change', 'delayed-in-grace.html')
+          await sleep(90)
+          expect(orch.board.stageSnapshot().artifacts[0]?.revision).toBe(1)
+
+          await sleep(2_100)
+          watcher.emit('change', 'change', 'late-after-grace.html')
+          await sleep(120)
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'delayed-in-grace.html',
+          ])
+        },
+      )
+    } finally {
+      resume.resolve()
+    }
+  })
+
+  it('suppresses pre-existing files after 10k baseline truncation via both file and directory events while staging preserved-mtime, coarse-clock, and queued baseline subdir writes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-truncation-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(join(ws, 'zz_archive'), { recursive: true })
+    const oldDate = new Date('2026-06-15T08:00:00.000Z')
+    for (let i = 0; i < 4; i += 1) {
+      const p = join(ws, `zz_archive/old-${String(i)}.html`)
+      writeFileSync(p, `<html>old-${String(i)}</html>`, 'utf8')
+      utimesSync(p, oldDate, oldDate)
+    }
+
+    const syntheticFillers = Array.from({ length: 10_005 }, (_, index) => ({
+      name: `00_filler_${String(index).padStart(5, '0')}.txt`,
+      isSymbolicLink: () => false,
+      isDirectory: () => false,
+      isFile: () => true,
+    }))
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    await sleep(35)
+
+    try {
+      await runWithMockedStageWatch(
+        {
+          ws,
+          dir: join(root, 'board'),
+          swarmId: 'stage-truncation',
+          readdirOverride: async (actual, ...args) => {
+            if (String(args[0]) === ws) {
+              entered.resolve()
+              await resume.promise
+              const entries = await actual(...args)
+              if (Array.isArray(entries)) {
+                return [...syntheticFillers, ...entries] as unknown as Awaited<
+                  ReturnType<typeof actual>
+                >
+              }
+              return entries
+            }
+            return actual(...args)
+          },
+        },
+        async ({ orch, subscription }) => {
+          orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+          await entered.promise
+          const watcher = await subscription
+
+          mkdirSync(join(ws, 'zz_live'), { recursive: true })
+          writeFileSync(join(ws, 'zz_live/created-during-base.html'), '<html>live</html>', 'utf8')
+          watcher.emit('change', 'rename', 'zz_live')
+          resume.resolve()
+
+          await vi.waitFor(
+            () => {
+              expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+                'zz_live/created-during-base.html',
+              ])
+            },
+            { timeout: 4000 },
+          )
+
+          watcher.emit('change', 'change', 'zz_archive/old-0.html')
+          await sleep(140)
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'zz_live/created-during-base.html',
+          ])
+
+          watcher.emit('change', 'change', 'zz_archive')
+          await sleep(180)
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'zz_live/created-during-base.html',
+          ])
+
+          const copied = join(ws, 'zz_archive/copied.html')
+          writeFileSync(copied, '<html>copied-old-mtime</html>', 'utf8')
+          utimesSync(copied, oldDate, oldDate)
+          watcher.emit('change', 'rename', 'zz_archive/copied.html')
+
+          const coarseNew = join(ws, 'zz_archive/coarse-new.html')
+          writeFileSync(coarseNew, '<html>coarse-clock</html>', 'utf8')
+          const coarseDate = new Date(Date.now() - 10)
+          utimesSync(coarseNew, coarseDate, coarseDate)
+          watcher.emit('change', 'rename', 'zz_archive/coarse-new.html')
+
+          await vi.waitFor(() => {
+            expect(
+              orch.board
+                .stageSnapshot()
+                .artifacts.map((item) => item.target)
+                .sort(),
+            ).toEqual([
+              'zz_archive/coarse-new.html',
+              'zz_archive/copied.html',
+              'zz_live/created-during-base.html',
+            ])
+          })
+        },
+      )
+    } finally {
+      resume.resolve()
+    }
+  })
+
+  it('treats non-ENOENT baseline readdir failures as fail-closed truncation for pre-existing files', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-readdir-fail-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    const archiveDir = join(ws, 'archive')
+    mkdirSync(archiveDir, { recursive: true })
+    const oldDate = new Date('2026-06-15T08:00:00.000Z')
+    const oldHtml = join(archiveDir, 'old.html')
+    writeFileSync(oldHtml, '<html>old</html>', 'utf8')
+    utimesSync(oldHtml, oldDate, oldDate)
+
+    let failedOnce = false
+    await sleep(35)
+    await runWithMockedStageWatch(
+      {
+        ws,
+        dir: join(root, 'board'),
+        swarmId: 'stage-readdir-fail',
+        readdirOverride: async (actual, ...args) => {
+          if (!failedOnce && String(args[0]) === archiveDir) {
+            failedOnce = true
+            throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+          }
+          return actual(...args)
+        },
+      },
+      async ({ orch, subscription }) => {
+        orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+        const watcher = await subscription
+        await sleep(160)
+
+        watcher.emit('change', 'change', 'archive')
+        await sleep(160)
+        expect(orch.board.stageSnapshot().artifacts).toEqual([])
+
+        writeFileSync(oldHtml, '<html>edited-after-busy</html>', 'utf8')
+        watcher.emit('change', 'change', 'archive/old.html')
+        await vi.waitFor(() => {
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'archive/old.html',
+          ])
+        })
+      },
+    )
+  })
+
+  it('scopes passive discovery by workspace across share, branch, verifier, and paused owners', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 60, initGit: true })
+    writeFileSync(join(ws, 'seed.txt'), 'seed', 'utf8')
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'verifier-1',
+      role: 'verifier',
+      brief: 'Verify outputs only',
+      workspace: 'inherit',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'iso',
+      brief: 'Render in isolated share',
+      workspace: 'share',
+      paths: ['seed.txt'],
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'br',
+      brief: 'Render in isolated branch',
+      workspace: 'branch',
+    })
+    await orch.settleAfterTurn('coordinator')
+    await sleep(180)
+
+    orch.onTurnStart('verifier-1')
+    expect(orch.board.member('coordinator')?.status).toBe('waiting')
+    expect(orch.board.member('iso')?.status).toBe('starting')
+    expect(orch.board.member('br')?.status).toBe('starting')
+
+    writeFileSync(join(ws, 'external-inherit-noise.html'), '<html>unrelated</html>', 'utf8')
+    await sleep(180)
+    expect(orch.board.stageSnapshot().artifacts).toEqual([])
+
+    const isoWs = orch.board.member('iso')!.workspace!.path
+    const brWs = orch.board.member('br')!.workspace!.path
+    orch.onTurnStart('iso')
+    orch.onTurnStart('br')
+    writeFileSync(join(isoWs, 'share-render.html'), '<html>iso-render</html>', 'utf8')
+    writeFileSync(join(brWs, 'branch-render.html'), '<html>br-render</html>', 'utf8')
+    await orch.executeTool('iso', 'swarm_wait', { since: orch.board.head })
+    await orch.executeTool('br', 'swarm_wait', { since: orch.board.head })
+    expect(orch.board.member('coordinator')?.status).toBe('waiting')
+    expect(orch.board.member('iso')?.status).toBe('waiting')
+    expect(orch.board.member('br')?.status).toBe('waiting')
+
+    await vi.waitFor(() => {
+      expect(
+        orch.board
+          .stageSnapshot()
+          .artifacts.map((item) => item.target)
+          .sort(),
+      ).toEqual(['branch-render.html', 'share-render.html'])
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'share-render.html'),
+    ).toMatchObject({ member: 'iso', workspaceMode: 'share', source: 'discovery' })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'branch-render.html'),
+    ).toMatchObject({ member: 'br', workspaceMode: 'branch', source: 'discovery' })
+
+    await orch.handleTurnError('iso', new Error('429 rate limit exceeded'))
+    expect(orch.board.member('iso')?.paused).toBe(true)
+    writeFileSync(join(isoWs, 'while-paused.html'), '<html>paused</html>', 'utf8')
+    await sleep(180)
+    expect(
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'while-paused.html'),
+    ).toBeUndefined()
   })
 })

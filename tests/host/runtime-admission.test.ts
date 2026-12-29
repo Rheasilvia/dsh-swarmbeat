@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE } from '@shared'
-import { DshAgentAdapter } from '@host/adapter'
+import { DshAgentAdapter, lookupDshRuntimeProvider } from '@host/adapter'
 import { Board } from '@host/board'
 import * as commandsPlugin from '@host/commands'
 import * as hostPlugin from '@host'
@@ -174,6 +174,52 @@ describe('host runtime admission, provider selection, and scoped lifecycle', () 
   afterEach(async () => {
     while (contexts.length > 0) await contexts.pop()?.fiber.dispose()
     while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
+  })
+
+  function packageAdmission(runtimeVersion?: string) {
+    const home = mkdtempSync(join(tmpdir(), 'swarmbeat-package-'))
+    dirs.push(home)
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, runtimeVersion })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const config = hostPlugin.Config({ enabled: false, dataDir: join(home, 'data') })
+    return { ctx, warn, apply: () => hostPlugin.apply(ctx, config) }
+  }
+
+  describe.each([
+    ['0.3.0-rc.5', '0.3'],
+    ['0.4.0-rc.1', '0.4'],
+  ] as const)('package evidence on DSH %s', (version, line) => {
+    const entry = { name: '@deepseek-ai/dsh-app-boot', scope: 'installation', version } as const
+
+    it('selects only the installation app-boot despite a profile override', async () => {
+      const { ctx, warn, apply } = packageAdmission()
+      provideInstallationAppBoot(ctx, [entry, { ...entry, scope: 'profile', version: '0.5.0' }])
+      await apply()
+      expect(lookupDshRuntimeProvider(ctx)?.line).toBe(line)
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('rejects duplicate installation app-boot entries with identical versions', async () => {
+      const { ctx, warn, apply } = packageAdmission()
+      provideInstallationAppBoot(ctx, [entry, entry])
+      await apply()
+      expect(ctx.get('agySwarmRuntime') === undefined).toBe(true)
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Multiple installation-scope @deepseek-ai/dsh-app-boot entries'),
+      )
+    })
+  })
+
+  it('rejects a non-array package inventory even with a supported profile version', async () => {
+    const { ctx, warn, apply } = packageAdmission('0.4.0-rc.1')
+    ctx.provide('pluginPackages', { resolution: { entries: {} } })
+    await apply()
+    expect(ctx.get('agySwarmRuntime') === undefined).toBe(true)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('pluginPackages.resolution.entries is malformed'),
+    )
   })
 
   it('admits DSH 0.3 via unique installation app-boot entry while ignoring profile overrides and method presence', async () => {

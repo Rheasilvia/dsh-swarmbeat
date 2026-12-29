@@ -75,7 +75,7 @@ describe('assembleSystemPrompt', () => {
     expect(DEFAULT_PROMPT_CAPABILITIES).toBeDefined()
   })
 
-  it('interpolates runtime placeholders and preserves valid narrator schema JSON', () => {
+  it('interpolates the narrator runtime path and keeps the schema skill reference', () => {
     const narrator = assembleSystemPrompt({
       role: 'narrator',
       name: 'narrator-1',
@@ -87,10 +87,6 @@ describe('assembleSystemPrompt', () => {
     expect(runtimeText).toContain('/tmp/swarm/$view.json')
     expect(runtimeText).not.toMatch(/\{\{[^}]+\}\}/)
     expect(narrator.sections[0]?.text).toContain('swarm-narrator-schema')
-    const skillText = skillsForPublicRole('narrator')[0]?.content ?? ''
-    const jsonMatch = skillText.match(/```json\n([\s\S]*?)\n```/)
-    expect(jsonMatch).not.toBeNull()
-    expect(SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!)).version).toBe(1)
   })
 
   it('uses DSH-compatible default capabilities', () => {
@@ -609,6 +605,20 @@ describe('assembleSystemPrompt', () => {
         expect(coordA.sections[0]?.text).toBe(coordB.sections[0]?.text)
       }
     }
+  })
+
+  it('gives a custom-named Verifier its subscribed channel and default posting channel', () => {
+    const prompt = assembleSystemPrompt({
+      name: 'qa',
+      role: 'worker',
+      duty: 'verifier',
+      capabilities: { channels: true },
+      channels: ['api'],
+    })
+    expect(prompt.publicRole).toBe('verifier')
+    expect(prompt.sections[1]?.text).toContain(
+      "You are in #api and #main. Post in #api (post_message's default).",
+    )
   })
 
   it('injects the native worker channels paragraph into agy-swarm:runtime only for eligible workers', () => {

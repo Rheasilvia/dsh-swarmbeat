@@ -19,11 +19,15 @@ import {
 } from '@shared'
 import { tryLstat, tryStat } from './action.ts'
 import {
+  completeBaselineScan,
+  consumeStaleWatchFlush,
+  hasActiveStageMember,
+  nowWallMs,
+} from './guards.ts'
+import {
   createWatchedWorkspaceEntry,
   directoryDepthOf,
   disposeWatchedEntry,
-  fingerprintsEqual,
-  hasActiveStageMember,
   isAllowedWatchTarget,
   isIgnoredWatchPath,
   MAX_WATCH_WALK_DEPTH,
@@ -78,13 +82,8 @@ export class StageWorkspaceWatcher {
   }
 
   #removeMissingTarget(entry: WatchedWorkspaceEntry, relPath: string): void {
-    if (
-      this.#opts.board.handleStageTargetMissing(
-        createStageArtifactDedupeKey(entry.workspaceId, relPath),
-      )
-    ) {
-      entry.explicit.delete(relPath)
-    }
+    const key = createStageArtifactDedupeKey(entry.workspaceId, relPath)
+    if (this.#opts.board.handleStageTargetMissing(key)) entry.explicit.delete(relPath)
   }
 
   #stopped(entry?: WatchedWorkspaceEntry): boolean {
@@ -172,6 +171,7 @@ export class StageWorkspaceWatcher {
         const fileStat = tryStat(inspected.path)
         if (fileStat === null || !fileStat.isFile()) continue
         entry.stats.set(artifact.target, toFingerprint(fileStat))
+        entry.seenDuringBase.delete(artifact.target)
         const pendingTimer = entry.timers.get(artifact.target)
         if (pendingTimer !== undefined) {
           clearTimeout(pendingTimer)
@@ -194,6 +194,7 @@ export class StageWorkspaceWatcher {
     if (existing !== undefined) return existing.baseP
 
     let entry!: WatchedWorkspaceEntry
+    const baseStartedAt = nowWallMs()
     const watcher = openWorkspaceFsWatcher(
       ws.path,
       (rawFilename) => this.#handleFsEvent(entry, rawFilename),
@@ -214,6 +215,7 @@ export class StageWorkspaceWatcher {
       path: resolve(ws.path),
       boardDir: this.#bDir,
       explicit: seedExplicitTargets(this.#opts.board, origin.workspaceId),
+      baseStartedAt,
       watcher,
     })
     this.#entries.set(origin.workspaceId, entry)
@@ -225,16 +227,17 @@ export class StageWorkspaceWatcher {
     if (this.#stopped(entry)) return
     entry.inFlight.add(entry.path)
     try {
-      await walkWorkspaceBaselineAsync(entry, entry.path, () => this.#stopped(entry))
+      entry.baseTruncated = await walkWorkspaceBaselineAsync(entry, entry.path, () =>
+        this.#stopped(entry),
+      )
     } catch (error: unknown) {
+      entry.baseTruncated = true
       this.#warn(`stage watcher baseline scan failed for ${entry.workspaceId}`, error)
     } finally {
       entry.inFlight.delete(entry.path)
     }
     if (this.#stopped(entry)) return
-    entry.baseDone = true
-    entry.rescans.clear()
-    this.#schedScan(entry, entry.path)
+    for (const dir of completeBaselineScan(entry)) this.#schedScan(entry, dir)
   }
 
   #handleFsEvent(entry: WatchedWorkspaceEntry, rawFilename: string | null): void {
@@ -279,6 +282,7 @@ export class StageWorkspaceWatcher {
       return
     }
     if (!isAllowedWatchTarget(normalizedRel, entry.explicit)) return
+    if (!entry.baseDone) entry.seenDuringBase.add(normalizedRel)
     this.#schedFile(entry, normalizedRel)
   }
 
@@ -364,10 +368,9 @@ export class StageWorkspaceWatcher {
       const fileStat = tryStat(inspected.path)
       if (fileStat === null || !fileStat.isFile()) return
       const nextFingerprint = toFingerprint(fileStat)
-      const previous = entry.stats.get(relPath)
-      if (previous && !previous.baselineOnly && fingerprintsEqual(previous, nextFingerprint)) return
+      if (consumeStaleWatchFlush(entry, relPath, fileStat, nextFingerprint, this.#ms)) return
       entry.stats.set(relPath, nextFingerprint)
-      if (!isExplicit && !hasActiveStageMember(this.#opts.board)) return
+      if (!isExplicit && !hasActiveStageMember(this.#opts.board, entry)) return
 
       const member = entry.memberName ?? resolveInheritMemberName(this.#opts.board)
       this.#inUpsert = true

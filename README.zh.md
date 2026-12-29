@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4">v0.3.4</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.5">v0.3.5</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,19 +16,20 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 ## 版本新特性
 
 <details open>
-<summary><strong>v0.3.4 · 定向交接与独立评审</strong></summary>
+<summary><strong>v0.3.5 · 舞台自动发现加固</strong></summary>
 
-- **把任务交给指定成员。** 看板按明确指定的收件人投递。进度说明中引用成员名字不会唤醒对方。
-- **只评审当前提交。** 独立评审任务为执行者和核验者预留席位。改派任一角色后，负责人需重新提交。
-- **减少 Monitor 空转。** 被动模式在本地判断停滞。主动模式先检查是否有工作受阻，同一事件不会反复触发检查。
+- **历史旧文件不再误入舞台。** 启动扫描、仅改元数据以及超过 10,000 条目的大工作区，不再将未改动文件上报为新产物。
+- **按工作区隔离被动发现。** 后台监听先核对当前工作区存在活跃成员，再归因舞台更新。
+- **中文区分自动发现预览。** 概览画廊回退到自动发现时，中文标签显示「自动发现预览卷」与「自动发现」，与显式交付区分。
 
-[查看 v0.3.4 版本记录](docs/releases.zh.md#v034)
+[查看 v0.3.5 版本记录](docs/releases.zh.md#v035)
 
 </details>
 
 <details>
 <summary><strong>v0.3.x 往期更新</strong></summary>
 
+- [v0.3.4](docs/releases.zh.md#v034) 新增显式收件人投递、私有工作区隔离、独立评审预留与低噪停滞监控。
 - [v0.3.3](docs/releases.zh.md#v033) 支持从 DSH 0.3 原地升级至 0.4，增加工作区检查，启动命令从 `/beat` 切换到 `/swarmit`。
 - [v0.3.2](docs/releases.zh.md#v032) 支持按根会话设置执行模型、按需加载技能，并改进键盘操作。
 
@@ -157,7 +158,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.4`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.5`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -181,19 +182,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.3.4.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.4/dsh-swarmbeat-0.3.4.tgz) 和 [dsh-swarmbeat-0.3.4.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.4/dsh-swarmbeat-0.3.4.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.3.5.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.5/dsh-swarmbeat-0.3.5.tgz) 和 [dsh-swarmbeat-0.3.5.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.5/dsh-swarmbeat-0.3.5.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.3.4.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.3.4.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.5.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.5.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.4.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.5.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -220,7 +221,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.4.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.5.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -303,7 +304,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。`/beat` 别名已从注册、执行、斜杠菜单与重开路径退役（请将脚本切换为 `/swarmit`；未注册的 `/beat` 文本会作为普通聊天发送）。已验证归属原根会话与消息板的历史 `/beat` 命令旁会显示非独占的**命令胶囊**，历史 `/agy-swarm` 展示路径保持保留；点击历史胶囊仅只读打开消息板，不会触发重开。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.4`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.5`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

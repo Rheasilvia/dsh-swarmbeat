@@ -183,7 +183,6 @@ describe.each(['0.3.0-rc.5', '0.4.0-rc.1'] as const)(
       await ctx.plugin(commandsPlugin)
 
       expect([...harness.commands.keys()]).toEqual(['swarmit'])
-      expect(harness.commands.get('beat')).toBeUndefined()
 
       const finishedBoardBefore = ctx.agySwarm.getBoard('persisted-root')
       expect(finishedBoardBefore?.finished).toBe(true)

@@ -404,6 +404,72 @@ describe('client batch Turn Index reads and legacy plugin:agy-swarm/state compat
     }
   })
 
+  function renderIndexedTurn(harness: ReturnType<typeof applyClientPlugin>, count: number) {
+    const slot = harness.registeredSlots.find(
+      ({ descriptor }) =>
+        descriptor.name === 'conversation.chat.node' && descriptor.key === 'turn-process',
+    )!
+    const turns = Array.from({ length: count }, (_, index) => ({
+      turn: index + 1,
+      openingSeq: index * 5 + 2,
+    }))
+    const chat = makeChatStore({ turns })
+    render(
+      createElement(slot.component, {
+        sessionId: 'history',
+        node: makeTurnNode(turns[0]!),
+        turnProcess: { hasContent: true, spec: {}, foldable: true, open: false, setOpen: vi.fn() },
+        useChat: (selector: (value: typeof chat) => unknown) => selector(chat),
+        t: createClientTranslator('en'),
+      }),
+    )
+  }
+
+  it('splits 201 eligible turn keys into disjoint batches of 200 and one', async () => {
+    const batches: string[][] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input, 'http://localhost')
+      if (url.pathname.endsWith('/turns')) batches.push(url.searchParams.get('turns')!.split(','))
+      return Response.json({ turns: {} })
+    })
+    const harness = applyClientPlugin()
+    try {
+      renderIndexedTurn(harness, 201)
+      await waitFor(() => expect(batches).toHaveLength(2))
+      expect(batches[0]).toEqual(
+        Array.from({ length: 200 }, (_, i) => `${String(i + 1)}:${String(i * 5 + 2)}`),
+      )
+      expect(batches[1]).toEqual(['201:1002'])
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('ignores a late response body from before a Turn Index reconnect', async () => {
+    const body = Promise.withResolvers<unknown>()
+    const original = Response.json({})
+    const parse = vi.spyOn(original, 'json').mockReturnValue(body.promise)
+    const current = Response.json({ turns: { '1:2': { finished: false, hasWorkers: true } } })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(original).mockResolvedValueOnce(current)
+    const harness = applyClientPlugin()
+    try {
+      renderIndexedTurn(harness, 1)
+      await waitFor(() => expect(parse).toHaveBeenCalledTimes(1))
+      act(() => harness.emitConnectionReset())
+      expect(await screen.findByRole('button', { name: 'Coordinated in 30s' })).toBeInTheDocument()
+      await act(async () => {
+        body.resolve({ turns: { '1:2': { finished: true, hasWorkers: false } } })
+        await body.promise
+      })
+      expect(screen.getByRole('button', { name: 'Coordinated in 30s' })).toHaveAttribute(
+        'data-mode',
+        'swarm-coordinated',
+      )
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
   it('suppresses inherited pre-seed turns from Turn Index lookups and recovers cleanly from malformed JSON on reconnect', async () => {
     const turnCalls: string[] = []
     let corruptMode = true

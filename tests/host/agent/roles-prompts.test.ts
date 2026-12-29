@@ -52,7 +52,63 @@ const CONTEXT_LIMITS = {
   },
 } as const
 
+function roleContext(
+  identity: (typeof PUBLIC_IDENTITIES)[number],
+  variant: (typeof SWARM_PROMPT_VARIANTS)[number],
+) {
+  const context = {
+    ...identity,
+    variant,
+    workspace: { kind: 'inherit' as const, path: '/tmp/ws' },
+    ...(identity.publicRole === 'narrator' ? { overviewFile: '/tmp/ws-a/view.json' } : {}),
+  }
+  const eager = assembleSystemPrompt(context)
+  const fallback = assembleSystemPrompt({ ...context, capabilities: { skills: false } })
+  const toolsMap = buildSwarmToolsForMember(NOOP_EXEC, identity.name, {
+    role: identity.role,
+    ...('duty' in identity ? { duty: identity.duty } : {}),
+    channels: true,
+  })
+  const definitions = Object.entries(toolsMap)
+    .filter(
+      ([k, t]) => t !== undefined && !(identity.publicRole === 'narrator' && k === 'post_message'),
+    )
+    .map(([, t]) => ({
+      name: t!.name,
+      description: t!.description,
+      parameters: t!.parameters,
+    }))
+  const toolsText = JSON.stringify(definitions)
+  return { eager, fallback, definitions, toolsText }
+}
+
 describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
+  it.each(
+    PUBLIC_IDENTITIES.flatMap((identity) =>
+      SWARM_PROMPT_VARIANTS.map((variant) => ({ identity, variant, role: identity.publicRole })),
+    ),
+  )('keeps the $role $variant context within budget', ({ identity, variant }) => {
+    const { eager, fallback, definitions, toolsText } = roleContext(identity, variant)
+    const key = `${identity.publicRole}:${variant}`
+    const limits = CONTEXT_LIMITS[identity.publicRole]
+    const [protocolCeiling, systemCeiling, fallbackCeiling] = limits[variant]
+    expect(eager.sections[0]?.text.length, key + ' static').toBeLessThanOrEqual(protocolCeiling)
+    expect(eager.fullText.length, key + ' system').toBeLessThanOrEqual(systemCeiling)
+    expect(fallback.fullText.length, key + ' without skill lookup').toBeLessThanOrEqual(
+      fallbackCeiling,
+    )
+    const wrapped = JSON.stringify(
+      definitions.map((tool) => ({ type: 'function', function: tool })),
+    )
+    const catalog = skillsForPublicRole(identity.publicRole)
+      .map((s) => `- \`${s.name}\`: ${s.description}`)
+      .join('\n')
+    expect(wrapped.length + catalog.length, key + ' tools with catalog').toBeLessThanOrEqual(
+      limits.withCatalog,
+    )
+    expect(toolsText.length, key + ' schemas').toBeLessThanOrEqual(limits.tools)
+  })
+
   it('assembles all 15 public-identity x variant combinations with stable prefix and role isolation', () => {
     for (const identity of PUBLIC_IDENTITIES) {
       for (const variant of SWARM_PROMPT_VARIANTS) {
@@ -82,57 +138,17 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
         expect(first.fullText, `${key} unresolved placeholder`).not.toMatch(/\{\{[^}]+\}\}/)
 
         const protocol = first.sections[0]?.text
-        const context = {
-          ...identity,
-          variant,
-          workspace: { kind: 'inherit' as const, path: '/tmp/ws' },
-          ...(identity.publicRole === 'narrator' ? { overviewFile: '/tmp/ws-a/view.json' } : {}),
-        }
-        const eager = assembleSystemPrompt(context)
-        const fallback = assembleSystemPrompt({ ...context, capabilities: { skills: false } })
-        const limits = CONTEXT_LIMITS[identity.publicRole]
-        const [protocolCeiling, systemCeiling, fallbackCeiling] = limits[variant]
-        expect(eager.sections[0]?.text.length, key + ' static').toBeLessThanOrEqual(protocolCeiling)
+        const { eager, fallback, toolsText } = roleContext(identity, variant)
         for (const prompt of [eager, first, second]) {
           expect(prompt.fullText, key).not.toMatch(
             /\b(?:swarm(?:_\w+)?|read_board|post_message|stage_artifact|skill)\s*\{/i,
           )
         }
-        expect(eager.fullText.length, key + ' system').toBeLessThanOrEqual(systemCeiling)
-        expect(fallback.fullText.length, key + ' without skill lookup').toBeLessThanOrEqual(
-          fallbackCeiling,
-        )
         for (const prompt of [first, second, fallback]) {
           expect(prompt.fullText, key).not.toMatch(
             /\b(?:to|paths)\s*:\s*\[|group:dev|requires `to`/,
           )
         }
-        const toolsMap = buildSwarmToolsForMember(NOOP_EXEC, identity.name, {
-          role: identity.role,
-          ...('duty' in identity ? { duty: identity.duty } : {}),
-          channels: true,
-        })
-        const definitions = Object.entries(toolsMap)
-          .filter(
-            ([k, t]) =>
-              t !== undefined && !(identity.publicRole === 'narrator' && k === 'post_message'),
-          )
-          .map(([, t]) => ({
-            name: t!.name,
-            description: t!.description,
-            parameters: t!.parameters,
-          }))
-        const toolsText = JSON.stringify(definitions)
-        const wrapped = JSON.stringify(
-          definitions.map((tool) => ({ type: 'function', function: tool })),
-        )
-        const catalog = skillsForPublicRole(identity.publicRole)
-          .map((s) => `- \`${s.name}\`: ${s.description}`)
-          .join('\n')
-        expect(wrapped.length + catalog.length, key + ' tools with catalog').toBeLessThanOrEqual(
-          limits.withCatalog,
-        )
-        expect(toolsText.length, key + ' schemas').toBeLessThanOrEqual(limits.tools)
         const surface = `${protocol}\n${toolsText}`
         if (identity.publicRole === 'worker') {
           expect(protocol, key).toMatch(/downstream callers.*maintenance costs/i)

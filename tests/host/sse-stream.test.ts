@@ -132,6 +132,17 @@ describe('host SSE stream', () => {
     }
   })
 
+  it('rejects a snapshot POST before looking up a board and advertises GET and HEAD', async () => {
+    const harness = await createSseTestHarness()
+    cleanups.push(() => harness.dispose())
+    const route = harness.routes.get('/api/agy-swarm/snapshot')!
+    const response = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=missing', { method: 'POST' }),
+    )
+    expect(response.status).toBe(405)
+    expect(response.headers.get('Allow')).toBe('GET, HEAD')
+  })
+
   it('sends anti-buffering headers on GET/HEAD, rejects POST, and shares one unref keepalive timer', async () => {
     vi.useFakeTimers()
     const unrefSpy = vi.fn()
@@ -482,6 +493,66 @@ describe('host SSE stream', () => {
     expect(overBytes).not.toContain('event: message')
     expect(overBytes).toContain('event: stage')
   })
+
+  it.each([
+    { bytes: 1_048_576, replayed: 44 },
+    { bytes: 1_048_577, replayed: 0 },
+  ])(
+    'replays $replayed messages for $bytes UTF-8 bytes of SSE frames',
+    async ({ bytes, replayed }) => {
+      const harness = await createSseTestHarness()
+      cleanups.push(() => harness.dispose())
+      const board = createTempBoard(dirs, 'utf8-replay')
+      cleanups.push(() => board.close())
+      harness.registerLiveBoard(board)
+      const append = (text: string) => board.append({ agent: 'alpha', to: [], text })
+      const frameBytes = () =>
+        board
+          .posts()
+          .map((post) => {
+            const data = JSON.stringify(board.decorateMessage(post))
+            return Buffer.byteLength(`event: message\nid: ${String(post.seq)}\ndata: ${data}\n\n`)
+          })
+          .reduce((sum, n) => sum + n, 0)
+      const text = '蜂'.repeat(8_000)
+      for (let i = 0; i < 43; i += 1) await append(text)
+      const last = board.posts().at(-1)!
+      const overhead = Buffer.byteLength(
+        `event: message\nid: 44\ndata: ${JSON.stringify({ ...board.decorateMessage(last), seq: 44, text: '' })}\n\n`,
+      )
+      await append('x'.repeat(bytes - frameBytes() - overhead))
+      expect(frameBytes()).toBe(bytes)
+      board.upsertStageArtifact({
+        member: 'alpha',
+        workspaceMode: 'inherit',
+        dedupeKey: 'inherit:file.png',
+        target: 'file.png',
+        kind: 'image',
+      })
+      const route = harness.routes.get('/api/agy-swarm/events')!
+      const response = await route.fetch(
+        new Request('http://localhost/api/agy-swarm/events?swarmId=utf8-replay', {
+          headers: { 'Last-Event-ID': '0' },
+        }),
+      )
+      const reader = response.body!.getReader()
+      try {
+        const decoder = new TextDecoder()
+        const read = async () => decoder.decode((await reader.read()).value)
+        expect(await read()).toContain('event: snapshot')
+        let actualBytes = 0
+        for (let seq = 1; seq <= replayed; seq += 1) {
+          const frame = await read()
+          expect(frame.startsWith(`event: message\nid: ${String(seq)}\n`)).toBe(true)
+          actualBytes += Buffer.byteLength(frame)
+        }
+        expect((await read()).startsWith('event: stage\n')).toBe(true)
+        expect(actualBytes).toBe(replayed === 0 ? 0 : bytes)
+      } finally {
+        await reader.cancel()
+      }
+    },
+  )
 
   it('bounds memory under backpressure without closing: drops heartbeats, coalesces snapshot/stage, and collapses >200 lagged messages per swarm', async () => {
     vi.useFakeTimers()

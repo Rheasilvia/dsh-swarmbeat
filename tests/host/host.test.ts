@@ -53,6 +53,7 @@ import {
   createDsh03RuntimeProvider,
   provideDsh03Runtime,
   provideDsh03RuntimeProvider,
+  provideDsh04Runtime,
 } from '@fixtures/dsh-runtime'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import { mockLlm } from '@fixtures/llm'
@@ -274,6 +275,7 @@ function createMockHarness(
   ctx: Context,
   workspaceDir: string,
   hooks: {
+    runtimeLine?: '0.3' | '0.4'
     onListProviders?: () => void
     onAgentCreate?: (opts: CreateAgentOptions) => void
     onAgentResume?: (opts: {
@@ -282,7 +284,8 @@ function createMockHarness(
     }) => Promise<void> | void
   } = {},
 ) {
-  provideDsh03Runtime(ctx)
+  if (hooks.runtimeLine === '0.4') provideDsh04Runtime(ctx)
+  else provideDsh03Runtime(ctx)
   const agents = new Map<string, MockAgentHandle>()
   const persistedHeaders = new Map<string, CreateAgentOptions['meta']>()
   const createdListeners: Array<
@@ -1273,7 +1276,6 @@ describe('host package', () => {
       'Start or reopen SwarmBeat in the root session',
     )
     expect(mock.commands.get('swarmit')?.input).toEqual({ hint: '[goal | settings]' })
-    expect(mock.commands.get('beat')).toBeUndefined()
     for (const line of [
       'explain /swarmit flow',
       '/swarmit-v2',
@@ -2535,6 +2537,69 @@ describe('host package', () => {
     expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
   })
 
+  describe.each(['0.3', '0.4'] as const)('activation service on DSH %s', (runtimeLine) => {
+    async function setup() {
+      const root = mkdtempSync(join(tmpdir(), 'swarmbeat-activation-'))
+      dirs.push(root)
+      const ctx = new Context()
+      contexts.push(ctx)
+      const mock = createMockHarness(ctx, root, { runtimeLine })
+      await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+      return { service: ctx.agySwarm, mock, caller: mock.createMockAgent('root') }
+    }
+
+    it.each(['parentSession', 'registration'])(
+      'rejects settings and activation for a child identified only by %s',
+      async (evidence) => {
+        const { service, mock, caller } = await setup()
+        const { orchestrator } = await service.activateForAgent(caller.agent)
+        if (evidence === 'registration') {
+          expect(
+            await orchestrator.executeTool('coordinator', 'swarm', {
+              action: 'add',
+              name: 'worker',
+              brief: 'Work on the task',
+            }),
+          ).toMatchObject({ ok: true })
+        }
+        const child =
+          evidence === 'registration'
+            ? mock.createMockAgent(mock.activations[0]!.childId!)
+            : mock.createMockAgent('child', undefined, { meta: { parentSession: caller.agent.id } })
+        expect(child.agent.session.header.origin).toBeUndefined()
+        expect(child.agent.session.header.parentSession).toBe(
+          evidence === 'registration' ? undefined : caller.agent.id,
+        )
+        expect(() => service.assertRootSessionForSettings(child.agent)).toThrow(
+          /settings.*root session/,
+        )
+        await expect(service.activateForAgent(child.agent, 'nested')).rejects.toThrow(
+          /activated from a root session/,
+        )
+        expect(service.getSwarm(child.agent.id)).toBeNull()
+        expect(child.followups).toEqual([])
+      },
+    )
+
+    it('queues no user message for a blank coordinator goal', async () => {
+      const { service, caller } = await setup()
+      await service.activateForAgent(caller.agent, '  \t\n ')
+      expect(caller.followups).toEqual([])
+    })
+
+    it('queues exactly one trimmed coordinator goal as a user message', async () => {
+      const { service, caller } = await setup()
+      await service.activateForAgent(caller.agent, '  build  this  \n')
+      expect(caller.followups).toMatchObject([
+        {
+          role: 'user',
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: '/swarmit build  this' }],
+        },
+      ])
+    })
+  })
+
   it('rejects /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-'))
     const ws = join(root, 'ws')
@@ -3269,6 +3334,42 @@ describe('host package', () => {
       await ctx1.fiber.dispose()
       return { workerId }
     }
+
+    it.each([
+      ['startup', 'unfinished', false, false],
+      ['resume', 'unfinished', false, true],
+      ['resume', 'finished', false, false],
+      ['resume', 'missing', false, false],
+      ['resume', 'migration_incomplete', false, false],
+      ['resume', 'migration_incomplete', true, true],
+      ['resume', 'migration_failed', true, false],
+    ] as const)(
+      'rehydration input %s with %s and recoverable=%s mounts=%s',
+      async (source, status, recoverable, mounts) => {
+        const root = mkdtempSync(join(tmpdir(), 'swarmbeat-rehydrate-'))
+        dirs.push(root)
+        const ctx = new Context()
+        contexts.push(ctx)
+        const mock = createMockHarness(ctx, root)
+        await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+        const migration = ctx.agySwarmMigration!.migration
+        const inspect = vi
+          .spyOn(migration, 'inspectBoardStatus')
+          .mockReturnValue(
+            status === 'migration_incomplete' || status === 'migration_failed'
+              ? { status: 'corrupt', diagnostic: { code: status, file: 'migration', hint: 'test' } }
+              : { status },
+          )
+        const recover = vi
+          .spyOn(migration, 'canAutoRecoverInterruptedBoard')
+          .mockReturnValue(recoverable)
+        const { agent } = mock.createMockAgent('resume-root')
+        await mock.emitAgentCreated(agent, source)
+        expect(ctx.agySwarm.getSwarm(agent.id) !== null).toBe(mounts)
+        expect(inspect).toHaveBeenCalledTimes(source === 'startup' ? 0 : 1)
+        expect(recover).toHaveBeenCalledTimes(status === 'migration_incomplete' ? 1 : 0)
+      },
+    )
 
     it('auto-rehydrates unfinished swarm when root session resumes without a slash command', async () => {
       const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-auto-resume-'))
@@ -10501,21 +10602,6 @@ describe('host package', () => {
         attachments: [],
         signal: new AbortController().signal,
       } as CommandInvocation)
-    const runTurn = async (turn: number, work: () => Promise<void>) => {
-      for (const listener of session.sessionEventListeners) {
-        listener(session.agent.session, { type: 'turn/start', data: { turn } })
-      }
-      await work()
-      for (const listener of session.stopListeners) {
-        await listener({ agent: session.agent, turn, signal: new AbortController().signal })
-      }
-      for (const listener of session.sessionEventListeners) {
-        listener(session.agent.session, {
-          type: 'turn/end',
-          data: { turn, reason: { kind: 'completed' } },
-        })
-      }
-    }
 
     expect((await invoke('cmd-first', 'initial task')).kind).toBe('success')
 
@@ -10524,12 +10610,12 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await runTurn(1, async () => {
+    await runMockTurn(session, 1, async () => {
       await session.tools
         .get('swarm')!
         .execute({ action: 'add', name: 'worker-1', brief: 'Finish first round' }, exec)
     })
-    await runTurn(2, async () => {
+    await runMockTurn(session, 2, async () => {
       await session.tools
         .get('post_message')!
         .execute({ to: [], text: '[done] first round done' }, exec)

@@ -545,6 +545,34 @@ it('tells both participants how to handle a request for a verifier to write file
   expect(board.posts().at(-1)?.text).toBe('@numbers-check ' + brief)
 })
 
+it('expires a previous review grant when the same reviewer returns to an open task', async () => {
+  const { board, assign, get } = await market()
+  await assign()
+  board.transitionMember('inspector', { type: 'stop', waitSince: board.head })
+  const request = {
+    agent: 'builder',
+    to: ['@inspector'],
+    text: 'Review',
+    task_id: 'qa',
+    deferBroadcast: true,
+  }
+  const initial = get().assignment_version
+  const first = await board.append(request)
+  const reviewer = board.member('inspector')
+  expect(board.concerns(reviewer, first.message)).toBe(true)
+  const reassign = (reviewer_id: string | null) =>
+    board.tasks.updateTask('coordinator', { task_id: 'qa', reviewer_id }, 'task_reviewer_assigned')
+  reassign(null)
+  const current = reassign('inspector')
+  expect(current.assignment_version).toBeGreaterThan(initial)
+  expect(board.concerns(reviewer, first.message)).toBe(false)
+  const replacement = await board.append(request)
+  expect(board.rawPostBySeq(replacement.seq)?.route?.targets).toEqual([
+    { member: 'inspector', authority: 'review', assignment_version: current.assignment_version },
+  ])
+  expect(board.concerns(reviewer, replacement.message)).toBe(true)
+})
+
 it('only delegates recovery to the current owner and reviewer on an open assignment', async () => {
   const { board, swarm, assign, get, decide, submit, publish } = await market()
   await assign()

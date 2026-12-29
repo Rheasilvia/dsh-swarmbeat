@@ -6,6 +6,15 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.5
+
+[GitHub Release `v0.3.5`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.5) · [#28](https://github.com/Rheasilvia/dsh-swarmbeat/issues/28)
+
+- **Keep existing files out of Stage while catching startup writes.** Stage records the start time before opening `fs.watch`. A follow-up scan and a short grace period let Stage pick up files written during startup even if the initial scan saw them first. Stale notifications expire after the grace period.
+- **Handle incomplete scans and metadata changes.** If the initial scan reaches the 10,000-entry limit or a directory read fails with an error other than `ENOENT`, Stage rechecks queued subdirectories and uses timestamps to identify older files. For files it already tracks, the fingerprint includes the file ID (`ino`), size and modification time (`mtimeMs`). A change to `ctimeMs` alone leaves that fingerprint unchanged.
+- **Scope passive discovery to active members in the same workspace.** Stage watchers check that an active member belongs to the watched workspace root before attributing passive file events, keeping edits in unrelated roots or idle shared directories off the Stage.
+- **Clarify Chinese Overview Reel fallback labels.** When no explicit Stage delivery exists yet, Chinese UI labels display `自动发现预览卷` and `自动发现` instead of reusing the explicit delivery label (`交付预览卷`).
+
 ## v0.3.4
 
 [GitHub Release `v0.3.4`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.4)

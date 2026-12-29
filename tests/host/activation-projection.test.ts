@@ -282,22 +282,6 @@ describe('pure command-event Session Projection and legacy writer removal', () =
     ).toBe(1)
 
     expect(
-      foldEvents(activation!, rootHeader, [
-        makeCommandRun(0, 'cmd-1', 'swarmit', 'first'),
-        makeCommandDone(1, 'cmd-1', 'success'),
-        makeCommandDone(2, 'cmd-1', 'success'),
-        makeCommandRun(3, 'cmd-1', 'swarmit', 'reused id'),
-        makeCommandDone(4, 'cmd-1', 'success'),
-        makeCommandRun(5, 'cmd-dup-open', 'swarmit', 'a'),
-        makeCommandRun(6, 'cmd-dup-open', 'swarmit', 'b'),
-        makeCommandDone(7, 'cmd-dup-open', 'success'),
-        makeCommandDone(8, 'cmd-out-of-order', 'success'),
-        makeCommandRun(9, 'cmd-out-of-order', 'swarmit', 'late'),
-        makeCommandDone(10, 'cmd-out-of-order', 'success'),
-      ]).view,
-    ).toBe(1)
-
-    expect(
       foldEvents(
         activation!,
         rootHeader,
@@ -358,6 +342,45 @@ describe('pure command-event Session Projection and legacy writer removal', () =
     ).toBeNull()
 
     expect(ctx.agySwarm.getSwarm('root-1')).toBeNull()
+  })
+
+  it('preserves the first successful activation across duplicate and out-of-order command IDs', async () => {
+    const ws = makeTempDir('swarmbeat-projection-ids-')
+    const { projections, rootAgent } = await mountProjectionHost(ws, join(ws, 'data'))
+    const activation = projections.get('agySwarmActivation')!
+
+    expect(
+      foldEvents(activation, rootAgent.session.header, [
+        makeCommandRun(0, 'cmd-1', 'swarmit', 'first'),
+        makeCommandDone(1, 'cmd-1', 'success'),
+        makeCommandDone(2, 'cmd-1', 'success'),
+        makeCommandRun(3, 'cmd-1', 'swarmit', 'reused id'),
+        makeCommandDone(4, 'cmd-1', 'success'),
+        makeCommandRun(5, 'cmd-dup-open', 'swarmit', 'a'),
+        makeCommandRun(6, 'cmd-dup-open', 'swarmit', 'b'),
+        makeCommandDone(7, 'cmd-dup-open', 'success'),
+        makeCommandDone(8, 'cmd-out-of-order', 'success'),
+        makeCommandRun(9, 'cmd-out-of-order', 'swarmit', 'late'),
+        makeCommandDone(10, 'cmd-out-of-order', 'success'),
+      ]).view,
+    ).toBe(1)
+  })
+
+  it('clears completed and pending commands at an inherited end-seed with no initial offset', async () => {
+    const ws = makeTempDir('swarmbeat-projection-seed-')
+    const { projections, rootAgent } = await mountProjectionHost(ws, join(ws, 'data'))
+    const activation = projections.get('agySwarmActivation')!
+    const header = rootAgent.session.header
+    const events = [
+      makeCommandRun(0, 'complete', 'swarmit'),
+      makeCommandDone(1, 'complete', 'success'),
+      makeCommandRun(2, 'pending', 'swarmit'),
+    ]
+    expect(foldEvents(activation, header, events, 0).view).toBe(1)
+    events.push(makeEndSeed(3, true))
+    expect(foldEvents(activation, header, events, 0).view).toBeNull()
+    events.push(makeCommandDone(4, 'pending', 'success'))
+    expect(foldEvents(activation, header, events, 0).view).toBeNull()
   })
 
   it('keeps legacy agySwarm projection read-only while never writing plugin:agy-swarm/state on live swarm transitions', async () => {

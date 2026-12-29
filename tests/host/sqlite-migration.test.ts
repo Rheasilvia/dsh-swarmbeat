@@ -18,6 +18,7 @@ import {
   createSessionExecutorRepository,
   createStorageMigration,
   EXECUTOR_SQLITE_SCHEMA,
+  inspectSqliteComponentVersion,
   isSqliteStorageError,
   SQLITE_MIGRATION_DIR,
   SQLITE_MIGRATION_LATEST_BACKUP_REL,
@@ -75,7 +76,37 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
     }
   })
 
-  it('captures a verified WAL-inclusive snapshot before schema migration, preserves unrelated components, serializes concurrent runs, and rotates backups only on next success', async () => {
+  it('accepts only the first save at revision zero and reopens with its root settings and home default', async () => {
+    const { home, profileDir } = makeHome()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('profileContext', { home, dir: profileDir })
+    const key = '["root",1000]'
+    const winner = { provider: 'a', model: 'first', effort: 'high' }
+    const rawValue = JSON.stringify(winner)
+    const io = createHostIo(ctx)
+    try {
+      const repo = createSessionExecutorRepository(io)
+      const first = await repo.readRoot(key)
+      const second = await repo.readRoot(key)
+      expect([first.rev, second.rev]).toEqual([0, 0])
+      expect(await repo.saveRootCas({ key, rev: first.rev, rawValue })).toBe(true)
+      const stale = JSON.stringify({ ...winner, model: 'second' })
+      expect(await repo.saveRootCas({ key, rev: second.rev, rawValue: stale })).toBe(false)
+    } finally {
+      await io.dispose()
+    }
+    const reopened = createHostIo(ctx)
+    try {
+      const repo = createSessionExecutorRepository(reopened)
+      expect(await repo.readRoot(key)).toEqual({ ...winner, rev: 1 })
+      expect(await repo.readHomeDefault()).toBe(rawValue)
+    } finally {
+      await reopened.dispose()
+    }
+  })
+
+  function seedWalExecutor() {
     const { home, profileDir } = makeHome('swarmbeat-sql-wal-')
     const swarmbeatDir = join(home, 'swarmbeat')
     mkdirSync(swarmbeatDir, { recursive: true })
@@ -97,14 +128,6 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
       .prepare('INSERT INTO executor_root_preferences VALUES(?, 2, ?)')
       .run('["root-wal",1]', rawVal)
     seed.prepare("INSERT INTO executor_home_defaults VALUES('default', ?)").run(rawVal)
-
-    expect(existsSync(`${dbPath}-wal`)).toBe(true)
-    const rawMainCopy = join(home, 'raw-main-copy.sqlite')
-    copyFileSync(dbPath, rawMainCopy)
-    const rawCheck = new DatabaseSync(rawMainCopy, { readOnly: true })
-    const rawTables = rawCheck.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
-    rawCheck.close()
-    expect(rawTables).toHaveLength(0)
 
     const ctx = new Context()
     contexts.push(ctx)
@@ -130,49 +153,108 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
       ],
     }
 
-    try {
-      const [r1, r2] = await Promise.all([
-        io.ensureSqliteComponent(executorV2, 'write'),
-        io.ensureSqliteComponent(executorV2, 'write'),
-      ])
-      expect(stepCalls).toBe(1)
-      expect([r1.status, r2.status].sort()).toEqual(['migrated', 'ready'])
+    const executorV3: SqliteComponentSchema = {
+      ...executorV2,
+      targetVersion: 3,
+      steps: [
+        ...(executorV2.steps ?? []),
+        {
+          fromVersion: 2,
+          toVersion: 3,
+          migrate: (db) => {
+            db.prepare('INSERT INTO executor_audit VALUES(?, ?)').run('v2-to-v3', 2)
+          },
+        },
+      ],
+    }
 
-      const ptrPath = join(swarmbeatDir, SQLITE_MIGRATION_LATEST_BACKUP_REL)
-      expect(existsSync(ptrPath)).toBe(true)
-      const ptr1 = JSON.parse(readFileSync(ptrPath, 'utf8')) as {
+    const ptrPath = join(swarmbeatDir, SQLITE_MIGRATION_LATEST_BACKUP_REL)
+    const pointer = () =>
+      JSON.parse(readFileSync(ptrPath, 'utf8')) as {
         migrationId: string
         backupPath: string
       }
-      const backupFile = join(
-        swarmbeatDir,
-        SQLITE_MIGRATION_DIR,
-        ptr1.backupPath,
-        'swarmbeat.sqlite',
-      )
-      const verifyBackup = new DatabaseSync(backupFile, { readOnly: true })
-      expect(verifyBackup.prepare('PRAGMA integrity_check').get()).toEqual({
-        integrity_check: 'ok',
-      })
-      expect(
-        verifyBackup
-          .prepare('SELECT value FROM executor_root_preferences WHERE id=?')
-          .get('["root-wal",1]'),
-      ).toEqual({ value: rawVal })
-      expect(
-        verifyBackup
-          .prepare("SELECT version FROM swarmbeat_schema WHERE component='executor'")
-          .get(),
-      ).toEqual({ version: 1 })
-      verifyBackup.close()
+    const backup = () =>
+      join(swarmbeatDir, SQLITE_MIGRATION_DIR, pointer().backupPath, 'swarmbeat.sqlite')
+    return {
+      ctx,
+      home,
+      swarmbeatDir,
+      dbPath,
+      seed,
+      io,
+      rawVal,
+      executorV2,
+      executorV3,
+      ptrPath,
+      pointer,
+      backup,
+      stepCalls: () => stepCalls,
+    }
+  }
 
-      await io.ensureSqliteComponent(executorV2, 'read')
-      expect(JSON.parse(readFileSync(ptrPath, 'utf8'))).toEqual(ptr1)
+  it('captures a verified WAL-inclusive snapshot of the executor and unrelated components', async () => {
+    const { home, dbPath, seed, io, rawVal, executorV2, backup } = seedWalExecutor()
+    try {
+      expect(existsSync(`${dbPath}-wal`)).toBe(true)
+      const rawMainCopy = join(home, 'raw-main-copy.sqlite')
+      copyFileSync(dbPath, rawMainCopy)
+      const rawCheck = new DatabaseSync(rawMainCopy, { readOnly: true })
+      const rawTables = rawCheck.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
+      rawCheck.close()
+      expect(rawTables).toHaveLength(0)
+
+      await io.ensureSqliteComponent(executorV2, 'write')
+      const backupFile = backup()
+      const verifyBackup = new DatabaseSync(backupFile, { readOnly: true })
+      try {
+        expect(verifyBackup.prepare('PRAGMA integrity_check').get()).toEqual({
+          integrity_check: 'ok',
+        })
+        expect(
+          verifyBackup
+            .prepare('SELECT value FROM executor_root_preferences WHERE id=?')
+            .get('["root-wal",1]'),
+        ).toEqual({ value: rawVal })
+        expect(
+          verifyBackup
+            .prepare("SELECT version FROM swarmbeat_schema WHERE component='executor'")
+            .get(),
+        ).toEqual({ version: 1 })
+        expect(
+          verifyBackup.prepare("SELECT body FROM unrelated_notes WHERE id='n1'").get(),
+        ).toEqual({
+          body: 'keep-me',
+        })
+      } finally {
+        verifyBackup.close()
+      }
 
       const noteRow = await io.readSqlite((db) =>
         db.prepare("SELECT body FROM unrelated_notes WHERE id='n1'").get(),
       )
       expect(noteRow).toEqual({ body: 'keep-me' })
+    } finally {
+      seed.close()
+      await io.dispose()
+    }
+  })
+
+  it('serializes concurrent migrations and rotates backups only on the next success', async () => {
+    const { seed, io, executorV2, executorV3, stepCalls, swarmbeatDir, ptrPath, pointer } =
+      seedWalExecutor()
+    try {
+      const [r1, r2] = await Promise.all([
+        io.ensureSqliteComponent(executorV2, 'write'),
+        io.ensureSqliteComponent(executorV2, 'write'),
+      ])
+      expect(stepCalls()).toBe(1)
+      expect([r1.status, r2.status].sort()).toEqual(['migrated', 'ready'])
+
+      expect(existsSync(ptrPath)).toBe(true)
+      const ptr1 = pointer()
+      await io.ensureSqliteComponent(executorV2, 'read')
+      expect(JSON.parse(readFileSync(ptrPath, 'utf8'))).toEqual(ptr1)
 
       const executorV3Fail: SqliteComponentSchema = {
         ...executorV2,
@@ -212,26 +294,9 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
       const failedRuns = readdirSync(join(swarmbeatDir, SQLITE_MIGRATION_DIR, 'runs'))
       expect(failedRuns).toHaveLength(1)
 
-      const executorV3Ok: SqliteComponentSchema = {
-        ...executorV2,
-        targetVersion: 3,
-        steps: [
-          ...(executorV2.steps ?? []),
-          {
-            fromVersion: 2,
-            toVersion: 3,
-            migrate: (db) => {
-              db.prepare('INSERT INTO executor_audit VALUES(?, ?)').run('v2-to-v3', 2)
-            },
-          },
-        ],
-      }
-      const res3 = await io.ensureSqliteComponent(executorV3Ok, 'write')
+      const res3 = await io.ensureSqliteComponent(executorV3, 'write')
       expect(res3.status).toBe('migrated')
-      const ptr2 = JSON.parse(readFileSync(ptrPath, 'utf8')) as {
-        migrationId: string
-        backupPath: string
-      }
+      const ptr2 = pointer()
       expect(ptr2.migrationId).not.toBe(ptr1.migrationId)
       expect(existsSync(join(swarmbeatDir, SQLITE_MIGRATION_DIR, ptr2.backupPath))).toBe(true)
       expect(existsSync(join(swarmbeatDir, SQLITE_MIGRATION_DIR, ptr1.backupPath))).toBe(false)
@@ -241,6 +306,65 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
     } finally {
       seed.close()
       await io.dispose()
+    }
+  })
+
+  it('preserves the old backup and the v2 recovery copy when rotation fails after the v3 commit', async () => {
+    const { ctx, seed, io, executorV2, executorV3, swarmbeatDir, ptrPath, backup } =
+      seedWalExecutor()
+    const runs = join(swarmbeatDir, SQLITE_MIGRATION_DIR, 'runs')
+    const state = (db: DatabaseSync) => ({
+      version: inspectSqliteComponentVersion(db, 'executor'),
+      rows: db.prepare('SELECT id FROM executor_audit ORDER BY migrated_at').all(),
+    })
+    try {
+      await io.ensureSqliteComponent(executorV2, 'write')
+      const pointerBefore = readFileSync(ptrPath)
+      const previous = backup()
+      const backupBefore = readFileSync(previous)
+      const failure = new Error('rotation failed')
+      await expect(
+        io.ensureSqliteComponent(executorV3, 'write', {
+          faultHooks: {
+            onBeforeBackupRotation: () => {
+              throw failure
+            },
+          },
+        }),
+      ).rejects.toBe(failure)
+      expect(readFileSync(ptrPath)).toEqual(pointerBefore)
+      expect(readFileSync(previous)).toEqual(backupBefore)
+      const failed = readdirSync(runs)
+      expect(failed).toHaveLength(1)
+      const recovery = new DatabaseSync(join(runs, failed[0]!, 'swarmbeat.sqlite'), {
+        readOnly: true,
+      })
+      try {
+        expect(state(recovery)).toEqual({ version: 2, rows: [{ id: 'v1-to-v2' }] })
+      } finally {
+        recovery.close()
+      }
+    } finally {
+      seed.close()
+      await io.dispose()
+    }
+
+    const reopened = createHostIo(ctx)
+    try {
+      expect(reopened.inspectSqliteComponentSync(executorV3)).toEqual({
+        status: 'ready',
+        version: 3,
+      })
+      expect(await reopened.ensureSqliteComponent(executorV3, 'write')).toEqual({
+        status: 'ready',
+        version: 3,
+      })
+      expect(reopened.readSqliteSync(state)).toEqual({
+        version: 3,
+        rows: [{ id: 'v1-to-v2' }, { id: 'v2-to-v3' }],
+      })
+    } finally {
+      await reopened.dispose()
     }
   })
 
@@ -293,6 +417,7 @@ describe('SwarmBeat SQLite WAL-safe migration, rollback, and isolation', () => {
         'write',
       )
       expect(existsSync(join(folder, 'failed.json'))).toBe(true)
+      expect(readFileSync(join(folder, 'failed.json'), 'utf8')).toBe('{}')
     } finally {
       await io.dispose()
     }

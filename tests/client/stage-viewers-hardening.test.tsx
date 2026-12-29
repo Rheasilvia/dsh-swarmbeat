@@ -17,7 +17,11 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
-import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
+import {
+  findBoardStageItem,
+  getArtifactButtons,
+  selectBoardStageItem,
+} from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function makeArtifact(
@@ -54,12 +58,6 @@ function requestUrl(input: RequestInfo | URL): string {
 async function findStageIframe(title: string): Promise<HTMLIFrameElement> {
   const panel = screen.getByRole('region', { name: title })
   return (await within(panel).findByTitle(title)) as HTMLIFrameElement
-}
-
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
 }
 
 describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hardening', () => {
@@ -223,6 +221,80 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     )
     await act(async () => {})
     expect(richHtmlFetches).toBe(callsBeforeClone)
+  })
+
+  async function mountAssetBridge(fetchAsset: () => Promise<Response>) {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const page = makeArtifact('budget', 'index.html', 'Request Budget', 'html')
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(requestUrl(input), 'http://localhost')
+      return url.searchParams.has('asset')
+        ? fetchAsset()
+        : new Response('<html><body>ok</body></html>')
+    }
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          ...base,
+          stage: { swarmId: base.snapshot.swarmId, head: 1, artifacts: [page] },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchImpl}
+      />,
+    )
+    const iframe = await findStageIframe(page.title)
+    const postMessage = vi.fn()
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: { postMessage } })
+    return {
+      request(id: number) {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: iframe.contentWindow,
+            data: {
+              type: 'swarm-stage-fetch',
+              id,
+              asset: `asset-${String(id)}.json`,
+              method: 'GET',
+            },
+          }),
+        )
+      },
+      expectStatus(id: number, status: number) {
+        expect(postMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'swarm-stage-fetch-result', id, status }),
+          '*',
+          expect.any(Array),
+        )
+      },
+    }
+  }
+
+  it('accepts the sixth concurrent iframe fetch and rejects the seventh with 429', async () => {
+    const pending = Promise.withResolvers<void>()
+    const fetchAsset = vi.fn(async () => {
+      await pending.promise
+      return Response.json({})
+    })
+    const bridge = await mountAssetBridge(fetchAsset)
+    for (let id = 1; id <= 7; id += 1) bridge.request(id)
+    expect(fetchAsset).toHaveBeenCalledTimes(6)
+    bridge.expectStatus(7, 429)
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+    bridge.expectStatus(6, 200)
+  })
+
+  it('allows exactly 64 sequential iframe fetches and rejects the 65th with 429', async () => {
+    const fetchAsset = vi.fn(async () => Response.json({}))
+    const bridge = await mountAssetBridge(fetchAsset)
+    for (let id = 1; id <= 65; id += 1) {
+      await act(async () => bridge.request(id))
+      bridge.expectStatus(id, id <= 64 ? 200 : 429)
+    }
+    expect(fetchAsset).toHaveBeenCalledTimes(64)
   })
 
   it('enforces swarm-stage-fetch concurrency, request budget, Content-Length and 4MB byte caps, and disables bridge on non-gltf 3D models', async () => {

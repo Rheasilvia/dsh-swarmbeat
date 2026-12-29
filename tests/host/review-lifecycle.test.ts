@@ -53,7 +53,10 @@ async function setup(reviewer: string | null = 'inspector') {
   })
   const evidence = [{ seq: proof.seq }]
   const submit = () => task('submit', { evidence }, current().owner!)
-  const accept = (submission_id = current().active_submission_id) => {
+  const accept = (
+    submission_id = current().active_submission_id,
+    assignment_version = current().assignment_version,
+  ) => {
     const record = current()
     return task(
       'verdict',
@@ -62,7 +65,7 @@ async function setup(reviewer: string | null = 'inspector') {
         decision: 'accepted',
         reason: 'Checked the totals',
         expected_revision: record.revision,
-        assignment_version: record.assignment_version,
+        assignment_version,
       },
       record.reviewer_id!,
     )
@@ -101,6 +104,53 @@ it('rejects update as a substitute for an independent submission even with evide
     task('update', { state: 'review', summary: 'Ready to check', evidence }, 'author'),
   ).rejects.toThrow(/submit|submission/i)
   expect(board.tasksSnapshot()).toEqual(before)
+})
+
+it.each(['state', 'summary', 'evidence'] as const)(
+  'rejects an independent update containing only the %s submission field',
+  async (field) => {
+    const { board, task, evidence } = await setup()
+    const fields = { state: 'review', summary: 'Ready', evidence }
+    const before = structuredClone(board.tasksSnapshot())
+    await expect(task('update', { [field]: fields[field] }, 'author')).rejects.toThrow(
+      /use submit/i,
+    )
+    expect(board.tasksSnapshot()).toEqual(before)
+  },
+)
+
+it('rejects a stale assignment version for the active submission and accepts a corrected verdict', async () => {
+  const { board, current, submit, accept } = await setup()
+  const { id } = (await submit()).submission!
+  const { assignment_version } = current()
+  expect(assignment_version).toBeGreaterThan(1)
+  const before = structuredClone(board.tasksSnapshot())
+  await expect(accept(id, assignment_version - 1)).rejects.toThrow(/stale.*assignment_version/i)
+  expect(board.tasksSnapshot()).toEqual(before)
+  await accept()
+  expect(current()).toMatchObject({ state: 'done', accepted_submission_id: id })
+  expect(board.tasksSnapshot().verdicts).toMatchObject([
+    { submission_id: id, assignment_version, decision: 'accepted' },
+  ])
+})
+
+it('reports the next step for each pending independent task without posting completion', async () => {
+  const { swarm, board, task } = await setup()
+  await task('create', {
+    task_id: 'orphan',
+    thread_id: 'reports',
+    title: 'Review sources',
+    review_policy: 'independent',
+  })
+  const head = board.head
+  await expect(
+    swarm.executeTool('coordinator', 'post_message', {
+      to: [],
+      text: '[done] Delivered',
+    }),
+  ).rejects.toThrow(/totals: @author must submit.*orphan: Coordinator must assign a live Worker/i)
+  expect(board.head).toBe(head)
+  expect(board.finished).toBe(false)
 })
 
 it.each([
@@ -247,12 +297,12 @@ it('rejects an independent update containing submission fields without mutating 
   expect(board.tasksSnapshot()).toEqual(before)
 })
 
-it.each(['empty', 'outdated', 'waiting', 'accepted'] as const)(
+it.each(['empty', 'outdated', 'waiting', 'accepted', 'stale verdict'] as const)(
   'projects a legacy %s review without rewriting its history',
   async (mode) => {
     const { board, dir, workspaceRoot, swarm, submit, accept } = await setup()
     const id = (await submit()).submission!.id
-    if (mode === 'accepted') await accept()
+    if (mode === 'accepted' || mode === 'stale verdict') await accept()
     const snapshot = board.tasksSnapshot()
     const old = snapshot.tasks[0]!
     const amended = {
@@ -264,7 +314,14 @@ it.each(['empty', 'outdated', 'waiting', 'accepted'] as const)(
     }
     const path = board.tasks.filePath
     const eventPath = join(dir, 'events.jsonl')
-    const bytes = JSON.stringify({ ...snapshot, tasks: [amended] })
+    const verdicts =
+      mode === 'stale verdict'
+        ? snapshot.verdicts.map((verdict) => ({
+            ...verdict,
+            assignment_version: old.assignment_version - 1,
+          }))
+        : snapshot.verdicts
+    const bytes = JSON.stringify({ ...snapshot, tasks: [amended], verdicts })
     swarm.close()
     writeFileSync(path, bytes)
     const events = readFileSync(eventPath)

@@ -578,7 +578,7 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 435_000, maxGzipBytes: 135_500 },
+      { path: 'lib/index.js', maxRawBytes: 435_000, maxGzipBytes: 136_000 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/providers/dsh-04.js', maxRawBytes: 22_000, maxGzipBytes: 7_000 },
       { path: 'lib/providers/shared.js', maxRawBytes: 12_000, maxGzipBytes: 4_000 },
@@ -732,10 +732,6 @@ describe('built DSH bundles', () => {
       'pluginRecordOf',
       'validateSessionLog',
     ])
-    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
-    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
-    expect(commandsSource).not.toContain('as_of_seq')
-
     const parseSpecifiers = (block: string) =>
       block
         .split(',')

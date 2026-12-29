@@ -15,7 +15,7 @@ from scripted import Script
 from run import HOSTS, arguments, host_pins, main, summarize, valid_quota_grade, verify_records
 
 
-def stream(**changes):
+def stream(*, model=MODEL, **changes):
     usage = {
         "prompt_tokens": 1000,
         "prompt_cache_hit_tokens": 750,
@@ -24,7 +24,7 @@ def stream(**changes):
         "total_tokens": 1100,
         **changes,
     }
-    chunk = {"id": "chatcmpl-1", "model": MODEL, "choices": [{"finish_reason": "stop"}], "usage": usage}
+    chunk = {"id": "chatcmpl-1", "model": model, "choices": [{"finish_reason": "stop"}], "usage": usage}
     return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
 
 
@@ -78,6 +78,12 @@ class RunnerTest(unittest.TestCase):
             with self.subTest(invalid=invalid), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 arguments(args + invalid)
 
+    def test_live_budget_includes_the_one_dollar_limit(self):
+        args = ["--host", HOSTS[0], "--plugin", "plugin.tgz", "--out", "trial", "--live", "--max-usd"]
+        self.assertEqual(arguments(args + ["1"]).max_usd, Decimal("1"))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            arguments(args + ["1.000000001"])
+
     def test_no_final_receipt_means_unknown_not_zero_independent_reviews(self):
         result = summarize({}, None)
         self.assertEqual(result, {
@@ -118,6 +124,16 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.budget.summary()["reservedUsd"], 0)
         with self.assertRaises(Stopped):
             self.budget.reserve()
+
+    def test_unexpected_model_keeps_the_reservation_without_claiming_a_price_bound(self):
+        request = self.budget.reserve()
+        with self.assertRaisesRegex(Stopped, "unexpected_response_model"):
+            self.budget.settle(request, stream(model="other-model"))
+        summary = self.budget.summary()
+        self.assertEqual(summary["settledCalls"], 0)
+        self.assertEqual(summary["reservedUsd"], 0.3244032)
+        self.assertIsNone(summary["spendUpperUsd"])
+        self.assertIsNone(summary["committedUpperUsd"])
 
     def test_missing_or_invalid_usage_cannot_release_funds(self):
         request = self.budget.reserve()

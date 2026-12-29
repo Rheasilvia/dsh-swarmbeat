@@ -30,4 +30,6 @@ This decision and [explicit delivery](0036-explicit-board-delivery.md) add host 
 | Host entry gzip level 9 | 127,297 |            134,964 | `135_500` |
 | Packed archive          | 344,825 |            354,910 | `356_000` |
 
+Stage watcher baseline-race, 10,000-entry truncation, and workspace-scoped discovery hardening calibrated the host entry gzip level 9 limit to `136_000` (measured `433,664` raw / `135,967` gzip level 9, packed archive `355,914`), keeping raw (`435_000`) and archive (`356_000`) limits unchanged.
+
 Reproduce with the same lockfile, Node and pnpm on each revision. Run `pnpm run build`, then `pnpm --config.ignore-scripts=true pack`. The [bundle](../../tests/integration/bundle.test.ts) and [archive](../../tests/integration/release.test.ts) tests enforce these limits. [Model context](0038-model-context-budget.md) has separate, tighter limits.

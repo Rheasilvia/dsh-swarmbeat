@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -117,3 +118,85 @@ it.each(['project', 'private root', 'unavailable handle'])(
     expect(readFileSync(join(share.path, 'input'), 'utf8')).toBe('original')
   },
 )
+
+async function handoff() {
+  const { manager, root, share, fork, baseDir } = await setup()
+  const copy = join(share.path, 'input')
+  const destination = join(root, 'input')
+  const assess = () => assessHandoff(manager, share)
+  const verify = async () => {
+    const recheck = await assess()
+    await expect(recheck()).resolves.toBeUndefined()
+  }
+  return { manager, root, baseDir, share, fork, copy, destination, assess, verify }
+}
+
+it('blocks a deletion-only handoff until the destination is also absent', async () => {
+  const { copy, destination, assess, verify } = await handoff()
+  rmSync(copy)
+  await expect(assess()).rejects.toThrow(/Unmerged changes in 1 path.*input/)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+  rmSync(destination)
+  await verify()
+})
+
+it('ignores project edits when the private input matches its baseline', async () => {
+  const { destination, verify } = await handoff()
+  writeFileSync(destination, 'new project content')
+  await verify()
+  expect(readFileSync(destination, 'utf8')).toBe('new project content')
+})
+
+it('retains the original handoff baseline for outstanding fork edits after restart', async () => {
+  const { manager, root, baseDir, share, fork, copy, destination } = await handoff()
+  writeFileSync(copy, 'pending')
+  const child = (await fork())!
+  expect(child.path).not.toBe(share.path)
+  manager.project.close()
+  const reopened = new WorkspaceManager({ root, baseDir })
+  onTestFinished(() => reopened.project.close())
+  await expect(assessHandoff(reopened, share)).rejects.toThrow(/Unmerged changes.*input/)
+  await expect(assessHandoff(reopened, child)).rejects.toThrow(/Unmerged changes.*input/)
+  writeFileSync(destination, 'pending')
+  const recheck = await assessHandoff(reopened, child)
+  await expect(recheck()).resolves.toBeUndefined()
+})
+
+it('requires matching file modes even when the bytes are unchanged', async () => {
+  const { copy, destination, assess, verify } = await handoff()
+  chmodSync(copy, 0o444)
+  await expect(assess()).rejects.toThrow(/Unmerged changes in 1 path.*input/)
+  chmodSync(destination, 0o444)
+  await verify()
+})
+
+it('requires the destination directory when a private file becomes an empty directory', async () => {
+  const { copy, destination, assess, verify } = await handoff()
+  rmSync(copy)
+  mkdirSync(copy)
+  await expect(assess()).rejects.toThrow(/Unmerged changes in 1 path.*input/)
+  rmSync(destination)
+  mkdirSync(destination)
+  await verify()
+})
+
+it('requires a new child even when its destination directory already matches', async () => {
+  const { copy, destination, assess, verify } = await handoff()
+  for (const path of [copy, destination]) {
+    rmSync(path)
+    mkdirSync(path)
+  }
+  writeFileSync(join(copy, 'result'), 'new')
+  await expect(assess()).rejects.toThrow(/Unmerged changes in 1 path.*result/)
+  writeFileSync(join(destination, 'result'), 'new')
+  await verify()
+})
+
+it.each(['copy', 'destination'] as const)('rejects a %s edit after handoff proof', async (side) => {
+  const current = await handoff()
+  writeFileSync(current.copy, 'merged')
+  writeFileSync(current.destination, 'merged')
+  const recheck = await current.assess()
+  writeFileSync(current[side], 'later change')
+  await expect(recheck()).rejects.toThrow(/Workspace changed during handoff.*input/)
+})

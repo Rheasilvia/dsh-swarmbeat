@@ -105,6 +105,88 @@ async function seedAccepted(
   return staged
 }
 
+const report = {
+  member: 'builder',
+  workspaceMode: 'inherit',
+  dedupeKey: 'inherit:report.html',
+  target: 'report.html',
+  kind: 'html',
+} as const
+
+describe('Stage publication identity', () => {
+  it('keeps the original Stage publication and event count across identical repeats and remount', () => {
+    const { dir, workspaceRoot } = setupBoard()
+    writeFileSync(join(workspaceRoot, report.target), 'original')
+    const mount = () => {
+      const board = new Board({ dir, workspaceRoot, swarmId: 'stage-idemp' })
+      cleanups.push(() => board.close())
+      return board
+    }
+    const board = mount()
+    const { artifact, snapshot } = board.upsertStageArtifact(report)
+    expect(artifact.generationId).toBeTruthy()
+    const original = { ...artifact, member: 'builder', revision: 1 }
+    const repeat = (current: Board) => {
+      expect(current.upsertStageArtifact({ ...report, member: 'coordinator' })).toEqual({
+        unchanged: true,
+        artifact: original,
+        snapshot: { ...snapshot, artifacts: [original] },
+      })
+      expect(current.events.all().filter((event) => event.type === 'stage_artifact')).toHaveLength(
+        1,
+      )
+    }
+    repeat(board)
+    board.close()
+    repeat(mount())
+  })
+
+  it('persists a title-only change through remount with one version bump and intact approval', async () => {
+    const { mount } = setupBoard()
+    const first = mount()
+    const { artifactId } = await seedAccepted(first)
+    const before = first.board.stageSnapshot()
+    const title = 'Renamed Report'
+    first.board.upsertStageArtifact({ ...report, member: 'coordinator', title })
+    const checkTitle = (board: Board) => {
+      expect(board.stageArtifact(artifactId)).toEqual({ ...before.artifacts[0], title })
+      expect(board.stageSnapshot().stageVersion).toBe(before.stageVersion! + 1)
+      expect(board.tasks.getTask('t1')?.state).toBe('done')
+    }
+    checkTitle(first.board)
+    first.swarm.close()
+    checkTitle(mount().board)
+  })
+
+  it('rotates each same-byte replacement but invalidates approval only once', async () => {
+    const { mount, workspaceRoot } = setupBoard()
+    const current = mount()
+    const { artifactId } = await seedAccepted(current, 'same')
+    const { board } = current
+    const original = board.stageArtifact(artifactId)!
+    const replace = () => {
+      const tmp = join(workspaceRoot, 'replacement.tmp')
+      writeFileSync(tmp, 'same')
+      renameSync(tmp, join(workspaceRoot, report.target))
+      return board.upsertStageArtifact(report)
+    }
+    const first = replace()
+    expect(first.artifact).toMatchObject({ id: artifactId, revision: original.revision + 1 })
+    expect(first.artifact.generationId).toBeTruthy()
+    expect(first.artifact.generationId).not.toBe(original.generationId)
+    expect(first.invalidatedTaskIds).toEqual(['t1'])
+    expect(board.tasks.getTask('t1')?.state).toBe('in_progress')
+    const second = replace()
+    expect(second.artifact).toMatchObject({ id: artifactId, revision: original.revision + 2 })
+    expect(second.artifact.generationId).toBeTruthy()
+    expect(second.artifact.generationId).not.toBe(first.artifact.generationId)
+    expect(second.invalidatedTaskIds).toBeUndefined()
+    expect(
+      board.events.all().filter((event) => event.type === 'task_acceptance_invalidated'),
+    ).toHaveLength(1)
+  })
+})
+
 describe('Ticket 03 persisted Stage file-identity idempotency', () => {
   it('preserves approval across same-author and coordinator repeats with and without restart', async () => {
     const { mount } = setupBoard()

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, Profiler, useSyncExternalStore } from 'react'
+import { createElement, Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StageArtifactView, StageSnapshot } from '@shared'
 import {
@@ -22,8 +22,13 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
-import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
-import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
+import { applyClientPlugin } from './helpers/client-slot-harness.ts'
+import { createReactiveSessionList } from './helpers/reactive-sessions.ts'
+import {
+  findBoardStageItem,
+  getArtifactButtons,
+  selectBoardStageItem,
+} from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function getStagePanes(root: ParentNode = document): Element[] {
@@ -32,12 +37,6 @@ function getStagePanes(root: ParentNode = document): Element[] {
 
 function getPipDragHeader(pipWindow: HTMLElement): HTMLElement {
   return within(pipWindow).getByText('⠿').closest('div')!
-}
-
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
 }
 
 function makeStageArtifacts(swarmId: string): {
@@ -125,29 +124,6 @@ function buildActiveSnapshot() {
         ? { ...member, state: 'working' as const, finished: false, dsh_session_id: 'child-1' }
         : member,
     ),
-  }
-}
-
-function createReactiveSessionList(initial: SessionListSnapshot) {
-  let snapshot = initial
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => snapshot,
-    setSnapshot: (next: SessionListSnapshot) => {
-      snapshot = next
-      for (const listener of [...listeners]) {
-        listener()
-      }
-    },
-    useSessions: <R,>(selector: (s: SessionListSnapshot) => R): R =>
-      useSyncExternalStore(
-        (listener) => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
-        () => selector(snapshot),
-        () => selector(snapshot),
-      ),
   }
 }
 
@@ -359,6 +335,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       })
       expect(getStagePanes(container)).toHaveLength(1)
 
+      await waitFor(() => expect(sseControllers.length).toBeGreaterThan(0))
       act(() => {
         currentLiveSnapshot = finishedActiveSnapshot
         for (const ctrl of sseControllers) {

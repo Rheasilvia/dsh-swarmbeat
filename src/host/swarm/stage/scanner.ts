@@ -2,7 +2,7 @@ import { watch, type FSWatcher, type Stats } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import type { Board, StageOrigin } from '@host/board'
-import { isPathWithin, isSamePath } from '@host/platform'
+import { isPathWithin, isSamePath, readErrorCode } from '@host/platform'
 import {
   deriveMemberState,
   getRoleCapabilities,
@@ -15,6 +15,14 @@ import {
   normalizeStageRelativePath,
   type SwarmWorkspaceMode,
 } from '@shared'
+import {
+  cachePreBaselineIfTruncated,
+  fingerprintsEqual,
+  isBaselineCandidateMtime,
+  type FileFingerprint,
+} from './guards.ts'
+
+export { fingerprintsEqual, type FileFingerprint }
 
 export const MAX_WATCH_WALK_ENTRIES = 10_000
 export const MAX_WATCH_WALK_DEPTH = 16
@@ -25,20 +33,14 @@ const IGNORED_STAGE_WATCH_SEGMENTS = new Set(
   ),
 )
 
-export interface FileFingerprint {
-  readonly baselineOnly?: true
-  readonly size: number
-  readonly mtimeMs: number
-  readonly ctimeMs: number
-  readonly ino: number
-}
-
 export interface WatchScanTarget {
   readonly path: string
   readonly boardDir: string
   readonly ignDir: boolean
   readonly explicit: ReadonlySet<string>
   readonly stats: Map<string, FileFingerprint>
+  readonly baseStartedAt: number
+  baseTruncated: boolean
 }
 
 export interface WatchedWorkspaceEntry extends WatchScanTarget, StageOrigin {
@@ -50,8 +52,10 @@ export interface WatchedWorkspaceEntry extends WatchScanTarget, StageOrigin {
   readonly sTimers: Map<string, ReturnType<typeof setTimeout>>
   readonly inFlight: Set<string>
   readonly rescans: Set<string>
+  readonly seenDuringBase: Set<string>
   watcher: FSWatcher
   baseDone: boolean
+  baseDoneAt: number
   baseP: Promise<void>
   closed: boolean
 }
@@ -64,6 +68,7 @@ export function createWatchedWorkspaceEntry(
     readonly path: string
     readonly boardDir: string
     readonly explicit: Set<string>
+    readonly baseStartedAt: number
     readonly watcher: FSWatcher
   },
 ): WatchedWorkspaceEntry {
@@ -75,7 +80,10 @@ export function createWatchedWorkspaceEntry(
     sTimers: new Map<string, ReturnType<typeof setTimeout>>(),
     inFlight: new Set<string>(),
     rescans: new Set<string>(),
+    seenDuringBase: new Set<string>(),
     baseDone: false,
+    baseDoneAt: 0,
+    baseTruncated: false,
     baseP: Promise.resolve(),
     closed: false,
   }
@@ -86,6 +94,7 @@ export function disposeWatchedEntry(entry: WatchedWorkspaceEntry): void {
   for (const timer of entry.sTimers.values()) clearTimeout(timer)
   entry.sTimers.clear()
   entry.rescans.clear()
+  entry.seenDuringBase.clear()
   for (const timer of entry.timers.values()) clearTimeout(timer)
   entry.timers.clear()
   try {
@@ -108,18 +117,8 @@ export function toFingerprint(fileStat: Stats): FileFingerprint {
   return {
     size: fileStat.size,
     mtimeMs: fileStat.mtimeMs,
-    ctimeMs: fileStat.ctimeMs,
     ino: fileStat.ino,
   }
-}
-
-export function fingerprintsEqual(left: FileFingerprint, right: FileFingerprint): boolean {
-  return (
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs &&
-    left.ino === right.ino
-  )
 }
 
 export function hasIgnoredStageWatchSegment(relPosix: string): boolean {
@@ -166,17 +165,6 @@ export function isIgnoredWatchPath(
     hasPassiveIgnoredStageWatchPath(relPosix, isDirectory) &&
     !hasExplicitTargetAtOrUnder(relPosix, target.explicit)
   )
-}
-
-export function hasActiveStageMember(board: Board): boolean {
-  return board
-    .allMembers()
-    .some(
-      (member) =>
-        !member.killed &&
-        getRoleCapabilities(member).canStageArtifact &&
-        deriveMemberState(member) === 'working',
-    )
 }
 
 export function isAllowedWatchTarget(
@@ -258,7 +246,10 @@ async function walkStageFilesAsync(
   let dirEntries
   try {
     dirEntries = await readdir(dirPath, { withFileTypes: true })
-  } catch {
+  } catch (error: unknown) {
+    if (readErrorCode(error) !== 'ENOENT') {
+      budget.exhausted = true
+    }
     return
   }
   if (isAborted()) return
@@ -303,8 +294,8 @@ export async function walkWorkspaceBaselineAsync(
   dirPath: string,
   isAborted: () => boolean,
   depth = 0,
-  budget = { remaining: MAX_WATCH_WALK_ENTRIES },
-): Promise<void> {
+  budget: { remaining: number; exhausted?: boolean } = { remaining: MAX_WATCH_WALK_ENTRIES },
+): Promise<boolean> {
   await walkStageFilesAsync(
     target,
     dirPath,
@@ -313,10 +304,17 @@ export async function walkWorkspaceBaselineAsync(
     budget,
     (normalizedRel, fileStat) => {
       if (!target.stats.has(normalizedRel)) {
-        target.stats.set(normalizedRel, { ...toFingerprint(fileStat), baselineOnly: true })
+        const fp = toFingerprint(fileStat)
+        target.stats.set(
+          normalizedRel,
+          isBaselineCandidateMtime(fileStat.mtimeMs, target.baseStartedAt)
+            ? { ...fp, baselineOnly: true }
+            : fp,
+        )
       }
     },
   )
+  return budget.exhausted === true
 }
 
 export async function scanWorkspaceDirectoryAsync(
@@ -347,7 +345,16 @@ export async function scanWorkspaceDirectoryAsync(
       seenRelPaths.add(normalizedRel)
       if (fileStat.size <= 0) return
       const prev = target.stats.get(normalizedRel)
-      if (prev === undefined || !fingerprintsEqual(prev, toFingerprint(fileStat))) {
+      const next = toFingerprint(fileStat)
+      if (prev === undefined) {
+        if (cachePreBaselineIfTruncated(target, normalizedRel, fileStat, next)) return
+        onChangedFile(normalizedRel)
+        return
+      }
+      if (
+        !fingerprintsEqual(prev, next) ||
+        (prev.baselineOnly && next.mtimeMs >= target.baseStartedAt)
+      ) {
         onChangedFile(normalizedRel)
       }
     },

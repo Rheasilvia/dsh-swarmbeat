@@ -5,7 +5,6 @@ import {
   createDeveloperMessage,
   createToolResultMessage,
   createUserMessage,
-  type AssistantMessage,
   type ToolCallId,
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
@@ -25,40 +24,7 @@ import { provideDsh03RuntimeProvider } from '@fixtures/dsh-runtime'
 import type { SwarmMemberRecord } from '@shared'
 import { DshAgentAdapter, type DshAgentAdapterOptions } from '@host/adapter'
 import type { ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
-
-function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {
-  const message: UserMessage = createUserMessage({
-    content: [{ type: 'text', text }],
-    source: { kind: 'user' },
-  })
-  return {
-    type: 'user/message',
-    seq: SessionSeq(seq),
-    time,
-    data: message,
-    surfaceOp: 'append',
-  }
-}
-
-function makeAssistantTextEvent(
-  seq: number,
-  turn: number,
-  step: number,
-  text: string,
-  time = 1_700_000_000_000 + seq,
-): SessionEvent {
-  const message: AssistantMessage = createAssistantMessage({
-    content: [{ type: 'text', text }],
-    source: { provider: 'mock', model: 'mock-fast' },
-  })
-  return {
-    type: 'assistant/message',
-    seq: SessionSeq(seq),
-    time,
-    data: { turn, step, message, stream: [] },
-    surfaceOp: 'append',
-  }
-}
+import { makeAssistantTextEvent, makeUserEvent } from './helpers/fork-events'
 
 function constructChildSession(
   sessionId: string,

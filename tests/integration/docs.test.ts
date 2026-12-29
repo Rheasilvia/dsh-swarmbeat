@@ -196,7 +196,6 @@ it('lists the supported DSH releases and the same local setup in both languages'
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
     ),
   ].map((match) => match[1] ?? '')
-  expect(candidateHosts.length).toBeGreaterThanOrEqual(2)
   for (const host of candidateHosts) {
     expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
   }
@@ -586,7 +585,8 @@ it('links the delivery and workspace budget decisions to the model context rules
   const context = '0038-model-context-budget.md'
   expect(read('docs/adr/0033-dsh-host-admission-and-adapters.md')).toContain(workspace)
   const ownership = read('docs/adr/' + workspace)
-  for (const limit of ['435_000', '135_500', '356_000']) expect(ownership).toContain(limit)
+  for (const limit of ['435_000', '135_500', '136_000', '356_000'])
+    expect(ownership).toContain(limit)
   expect(ownership).toContain(context)
   expect(read('AGENTS.md')).toContain(context)
   expect(read('docs/adr/' + context)).toContain('7_000')

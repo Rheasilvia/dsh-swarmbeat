@@ -72,6 +72,38 @@ afterEach(() => {
 })
 
 describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
+  it('repairs the committed sequence on keyed retry and only notifies once across remounts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-floor-'))
+    tempDirs.push(dir)
+    const notified: number[] = []
+    const mount = () => {
+      const board = new Board({ dir, swarmId: 'floor', workspaceRoot: dir })
+      board.onPost(({ seq }) => notified.push(seq))
+      return board
+    }
+    const request = { agent: 'alpha', text: 'once', to: [], request_id: 'first' }
+    const floor = (): unknown => JSON.parse(readFileSync(join(dir, 'seq-floor.json'), 'utf8'))
+    let board = mount()
+    try {
+      board.addMember({ name: 'alpha', role: 'worker' })
+      failCommitTarget = 1
+      await expect(board.append(request)).rejects.toMatchObject({ code: 'EIO' })
+      expect(notified).toEqual([])
+      failCommitTarget = null
+      await expect(board.append(request)).resolves.toMatchObject({ seq: 1, duplicate: true })
+      expect(floor()).toMatchObject({ committed: 1 })
+      expect(notified).toEqual([1])
+      board.close()
+      board = mount()
+      await expect(board.append(request)).resolves.toMatchObject({ seq: 1, duplicate: true })
+      expect(board.posts()).toHaveLength(1)
+      expect(floor()).toMatchObject({ committed: 1 })
+      expect(notified).toEqual([1])
+    } finally {
+      board.close()
+    }
+  })
+
   it('keeps request_id retries idempotent and fires onPost once when seq-floor commit fails after durable append (C09)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'swarmbeat-c09-'))
     tempDirs.push(root)

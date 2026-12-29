@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,9 +22,12 @@ import {
 } from '@shared'
 import {
   Board,
+  type BoardOptions,
   inspectPersistedSwarmMemberBySession,
   RateLimiter,
   readPersistedSwarmStatus,
+  resolveStageOrigin,
+  stageWorkspaceOrigin,
 } from '@host/board'
 
 const createdDirs: string[] = []
@@ -34,9 +38,12 @@ function makeTempDir(): string {
   return dir
 }
 
-function setupBoard(): { readonly board: Board; readonly dir: string } {
+function setupBoard(options: Pick<BoardOptions, 'rateLimiter'> = {}): {
+  readonly board: Board
+  readonly dir: string
+} {
   const dir = makeTempDir()
-  const board = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+  const board = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, ...options })
   board.addMember({
     name: 'coordinator',
     role: 'coordinator',
@@ -68,6 +75,67 @@ afterEach(() => {
   }
 })
 
+describe('private Stage origins', () => {
+  const legacy = () => ({ kind: 'share' as const, owned: true, path: makeTempDir() })
+  const ref = { workspaceMode: 'share' } as const
+
+  it('resolves a single live legacy root and rejects ambiguous legacy roots', () => {
+    const project = makeTempDir()
+    const workspace = legacy()
+    const owner = { workspace, killed: false }
+    const origin = resolveStageOrigin(ref, project, owner)
+    expect(origin?.root).toBe(workspace.path)
+    expect(origin?.workspaceIdentity).toMatch(/^[a-f0-9]{64}$/)
+    expect(origin?.workspaceId).toBe(`legacy-${origin?.workspaceIdentity}`)
+    expect(
+      resolveStageOrigin(ref, project, { ...owner, workspaces: [workspace, legacy()] }),
+    ).toBeNull()
+  })
+
+  it('rejects an unpinned reference to an identified root', () => {
+    const workspace = { ...legacy(), id: 'first' }
+    expect(resolveStageOrigin(ref, makeTempDir(), { workspace, killed: false })).toBeNull()
+  })
+
+  function pinned() {
+    const project = makeTempDir()
+    const workspace = { ...legacy(), id: 'first' }
+    const owner = { workspace, killed: false }
+    const origin = stageWorkspaceOrigin(workspace, project)!
+    const pinnedRef = { ...ref, ...origin }
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toEqual({
+      ...origin,
+      root: workspace.path,
+    })
+    return { project, workspace, owner, pinnedRef }
+  }
+
+  it('rejects duplicate workspace IDs even if one root matches the original identity', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    const workspaces = [workspace, { ...legacy(), id: workspace.id }]
+    expect(resolveStageOrigin(pinnedRef, project, { ...owner, workspaces })).toBeNull()
+  })
+
+  it('rejects a killed owner even when the original root still exists', () => {
+    const { project, owner, pinnedRef } = pinned()
+    expect(resolveStageOrigin(pinnedRef, project, { ...owner, killed: true })).toBeNull()
+  })
+
+  it('rejects a missing private root instead of resolving the project copy', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    writeFileSync(join(project, 'output.html'), 'other')
+    rmSync(workspace.path, { recursive: true })
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toBeNull()
+  })
+
+  it('rejects a replaced private root at the same path', () => {
+    const { project, workspace, owner, pinnedRef } = pinned()
+    renameSync(workspace.path, join(project, 'old'))
+    mkdirSync(workspace.path)
+    expect(resolveStageOrigin(pinnedRef, project, owner)).toBeNull()
+  })
+})
+
 describe('board package', () => {
   it('publishes receipt changes after a failed wake is retried without another post', async () => {
     const { board } = setupBoard()
@@ -87,6 +155,67 @@ describe('board package', () => {
     unsubscribe()
     expect(board.head).toBe(seq)
     expect(observed).toEqual(['failed unread', 'queued unread', 'admitted unread'])
+    board.close()
+  })
+
+  it('keeps an admission after a late failure and records reads per recipient', async () => {
+    const { board } = setupBoard()
+    const { seq } = await board.append({
+      agent: 'coordinator',
+      to: ['@alpha', '@beta'],
+      text: 'check',
+    })
+    for (const status of ['admitted', 'failed'] as const)
+      board.recordDeliveryOutcome({ seq, recipient: 'alpha', status, path: 'wake' })
+    board.read('beta', { seqs: [seq], acknowledgeMentions: 'tool' })
+    expect(board.deliveryDetail(seq).recipients).toMatchObject([
+      { recipient: 'alpha', status: 'admitted', read_status: 'unread' },
+      { recipient: 'beta', status: 'queued', read_status: 'read' },
+    ])
+    board.close()
+  })
+
+  it('preserves recipients, empty routes and explicit suppression without receipts', async () => {
+    const { board, dir } = setupBoard()
+    board.transitionMember('beta', { type: 'stop', waitSince: 0 })
+    await board.append({ agent: 'alpha', to: ['@coordinator'], text: 'Report' })
+    await board.append({ agent: 'alpha', to: [], text: '@coordinator example' })
+    await board.append({ agent: 'alpha', to: ['@beta'], text: 'Request' })
+    board.close()
+    rmSync(join(dir, 'receipts.jsonl'))
+    const reader = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
+    expect(reader.deliveryDetail(1)).toMatchObject({
+      legacy: false,
+      recipients: [{ recipient: 'coordinator', status: 'unknown', read_status: 'unread' }],
+    })
+    expect(reader.deliveryDetail(2)).toMatchObject({ legacy: false, recipients: [] })
+    expect(reader.deliveryDetail(3).recipients).toMatchObject([
+      { recipient: 'beta', status: 'suppressed', reason: 'no_current_collaboration' },
+    ])
+    reader.close()
+  })
+
+  it('only grants recovery to a direct child addressed alone in the current round', async () => {
+    const { board } = setupBoard()
+    board.addMember({
+      name: 'child',
+      role: 'worker',
+      added_by: 'alpha',
+      status: 'stopped',
+      phase: 'stopped',
+    })
+    const target = async (to: string[]) => {
+      const { seq } = await board.append({ agent: 'alpha', to, text: 'Continue' })
+      return board.rawPostBySeq(seq)?.route?.targets.find((t) => t.member === 'child')
+    }
+    const denied = { member: 'child', authority: 'notify', suppressed: 'no_current_collaboration' }
+    expect(await target(['@child'])).toEqual({ member: 'child', authority: 'collaborator' })
+    expect(await target(['@child', '@beta'])).toEqual(denied)
+    board.setFinished(true)
+    board.setFinished(false)
+    await board.postSystem('[reopened] New round')
+    board.transitionMember('child', { type: 'stop', waitSince: board.head })
+    expect(await target(['@child'])).toEqual(denied)
     board.close()
   })
 
@@ -166,7 +295,20 @@ describe('board package', () => {
     board.close()
   })
 
-  it('rejects invalid selectors atomically and distinguishes quoted text from suppressed targets', async () => {
+  it.each([65536, 65537])('checks a multibyte member post of %i UTF-8 bytes', async (bytes) => {
+    const { board } = setupBoard()
+    const text = '🌊'.repeat(16384) + (bytes === 65537 ? 'x' : '')
+    const result = board.append({ agent: 'alpha', to: [], text })
+    if (bytes === 65536) {
+      await expect(result).resolves.toMatchObject({ seq: 1, message: { text } })
+    } else {
+      await expect(result).rejects.toThrow(/65537 bytes.*65536/)
+      expect(board.head).toBe(0)
+    }
+    board.close()
+  })
+
+  async function setupSelectorBoard() {
     const { board } = setupBoard()
     await board.createChannel({ name: 'old', topic: 'old', by: 'coordinator' })
     await board.archiveChannel({ name: 'old', by: 'coordinator' })
@@ -222,23 +364,11 @@ describe('board package', () => {
       status: 'waiting',
     })
 
-    const headBefore = board.head
-    for (const [selector, reason] of [
-      ['@#main', /use "@all"/i],
-      ['@#ghost', /unknown or archived channel/i],
-      ['@#old', /unknown or archived channel/i],
-      ['@ghost', /unknown recipient/i],
-      ['@mix', /unknown recipient/i],
-      ['group:zerogrp', /unknown group/i],
-      ['alpha', /invalid/i],
-      ['@<mention>', /invalid/i],
-    ] as const) {
-      await expect(
-        board.append({ agent: 'coordinator', to: ['@alpha', selector], text: 'check' }),
-      ).rejects.toThrow(reason)
-      expect(board.head).toBe(headBefore)
-    }
+    return board
+  }
 
+  it('treats quoted addresses and plain names as prose in board-only posts', async () => {
+    const board = await setupSelectorBoard()
     for (const text of [
       '@#main hi',
       '@#MAIN.x hi',
@@ -256,6 +386,28 @@ describe('board package', () => {
       expect(posted.message).toMatchObject({ text, mentions: [], addressed_members: [] })
       expect(board.deliveryDetail(posted.seq).recipients).toEqual([])
       expect(board.concerns(board.member('alpha'), posted.message)).toBe(false)
+    }
+
+    board.close()
+  })
+
+  it('rejects invalid selectors atomically and distinguishes suppressed targets', async () => {
+    const board = await setupSelectorBoard()
+    const headBefore = board.head
+    for (const [selector, reason] of [
+      ['@#main', /use "@all"/i],
+      ['@#ghost', /unknown or archived channel/i],
+      ['@#old', /unknown or archived channel/i],
+      ['@ghost', /unknown recipient/i],
+      ['@mix', /unknown recipient/i],
+      ['group:zerogrp', /unknown group/i],
+      ['alpha', /invalid/i],
+      ['@<mention>', /invalid/i],
+    ] as const) {
+      await expect(
+        board.append({ agent: 'coordinator', to: ['@alpha', selector], text: 'check' }),
+      ).rejects.toThrow(reason)
+      expect(board.head).toBe(headBefore)
     }
 
     const categorized = await board.append({
@@ -788,6 +940,46 @@ describe('board package', () => {
     ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
     time += 0.1
     expect((await board.append({ agent: 'coordinator', to: [], text: 'p6' })).seq).toBe(6)
+    board.close()
+  })
+
+  it('rejects mixed recipients without spending the only token or reserving a sequence', async () => {
+    const { board } = setupBoard({ rateLimiter: new RateLimiter({ capacity: 1, now: () => 0 }) })
+    const post = { agent: 'coordinator', text: 'check' }
+    await expect(board.append({ ...post, to: ['@alpha', '@ghost'] })).rejects.toThrow(
+      /unknown recipient.*@ghost/i,
+    )
+    expect(board.head).toBe(0)
+    await expect(board.append({ ...post, to: ['@alpha'] })).resolves.toMatchObject({ seq: 1 })
+    await expect(board.append({ ...post, to: [] })).rejects.toThrow(/posting too fast/)
+    board.close()
+  })
+
+  it('charges only one token for a keyed retry at a fixed time', async () => {
+    const { board } = setupBoard({ rateLimiter: new RateLimiter({ capacity: 2, now: () => 0 }) })
+    const post = (request_id: string) =>
+      board.append({ agent: 'alpha', to: ['@beta'], text: 'check', request_id })
+    await expect(post('first')).resolves.toMatchObject({ seq: 1 })
+    await expect(post('first')).resolves.toMatchObject({ seq: 1, duplicate: true })
+    await expect(post('second')).resolves.toMatchObject({ seq: 2 })
+    await expect(post('third')).rejects.toThrow(/posting too fast/)
+    expect(board.head).toBe(2)
+    board.close()
+  })
+
+  it('charges only one token and emits one wake for eight concurrent keyed posts', async () => {
+    const { board } = setupBoard({ rateLimiter: new RateLimiter({ capacity: 2, now: () => 0 }) })
+    const input = { agent: 'alpha', to: ['@beta'], text: 'check', request_id: 'same' }
+    const wakes: number[] = []
+    board.onWake(({ seq }) => wakes.push(seq))
+    const results = await Promise.all(Array.from({ length: 8 }, () => board.append(input)))
+    expect(results.filter((r) => r.duplicate)).toHaveLength(7)
+    expect(new Set(results.map((r) => r.seq))).toEqual(new Set([1]))
+    expect(board.posts()).toHaveLength(1)
+    expect(wakes).toEqual([1])
+    await expect(board.append({ ...input, request_id: 'another' })).resolves.toMatchObject({
+      seq: 2,
+    })
     board.close()
   })
 
@@ -2331,6 +2523,29 @@ describe('board package', () => {
       vi.doUnmock('node:fs')
       vi.useRealTimers()
       vi.resetModules()
+    }
+  })
+
+  it('ignores a missing notification for a live Stage file without publishing a change', () => {
+    const dir = makeTempDir()
+    const workspaceRoot = makeTempDir()
+    const board = new Board({ dir, swarmId: 'live-target', workspaceRoot })
+    try {
+      writeFileSync(join(workspaceRoot, 'live.png'), 'present')
+      const { artifact, snapshot } = board.upsertStageArtifact({
+        member: 'alpha',
+        workspaceMode: 'inherit',
+        dedupeKey: 'inherit:live.png',
+        target: 'live.png',
+        kind: 'image',
+      })
+      const changed = vi.fn()
+      board.onStageChange(changed)
+      expect(board.handleStageTargetMissing(artifact.dedupeKey)).toBe(false)
+      expect(board.stageSnapshot()).toEqual(snapshot)
+      expect(changed).not.toHaveBeenCalled()
+    } finally {
+      board.close()
     }
   })
 
