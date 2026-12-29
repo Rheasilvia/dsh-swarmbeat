@@ -7,13 +7,8 @@ import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { getArtifactButtons } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
-
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
-}
 
 function makeArtifact(
   overrides: Partial<StageArtifactView> & { readonly id: string },

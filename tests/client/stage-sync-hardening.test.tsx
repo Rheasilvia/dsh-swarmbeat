@@ -14,6 +14,7 @@ import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
 import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
+import { createReactiveSessionList } from './helpers/reactive-sessions.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function getStagePanes(root: ParentNode = document): Element[] {
@@ -57,29 +58,6 @@ function makeArtifact(
     updatedAt: '2026-12-18T10:00:00.000Z',
     workspaceReleased: false,
     ...overrides,
-  }
-}
-
-function createReactiveSessionList(initial: SessionListSnapshot) {
-  let snapshot = initial
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => snapshot,
-    setSnapshot: (next: SessionListSnapshot) => {
-      snapshot = next
-      for (const listener of [...listeners]) {
-        listener()
-      }
-    },
-    useSessions: <R,>(selector: (s: SessionListSnapshot) => R): R =>
-      useSyncExternalStore(
-        (listener) => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
-        () => selector(snapshot),
-        () => selector(snapshot),
-      ),
   }
 }
 

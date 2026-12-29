@@ -17,7 +17,11 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
-import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
+import {
+  findBoardStageItem,
+  getArtifactButtons,
+  selectBoardStageItem,
+} from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function makeArtifact(
@@ -56,12 +60,6 @@ async function findStageIframe(title: string): Promise<HTMLIFrameElement> {
   return (await within(panel).findByTitle(title)) as HTMLIFrameElement
 }
 
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
-}
-
 describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hardening', () => {
   afterEach(() => {
     cleanup()
@@ -69,12 +67,6 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     vi.useRealTimers()
     delete document.documentElement.dataset['theme']
     document.documentElement.classList.remove('dark', 'light')
-  })
-
-  it('finds only the target artifact among two containers with identical button names', () => {
-    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
-    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
-    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
   })
 
   it('injects strict HTML CSP after real head/doctype, fixes link attr replacement and data MIME spaces, inlines 1-hop transitive assets, and avoids re-fetch on object identity churn', async () => {

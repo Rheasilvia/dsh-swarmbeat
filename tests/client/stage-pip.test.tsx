@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, Profiler, useSyncExternalStore } from 'react'
+import { createElement, Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StageArtifactView, StageSnapshot } from '@shared'
 import {
@@ -22,8 +22,13 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
-import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
-import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
+import { applyClientPlugin } from './helpers/client-slot-harness.ts'
+import { createReactiveSessionList } from './helpers/reactive-sessions.ts'
+import {
+  findBoardStageItem,
+  getArtifactButtons,
+  selectBoardStageItem,
+} from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function getStagePanes(root: ParentNode = document): Element[] {
@@ -32,12 +37,6 @@ function getStagePanes(root: ParentNode = document): Element[] {
 
 function getPipDragHeader(pipWindow: HTMLElement): HTMLElement {
   return within(pipWindow).getByText('⠿').closest('div')!
-}
-
-function getArtifactButtons(container: HTMLElement): HTMLElement[] {
-  return within(container)
-    .getAllByRole('button')
-    .filter((el) => el.dataset['artifactId'] !== undefined)
 }
 
 function makeStageArtifacts(swarmId: string): {
@@ -128,53 +127,11 @@ function buildActiveSnapshot() {
   }
 }
 
-function createReactiveSessionList(initial: SessionListSnapshot) {
-  let snapshot = initial
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => snapshot,
-    setSnapshot: (next: SessionListSnapshot) => {
-      snapshot = next
-      for (const listener of [...listeners]) {
-        listener()
-      }
-    },
-    useSessions: <R,>(selector: (s: SessionListSnapshot) => R): R =>
-      useSyncExternalStore(
-        (listener) => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
-        () => selector(snapshot),
-        () => selector(snapshot),
-      ),
-  }
-}
-
 describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status Bar', () => {
   afterEach(() => {
     cleanup()
     localStorage.clear()
     vi.restoreAllMocks()
-  })
-
-  it('finds only the target artifact among two containers with identical button names', () => {
-    render(<button type="button" aria-label="map.png" data-artifact-id="a" />)
-    const { container } = render(<button type="button" aria-label="map.png" data-artifact-id="b" />)
-    expect(getArtifactButtons(container).map((item) => item.dataset['artifactId'])).toEqual(['b'])
-  })
-
-  it('updates only the subscribed session list whose snapshot changed', () => {
-    const a = createReactiveSessionList({ projectionsBySession: {} })
-    const b = createReactiveSessionList({ projectionsBySession: {} })
-    const count = (s: SessionListSnapshot) => Object.keys(s.projectionsBySession).length
-    function Counts() {
-      return <output>{[a.useSessions(count), b.useSessions(count)].join('/')}</output>
-    }
-    render(<Counts />)
-    expect(screen.getByRole('status').textContent).toBe('0/0')
-    act(() => a.setSnapshot({ projectionsBySession: { first: { values: {} } } }))
-    expect(screen.getByRole('status').textContent).toBe('1/0')
   })
 
   it('auto-opens PiP in non-embedded [data-conversation-content], skips embedded panes, switches via Status Bar, and stays open after [done]', async () => {
