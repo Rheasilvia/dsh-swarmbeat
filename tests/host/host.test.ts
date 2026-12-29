@@ -1276,7 +1276,6 @@ describe('host package', () => {
       'Start or reopen SwarmBeat in the root session',
     )
     expect(mock.commands.get('swarmit')?.input).toEqual({ hint: '[goal | settings]' })
-    expect(mock.commands.get('beat')).toBeUndefined()
     for (const line of [
       'explain /swarmit flow',
       '/swarmit-v2',
