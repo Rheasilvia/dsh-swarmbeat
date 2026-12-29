@@ -764,10 +764,9 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
-  const dryRun = z
-    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) })
-    .parse(JSON.parse(ok.stdout))
-  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 12 })
+  z.looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) }).parse(
+    JSON.parse(ok.stdout),
+  )
 
   const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
