@@ -85,7 +85,7 @@ describe('Ticket 06 bidirectional member search', () => {
         direction: 'addressed',
       })
       expect(page1.messages.map((m) => m.seq)).toEqual([1])
-      expect(page1.next_since).toBeGreaterThanOrEqual(1)
+      expect(page1.next_since).toBe(1)
 
       const page2 = board.read('coordinator', {
         since: page1.next_since ?? page1.tail_from_seq,

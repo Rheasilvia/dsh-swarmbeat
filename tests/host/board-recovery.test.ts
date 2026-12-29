@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { NATIVE_MEMBER_KEYS } from '@shared'
-import { Board, inspectPersistedSwarmMemberBySession, readPersistedSwarmStatus } from '@host/board'
+import { validateRuntimeFileShape } from '@host/persistence'
+import {
+  Board,
+  BoardStorageError,
+  inspectPersistedSwarmMemberBySession,
+  readPersistedSwarmStatus,
+} from '@host/board'
 
 const tempDirs: string[] = []
 
@@ -39,6 +45,30 @@ afterEach(() => {
 })
 
 describe('Ticket 01 metadata corruption protection', () => {
+  it('rejects non-boolean finished metadata in an otherwise valid runtime', () => {
+    const runtime = { swarm_id: 'probe', members: {}, finished: false }
+    expect(validateRuntimeFileShape(runtime)).toEqual(runtime)
+    expect(validateRuntimeFileShape({ ...runtime, finished: 'no' })).toBeNull()
+  })
+
+  it('rejects a non-boolean finished flag on mount without rewriting either metadata file', () => {
+    const dir = makeTempDir()
+    const board = seedFixtureBoard(dir)
+    board.close()
+    const members = readFileSync(board.membersFile)
+    const runtime = JSON.parse(readFileSync(board.runtimeFile, 'utf8')) as Record<string, unknown>
+    const corrupt = Buffer.from(JSON.stringify({ ...runtime, finished: 'no' }))
+    writeFileSync(board.runtimeFile, corrupt)
+
+    for (const readOnly of [true, false]) {
+      expect(() =>
+        new Board({ dir, swarmId: 'probe', workspaceRoot: dir, readOnly }).close(),
+      ).toThrow(new BoardStorageError('invalid_schema', 'runtime'))
+      expect(readFileSync(board.runtimeFile)).toEqual(corrupt)
+      expect(readFileSync(board.membersFile)).toEqual(members)
+    }
+  })
+
   it('preserves truncated members.json byte-for-byte and refuses to revive killed alpha', async () => {
     const dir = makeTempDir()
     const board = seedFixtureBoard(dir)

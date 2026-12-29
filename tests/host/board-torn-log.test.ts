@@ -41,12 +41,14 @@ describe('Ticket 02 torn message log recovery', () => {
     const tornFragment = '{"seq":2,"broken":'
     appendFileSync(join(dir, 'board.jsonl'), tornFragment, 'utf8')
 
-    const readOnly = new Board({ dir, swarmId: 'torn', workspaceRoot: dir, readOnly: true })
     const rawBeforeAppend = readFileSync(join(dir, 'board.jsonl'))
+    const readOnly = new Board({ dir, swarmId: 'torn', workspaceRoot: dir, readOnly: true })
     readOnly.close()
     expect(readFileSync(join(dir, 'board.jsonl')).equals(rawBeforeAppend)).toBe(true)
 
     const second = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    expect(second.head).toBe(1)
+    expect(second.posts()).toHaveLength(1)
     const p2 = await second.append({ agent: 'coordinator', to: [], text: 'two' })
     const p3 = await second.append({ agent: 'coordinator', to: [], text: 'three' })
     expect(p2.seq).toBeGreaterThan(1)
@@ -78,6 +80,13 @@ describe('Ticket 02 torn message log recovery', () => {
       'channel target without channel',
       {
         selectors: ['@alpha'],
+        targets: [{ member: 'alpha', authority: 'notify', via_channel: true }],
+      },
+    ],
+    [
+      'channel-only target for an exact recipient',
+      {
+        selectors: ['@#ops', '@alpha'],
         targets: [{ member: 'alpha', authority: 'notify', via_channel: true }],
       },
     ],

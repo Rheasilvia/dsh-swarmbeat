@@ -322,6 +322,21 @@ it('does not grant recovery from a monitor quoting a stall tag or posting withou
   expect(board.posts().at(-1)?.route?.targets).toEqual([{ member: 'helper', authority: 'monitor' }])
 })
 
+it('remounts self-addressed and board-only posts with empty audiences', async () => {
+  const { board, swarm, dir, workspaceRoot } = setup()
+  await board.append({ agent: 'lead', to: ['@lead'], text: 'Self report' })
+  await board.append({ agent: 'lead', to: [], text: 'Board notice' })
+  swarm.close()
+  for (const readOnly of [true, false]) {
+    const next = new Board({ dir, workspaceRoot, swarmId: 'routing', readOnly })
+    cleanup.push(() => next.close())
+    expect(next.posts().map((post) => post.route)).toEqual([
+      { selectors: ['@lead'], targets: [] },
+      { selectors: [], targets: [] },
+    ])
+  }
+})
+
 it('rejects new format routes with missing exact targets while retaining legitimately empty audiences', async () => {
   const { dir, board, send, swarm, workspaceRoot } = setup()
   await send('coordinator', { to: ['@lead'], text: 'Private request' })
