@@ -861,3 +861,21 @@ it('enforces identical candidate archive SHA-256 independently across every repo
     expect(result.stderr, relPath).toContain(`${relPath} failed`)
   }
 }, 20_000)
+
+it.each([
+  { phase: 'loaded', core: true },
+  { phase: 'restored', core: false },
+])('rejects the wrong core service state in a $phase profile', ({ phase, core }) => {
+  const input = join(dir, `services-${phase}`)
+  writeCompleteEvidence(input)
+  const file = 'profiles-rc4.jsonl'
+  const path = join(input, file)
+  const original = readFileSync(path, 'utf8')
+  const damaged = original.replace(`"core":${core}`, `"core":${!core}`)
+  expect(damaged).not.toBe(original)
+  writeFileSync(path, damaged)
+
+  const result = run(input)
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain(`${file} failed`)
+})
