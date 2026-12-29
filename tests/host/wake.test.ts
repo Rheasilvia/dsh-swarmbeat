@@ -3,9 +3,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { Board } from '@host/board'
-import { resolveWakeReason, WakeEngine, type WakeDelivery } from '@host/wake'
+import { resolveWakeReason, WakeEngine, type ParkResult, type WakeDelivery } from '@host/wake'
 
 const createdDirs: string[] = []
+
+function expectBlockedByFirstMention(result: ParkResult): void {
+  expect(result).toMatchObject({
+    parked: false,
+    blocked: true,
+    reason: 'unread_before_since',
+    messages: [{ seq: 1 }],
+  })
+  expect(result).toHaveProperty('note', expect.stringMatching(/Unread #1/))
+}
 
 function tick(ms = 25): Promise<void> {
   return new Promise((resolve) => {
@@ -137,12 +147,7 @@ describe('wake package', () => {
     board.transitionMember('alpha', { type: 'resume_working' })
     await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha unread mention' })
     const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
-    expect(blocked.parked).toBe(false)
-    if (!blocked.parked && blocked.blocked) {
-      expect(blocked.blocked).toBe(true)
-      expect(blocked.messages.map((m) => m.seq)).toEqual([1])
-      expect(blocked.note).toMatch(/Unread #1/)
-    }
+    expectBlockedByFirstMention(blocked)
     expect(board.member('alpha')).toMatchObject({
       status: 'working',
       phase: 'running',
@@ -567,10 +572,7 @@ describe('wake package', () => {
     await board.append({ agent: 'coordinator', to: ['@alpha'], text: '@alpha second mention' })
 
     const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
-    expect(blocked.parked).toBe(false)
-    if (!blocked.parked && blocked.blocked) {
-      expect(blocked.messages.map((m) => m.seq)).toEqual([1])
-    }
+    expectBlockedByFirstMention(blocked)
     expect(engine.unreadMentions(board.member('alpha')!).map((m) => m.seq)).toEqual([1, 2])
 
     board.transitionMember('alpha', { type: 'park', since: 1, mentionsOnly: true })
