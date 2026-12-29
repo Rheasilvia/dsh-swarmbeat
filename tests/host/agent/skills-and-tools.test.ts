@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
   REVIEW_POLICIES,
   SWARM_ADDABLE_ROLES,
@@ -590,9 +590,8 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     }
   })
 
-  it('auto-binds a sole thread on create and keeps task moves separate from state updates', async () => {
+  function threadHarness() {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-task-thread-fallback-'))
-    tempDirs.push(dir)
     const ws = join(dir, 'ws')
     const boardDir = join(dir, 'board')
     mkdirSync(ws, { recursive: true })
@@ -612,67 +611,88 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     adapter.attachOrchestrator(orch)
     orch.ensureCoordinator({ model: 'mock-fast' })
 
-    try {
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', {
-          action: 'create',
-          title: 'Orphan task',
-        }),
-      ).rejects.toThrow(/swarm_thread/i)
+    onTestFinished(() => {
+      orch.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    return orch
+  }
 
-      await orch.executeTool('coordinator', 'swarm_thread', {
+  it('auto-binds a sole thread on create but refuses absent or ambiguous threads', async () => {
+    const orch = threadHarness()
+    const empty = orch.board.tasksSnapshot()
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', {
         action: 'create',
-        id: 'th-only',
-        title: 'Primary thread',
-      })
-      const created = (await orch.executeTool('coordinator', 'swarm_task', {
+        title: 'Orphan task',
+      }),
+    ).rejects.toThrow(/swarm_thread/i)
+
+    expect(orch.board.tasksSnapshot()).toEqual(empty)
+    await orch.executeTool('coordinator', 'swarm_thread', {
+      action: 'create',
+      id: 'th-only',
+      title: 'Primary thread',
+    })
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', {
         action: 'create',
         title: 'Auto-bound task',
         acceptance: 'Passes tests',
-      })) as unknown as { ok: boolean; task: { thread_id: string; title: string } }
-      expect(created.ok).toBe(true)
-      expect(created.task.thread_id).toBe('th-only')
-      expect(created.task.title).toBe('Auto-bound task')
+      }),
+    ).resolves.toMatchObject({ ok: true, task: { thread_id: 'th-only', title: 'Auto-bound task' } })
 
-      await orch.executeTool('coordinator', 'swarm_thread', {
+    await orch.executeTool('coordinator', 'swarm_thread', {
+      action: 'create',
+      id: 'th-second',
+      title: 'Second thread',
+    })
+    const before = orch.board.tasksSnapshot()
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', {
         action: 'create',
-        id: 'th-second',
-        title: 'Second thread',
-      })
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', {
-          action: 'create',
-          title: 'Ambiguous task',
-        }),
-      ).rejects.toThrow(/th-only.*th-second/)
+        title: 'Ambiguous task',
+      }),
+    ).rejects.toThrow(/th-only.*th-second/)
 
-      const before = orch.board.tasksSnapshot()
-      const taskId = before.tasks[0]!.id
-      const move = { action: 'move', task_id: taskId, thread_id: 'th-second' }
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', { ...move, action: 'update', state: 'done' }),
-      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', { ...move, state: 'done' }),
-      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', { action: 'move', task_id: taskId }),
-      ).rejects.toThrow(/move.*thread_id.*update.*state/i)
-      expect(orch.board.tasksSnapshot()).toEqual(before)
-      await expect(orch.executeTool('coordinator', 'swarm_task', move)).resolves.toMatchObject({
-        ok: true,
-        task: { thread_id: 'th-second', state: 'todo' },
-      })
-      await expect(
-        orch.executeTool('coordinator', 'swarm_task', {
-          action: 'update',
-          task_id: taskId,
-          state: 'done',
-        }),
-      ).resolves.toMatchObject({ ok: true, task: { thread_id: 'th-second', state: 'done' } })
-    } finally {
-      orch.close()
+    expect(orch.board.tasksSnapshot()).toEqual(before)
+  })
+
+  it('keeps task moves separate from state updates', async () => {
+    const orch = threadHarness()
+    for (const id of ['th-only', 'th-second']) {
+      await orch.executeTool('coordinator', 'swarm_thread', { action: 'create', id, title: id })
     }
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'create',
+      thread_id: 'th-only',
+      title: 'Movable task',
+      acceptance: 'Passes tests',
+    })
+    const before = orch.board.tasksSnapshot()
+    const taskId = before.tasks[0]!.id
+    const move = { action: 'move', task_id: taskId, thread_id: 'th-second' }
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', { ...move, action: 'update', state: 'done' }),
+    ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', { ...move, state: 'done' }),
+    ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', { action: 'move', task_id: taskId }),
+    ).rejects.toThrow(/move.*thread_id.*update.*state/i)
+    expect(orch.board.tasksSnapshot()).toEqual(before)
+    await expect(orch.executeTool('coordinator', 'swarm_task', move)).resolves.toMatchObject({
+      ok: true,
+      task: { thread_id: 'th-second', state: 'todo' },
+    })
+    await expect(
+      orch.executeTool('coordinator', 'swarm_task', {
+        action: 'update',
+        task_id: taskId,
+        state: 'done',
+      }),
+    ).resolves.toMatchObject({ ok: true, task: { thread_id: 'th-second', state: 'done' } })
   })
 
   it('retains live-verified guardrails in always-on prompts and tool schemas (killed fork, delegation, self-contained briefs, seq evidence)', () => {
