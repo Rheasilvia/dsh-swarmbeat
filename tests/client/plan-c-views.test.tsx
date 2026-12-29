@@ -254,7 +254,27 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     await expectNoA11yViolations(container)
   })
 
-  it('excludes late joiners from historical @all in client filter via addressed_members and shows unposted members', async () => {
+  it.each([
+    {
+      rule: 'excludes an unposted late joiner',
+      member: 'late-member',
+      recipients: { addressed_members: ['api'] },
+      visible: 0,
+    },
+    {
+      rule: 'includes a recorded non-author',
+      member: 'api',
+      recipients: { addressed_members: ['api'] },
+      visible: 1,
+    },
+    {
+      rule: 'honors an empty delivery list',
+      member: 'api',
+      recipients: { addressed_members: [] },
+      visible: 0,
+    },
+    { rule: 'falls back to @all only for legacy posts', member: 'api', recipients: {}, visible: 1 },
+  ])('filters historical @all by recipient and $rule', async ({ member, recipients, visible }) => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const members = [
@@ -277,7 +297,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
         channel: 'main',
         mentions: [],
         all: true as const,
-        addressed_members: [base.snapshot.members[0]!.name],
+        ...recipients,
       },
     ]
     render(
@@ -292,10 +312,12 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
         t={createClientTranslator('en')}
       />,
     )
-    const lateChip = screen.getByRole('button', { name: '@late-member' })
-    await user.click(lateChip)
+    expect(screen.getByRole('article')).toHaveTextContent('@all initial announcement')
+    await user.click(screen.getByRole('button', { name: `@${member}` }))
     await user.click(screen.getByRole('button', { name: 'To' }))
-    expect(screen.queryByText('@all initial announcement')).toBeNull()
+    expect(screen.queryAllByRole('article')).toHaveLength(visible)
+    if (visible === 0) expect(screen.queryByText('@all initial announcement')).toBeNull()
+    else expect(screen.getByRole('article')).toHaveTextContent('@all initial announcement')
   })
 
   it('auto-collapses 100%-done threads, focuses threads across Overview/Board/Graph, shows unverified warning and receipts, and keeps usage outside Narrator', async () => {

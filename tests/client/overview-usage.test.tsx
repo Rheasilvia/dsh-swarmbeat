@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView } from '@shared'
 import { createStaticBoardSyncState } from '@client/sync'
-import { SwarmBoardTab, type SessionTokenUsageSnapshot, type TokenUsageBuckets } from '@client/ui'
+import {
+  resolveMemberSessionId,
+  SwarmBoardTab,
+  type SessionTokenUsageSnapshot,
+  type TokenUsageBuckets,
+} from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { createClientTranslator } from './helpers/translator.ts'
@@ -319,6 +324,28 @@ describe('SwarmBoardTab Overview token usage and cache hit rate', () => {
     expect(cardText('wfull')).toBe('10.5K tokens · 100% cache')
     expect(cardText('w9996')).toBe('10K tokens · 99.96% cache')
   })
+
+  it.each([
+    { role: 'worker', dsh: ' dsh ', conversation: ' conv ', expected: 'dsh' },
+    { role: 'worker', dsh: ' ', conversation: ' conv ', expected: 'conv' },
+    { role: 'worker', dsh: ' ', conversation: null, expected: null },
+    { role: 'coordinator', dsh: ' ', conversation: ' ', expected: 'root' },
+  ] as const)(
+    'resolves the $role usage session to $expected for DSH $dsh and conversation $conversation',
+    ({ role, dsh, conversation, expected }) => {
+      expect(
+        resolveMemberSessionId(
+          {
+            name: role,
+            role,
+            dsh_session_id: dsh,
+            conversation_id: conversation,
+          },
+          ' root ',
+        ),
+      ).toBe(expected)
+    },
+  )
 
   it('resolves session IDs, deduplicates shared session keys with coordinator > workers > auxiliary priority, and reveals hover/focus breakdowns', async () => {
     const user = userEvent.setup()

@@ -314,6 +314,33 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     expect(svg).toHaveAttribute('viewBox', '-100.0 -50.0 400.0 200.0')
   })
 
+  it.each([
+    { distance: 4, clicks: 1, offset: 0 },
+    { distance: 5, clicks: 0, offset: -5 },
+  ])(
+    'handles a $distance px horizontal drag at the pan threshold',
+    async ({ distance, clicks, offset }) => {
+      const user = userEvent.setup()
+      const onSymbolClick = vi.fn()
+      render(
+        <SvgViewportHarness
+          baseViewBox={{ x: 0, y: 0, width: 400, height: 200 }}
+          onSymbolClick={onSymbolClick}
+        />,
+      )
+      const svg = screen.getByLabelText('Test canvas')
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200))
+      const target = screen.getByRole('graphics-symbol', { name: 'Test symbol' })
+      await user.pointer([
+        { target, keys: '[MouseLeft>]', coords: { clientX: 50, clientY: 50 } },
+        { target, coords: { clientX: 50 + distance, clientY: 50 } },
+        { target, keys: '[/MouseLeft]' },
+      ])
+      expect(parseSvgViewBox(svg)).toEqual([offset, 0, 400, 200])
+      expect(onSymbolClick).toHaveBeenCalledTimes(clicks)
+    },
+  )
+
   it('supports generic HTML element bounding-rect zoom/pan, disabled/resetKey cancellation, and useCanvasLayoutState resets', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<DivLayoutHarness swarmId="s-1" mode="preview" />)

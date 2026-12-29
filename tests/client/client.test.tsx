@@ -191,6 +191,28 @@ describe('client package', () => {
     expect(within(zhRegion).getByText('已完成')).toBeInTheDocument()
   })
 
+  it.each([
+    ['Overview', 'ArrowLeft', 'Members'],
+    ['Overview', 'ArrowRight', 'Board'],
+    ['Members', 'ArrowRight', 'Overview'],
+    ['Members', 'Home', 'Overview'],
+    ['Overview', 'End', 'Members'],
+  ] as const)('moves focus and selection from %s with %s to %s', async (from, key, to) => {
+    const user = userEvent.setup()
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState(SWARM_SCENARIO_FIXTURES.default)}
+        initialTab={from === 'Members' ? 'members' : 'overview'}
+        t={createClientTranslator('en')}
+      />,
+    )
+    const source = screen.getByRole('tab', { name: from, selected: true })
+    source.focus()
+    await user.keyboard(`{${key}}`)
+    expect(screen.getByRole('tab', { name: to, selected: true })).toHaveFocus()
+    expect(source).toHaveAttribute('aria-selected', 'false')
+  })
+
   it('supports keyboard tab navigation across Overview, Board, Stage, Graph, and Members with read-only controls', async () => {
     const user = userEvent.setup()
     const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
