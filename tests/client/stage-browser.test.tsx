@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StageArtifactView } from '@shared'
@@ -100,9 +100,11 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     )
 
     fireEvent.error(screen.getByRole('img', { name: 'Hero Render' }))
-    const notice = await screen.findByRole('alert')
-    expect(notice).toHaveTextContent('Artifact file not found')
-    expect(notice).toHaveTextContent('renders/hero.png')
+    await waitFor(() => {
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent('Artifact file not found')
+      expect(notice).toHaveTextContent('renders/hero.png')
+    })
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     expect(screen.queryByText('Missing')).toBeNull()
