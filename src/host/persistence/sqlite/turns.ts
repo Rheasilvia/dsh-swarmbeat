@@ -24,11 +24,13 @@ export interface TurnIndexRepository {
     items: readonly TurnIndexItemQuery[],
     signal?: AbortSignal,
   ): Promise<Readonly<Record<string, SwarmTurnIndexEntry>>>
+  deleteRootSession(rootSessionId: string, signal?: AbortSignal): Promise<void>
 }
 
 interface TurnStatements {
   readonly upsert: StatementSync
   readonly selectSession: StatementSync
+  readonly deleteSession: StatementSync
 }
 
 export const TURN_INDEX_SQLITE_SCHEMA: SqliteComponentSchema = {
@@ -70,6 +72,7 @@ export function createSqliteTurnIndexRepository(
         selectSession: db.prepare(
           'SELECT turn_number,opening_seq,finished,has_workers FROM turn_index WHERE root_session_id=? AND session_created_at=?',
         ),
+        deleteSession: db.prepare('DELETE FROM turn_index WHERE root_session_id=?'),
       }
       cache.set(db, s)
     }
@@ -138,6 +141,20 @@ export function createSqliteTurnIndexRepository(
             }
           }
           return result
+        },
+        { ...(signal !== undefined ? { signal } : {}) },
+      )
+    },
+
+    deleteRootSession: async (rootSessionId, signal) => {
+      if (!io.hasProfile() || !io.hasSqliteFile()) return
+      const ensured = await io.ensureSqliteComponent(getSchema(), 'read', {
+        ...(signal !== undefined ? { signal } : {}),
+      })
+      if (ensured.status === 'uninitialized') return
+      await io.runSqliteWrite(
+        (db) => {
+          stmts(db).deleteSession.run(rootSessionId)
         },
         { ...(signal !== undefined ? { signal } : {}) },
       )

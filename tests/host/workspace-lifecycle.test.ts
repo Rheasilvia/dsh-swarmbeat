@@ -1,20 +1,34 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type {
+  Agent,
+  AgentOptions,
+  ModelSelection,
+  TurnBoundaryProjection,
+} from '@deepseek-ai/dsh-agent'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type {
+  Session as SessionInterface,
+  SessionEvent,
+  SessionHeader,
+  SessionId,
+  SessionSeq,
+} from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction } from '@deepseek-ai/dsh-tools'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { provideDsh03Runtime, provideDsh04Runtime } from '@fixtures/dsh-runtime'
 import { mockLlm } from '@fixtures/llm'
 import * as hostPlugin from '@host'
 import type { Dsh03CreateAgentOptions } from '@host/adapter/dsh-03'
+import { hasPersistedBoardData } from '@host/persistence'
 
 type WaterfallCaller = (
   event: string,
@@ -117,13 +131,20 @@ function createLifecycleHarness(
     readonly onStartActivation?: (spec: SubagentActivationSpec) => Promise<void> | void
     readonly onSessionReadEvents?: (sessionId: string) => Promise<void> | void
     readonly forceDirectCreateForParent?: (parentId: string) => boolean
+    readonly profileHome?: string
+    readonly turnBoundaries?: Map<SessionInterface, TurnBoundaryProjection>
   } = {},
 ) {
-  if (runtimeLine === '0.4') provideDsh04Runtime(ctx)
-  else provideDsh03Runtime(ctx)
+  if (runtimeLine === '0.4') provideDsh04Runtime(ctx, '0.4.0-rc.1', options.profileHome)
+  else {
+    provideDsh03Runtime(ctx)
+    if (options.profileHome !== undefined)
+      ctx.provide('profileContext', { home: options.profileHome })
+  }
 
   const agents = new Map<string, MockAgentHandle>()
   const persistedHeaders = new Map<string, Dsh03CreateAgentOptions['meta']>()
+  const sessionHeaders = new Map<string, SessionHeader>()
   const routes = new Map<string, ConnectionFetchRoute>()
   const commands = new Map<string, CommandDefinition>()
   const workingDirCalls: Array<{ sessionId: string; path: string }> = []
@@ -147,6 +168,7 @@ function createLifecycleHarness(
     const session = createInMemorySession(sessionId, workspaceDir, meta, () =>
       options.onSessionReadEvents?.(sessionId),
     )
+    sessionHeaders.set(sessionId, session.header)
     const tools = new Map<string, ToolDefinition>()
     const followups: UserMessage[] = []
     const stopListeners: MockAgentHandle['stopListeners'] = []
@@ -278,6 +300,9 @@ function createLifecycleHarness(
       section: vi.fn(() => () => undefined),
     },
     llm: mockLlm(),
+    jobs: {
+      list: () => [],
+    },
     workingDirectory: {
       get: workingDirectoryOf,
       set: async (agent: Agent, path: string) => {
@@ -322,6 +347,17 @@ function createLifecycleHarness(
     agents: {
       get: (id: string) => agents.get(id)?.agent,
       list: () => [...agents.values()].map((handle) => handle.agent),
+      ...(options.turnBoundaries !== undefined
+        ? {
+            turnBoundaryOf: (session: SessionInterface): TurnBoundaryProjection =>
+              options.turnBoundaries!.get(session) ?? {
+                openTurnStartSeq: null,
+                lastStepStartSeq: null,
+                lastStepBoundary: null,
+                lastTurn: 0,
+              },
+          }
+        : {}),
       create: async (opts: Dsh03CreateAgentOptions) => {
         const handle = createMockAgent(
           opts.sessionId,
@@ -402,6 +438,24 @@ function createLifecycleHarness(
     },
   }
 
+  if (options.profileHome !== undefined) {
+    services['sessions'] = {
+      flush: async () => true,
+      get: (id: string) => agents.get(id)?.agent.session,
+    }
+    services['sessionPersistence'] = {
+      open: async (id: string) => {
+        const header = agents.get(id)?.agent.session.header ?? sessionHeaders.get(id)
+        if (header === undefined) throw new Error(`missing session ${id}`)
+        return {
+          header,
+          read: async () => ({ events: [] }),
+          close: async () => undefined,
+        }
+      },
+    }
+  }
+
   for (const [serviceName, value] of Object.entries(services)) {
     ctx.provide(serviceName, value)
   }
@@ -419,7 +473,20 @@ function createLifecycleHarness(
       runtimeLine === '0.3' ? { sessionId: sessionIds[0] } : { sessionIds },
     )
 
-  return { agents, warnings, createMockAgent, emitCreated, queryActivity, dispatchStop }
+  const dispatchDeleted = (sessionIds: readonly unknown[]) =>
+    (ctx.parallel.bind(ctx) as unknown as ParallelCaller)('workspace/session-deleted', {
+      sessionIds,
+    })
+
+  return {
+    agents,
+    warnings,
+    createMockAgent,
+    emitCreated,
+    queryActivity,
+    dispatchStop,
+    dispatchDeleted,
+  }
 }
 
 describe.each(['0.3', '0.4'] as const)('workspace session lifecycle on DSH %s', (runtimeLine) => {
@@ -922,5 +989,559 @@ describe.each(['0.3', '0.4'] as const)('workspace session lifecycle on DSH %s', 
     expect(disposed.some((entry) => entry.kind === 'activation')).toBe(true)
     expect(harness.agents.has(resumedChildId)).toBe(false)
     expect([...harness.agents.keys()]).toEqual(['root-resumed-and-spawning'])
+  })
+})
+
+function querySqliteTable(
+  profileHome: string,
+  sql: string,
+): ReadonlyArray<Record<string, unknown>> {
+  const dbPath = join(profileHome, 'swarmbeat', 'swarmbeat.sqlite')
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    return db.prepare(sql).all() as ReadonlyArray<Record<string, unknown>>
+  } finally {
+    db.close()
+  }
+}
+
+describe('workspace/session-deleted permanent cleanup on DSH 0.4', () => {
+  const dirs: string[] = []
+  const contexts: Context[] = []
+
+  afterEach(async () => {
+    for (const ctx of contexts.splice(0)) {
+      await ctx.fiber.dispose()
+    }
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  async function setupDeletionHost(
+    options: {
+      readonly withProfile?: boolean
+      readonly initGitRepo?: boolean
+      readonly onChildDispose?: (
+        sessionId: string,
+        kind: 'activation' | 'create' | 'resume',
+      ) => Promise<void> | void
+    } = {},
+  ) {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-delete-04-'))
+    dirs.push(root)
+    const workspaceDir = join(root, 'workspace')
+    const dataDir = join(root, 'data')
+    const profileHome = options.withProfile === false ? undefined : join(root, 'profile')
+    mkdirSync(workspaceDir, { recursive: true })
+    if (profileHome !== undefined) mkdirSync(profileHome, { recursive: true })
+    writeFileSync(join(workspaceDir, 'app.txt'), 'initial\n', 'utf8')
+    if (options.initGitRepo === true) {
+      const env = { ...process.env }
+      for (const key of Object.keys(env)) {
+        if (key.startsWith('GIT_')) Reflect.deleteProperty(env, key)
+      }
+      const git = (args: readonly string[]) => {
+        const res = spawnSync('git', [...args], { cwd: workspaceDir, env, encoding: 'utf8' })
+        if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`)
+      }
+      git(['init'])
+      git(['config', 'user.email', 'test@example.com'])
+      git(['config', 'user.name', 'Test User'])
+      git(['add', 'app.txt'])
+      git(['commit', '-m', 'init'])
+    }
+    const turnBoundaries = new Map<SessionInterface, TurnBoundaryProjection>()
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = createLifecycleHarness(ctx, workspaceDir, '0.4', {
+      ...(profileHome !== undefined ? { profileHome } : {}),
+      ...(options.onChildDispose !== undefined ? { onChildDispose: options.onChildDispose } : {}),
+      turnBoundaries,
+    })
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir })
+    return {
+      ctx,
+      service: ctx.agySwarm,
+      harness,
+      root,
+      workspaceDir,
+      dataDir,
+      profileHome,
+      turnBoundaries,
+    }
+  }
+
+  it('stops a live swarm and removes its board directory, cold cache, and SQLite rows while preserving sibling sessions', async () => {
+    const { service, harness, dataDir, profileHome, turnBoundaries } = await setupDeletionHost()
+    const executor = service.getSessionExecutor()!
+
+    const rootDel = harness.createMockAgent('root-live-del')
+    const rootKeep = harness.createMockAgent('root-keep')
+    turnBoundaries.set(rootDel.agent.session, {
+      openTurnStartSeq: 0 as SessionSeq,
+      lastStepStartSeq: null,
+      lastStepBoundary: null,
+      lastTurn: 1,
+    })
+    turnBoundaries.set(rootKeep.agent.session, {
+      openTurnStartSeq: 0 as SessionSeq,
+      lastStepStartSeq: null,
+      lastStepBoundary: null,
+      lastTurn: 1,
+    })
+
+    const { orchestrator: orchDel } = await service.activateForAgent(rootDel.agent)
+    const { orchestrator: orchKeep } = await service.activateForAgent(rootKeep.agent)
+    orchDel.onTurnStart('coordinator')
+    orchKeep.onTurnStart('coordinator')
+
+    expect(
+      await orchDel.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'worker-del',
+        brief: 'Work to purge',
+      }),
+    ).toMatchObject({ ok: true })
+    const childId = orchDel.board.member('worker-del')!.dsh_session_id!
+
+    expect(
+      await executor.saveForSession({
+        sessionId: 'root-live-del',
+        rev: 0,
+        createdAt: rootDel.agent.session.header.createdAt,
+        provider: 'mock',
+        model: 'mock-fast',
+        effort: '',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await executor.saveForSession({
+        sessionId: 'root-keep',
+        rev: 0,
+        createdAt: rootKeep.agent.session.header.createdAt,
+        provider: 'mock',
+        model: 'mock-fast',
+        effort: '',
+      }),
+    ).toMatchObject({ ok: true })
+
+    await vi.waitFor(() => {
+      const turnRows = querySqliteTable(profileHome!, 'SELECT root_session_id FROM turn_index')
+      expect(turnRows.map((row) => row['root_session_id'])).toEqual(
+        expect.arrayContaining(['root-live-del', 'root-keep']),
+      )
+    })
+
+    await harness.dispatchDeleted(['root-live-del', childId])
+
+    expect(orchDel.isClosed()).toBe(true)
+    expect(harness.agents.has(childId)).toBe(false)
+    expect(service.getSwarm('root-live-del')).toBeNull()
+    expect(service.getBoard('root-live-del')).toBeNull()
+    expect(existsSync(join(dataDir, 'root-live-del'))).toBe(false)
+
+    expect(service.getSwarm('root-keep')).not.toBeNull()
+    expect(existsSync(join(dataDir, 'root-keep'))).toBe(true)
+
+    const execRows = querySqliteTable(profileHome!, 'SELECT id FROM executor_root_preferences')
+    expect(execRows.map((row) => (JSON.parse(String(row['id'])) as unknown[])[0])).toEqual([
+      'root-keep',
+    ])
+    const homeDefaults = querySqliteTable(profileHome!, 'SELECT value FROM executor_home_defaults')
+    expect(homeDefaults).toHaveLength(1)
+    const remainingTurns = querySqliteTable(profileHome!, 'SELECT root_session_id FROM turn_index')
+    expect(remainingTurns.map((row) => row['root_session_id'])).toEqual(['root-keep'])
+    expect(harness.warnings).toEqual([])
+  })
+
+  it('purges a cold-only swarm, evicts its cold cache entry, and removes SQLite or fallback storage without creating missing SQLite', async () => {
+    const { service, harness, dataDir, profileHome, turnBoundaries } = await setupDeletionHost()
+    const executor = service.getSessionExecutor()!
+    const rootCold = harness.createMockAgent('root-cold-del')
+    turnBoundaries.set(rootCold.agent.session, {
+      openTurnStartSeq: 0 as SessionSeq,
+      lastStepStartSeq: null,
+      lastStepBoundary: null,
+      lastTurn: 1,
+    })
+
+    const { orchestrator } = await service.activateForAgent(rootCold.agent)
+    orchestrator.onTurnStart('coordinator')
+    expect(
+      await executor.saveForSession({
+        sessionId: 'root-cold-del',
+        rev: 0,
+        createdAt: rootCold.agent.session.header.createdAt,
+        provider: 'mock',
+        model: 'mock-fast',
+        effort: '',
+      }),
+    ).toMatchObject({ ok: true })
+    await vi.waitFor(() => {
+      expect(querySqliteTable(profileHome!, 'SELECT root_session_id FROM turn_index')).toHaveLength(
+        1,
+      )
+    })
+
+    await harness.dispatchStop(['root-cold-del'])
+    expect(service.getSwarm('root-cold-del')).toBeNull()
+    const cachedColdBoard = service.getBoard('root-cold-del')
+    expect(cachedColdBoard).not.toBeNull()
+
+    await harness.dispatchDeleted(['root-cold-del'])
+
+    expect(cachedColdBoard!.isClosed).toBe(true)
+    expect(service.getBoard('root-cold-del')).toBeNull()
+    expect(existsSync(join(dataDir, 'root-cold-del'))).toBe(false)
+    expect(querySqliteTable(profileHome!, 'SELECT id FROM executor_root_preferences')).toEqual([])
+    expect(querySqliteTable(profileHome!, 'SELECT root_session_id FROM turn_index')).toEqual([])
+
+    const fallback = await setupDeletionHost({ withProfile: false })
+    const fbRoot = fallback.harness.createMockAgent('root-fallback-del')
+    fallback.turnBoundaries.set(fbRoot.agent.session, {
+      openTurnStartSeq: 0 as SessionSeq,
+      lastStepStartSeq: null,
+      lastStepBoundary: null,
+      lastTurn: 1,
+    })
+    const { orchestrator: fbOrch } = await fallback.service.activateForAgent(fbRoot.agent)
+    fbOrch.onTurnStart('coordinator')
+    await vi.waitFor(() => {
+      expect(existsSync(join(fallback.dataDir, 'root-fallback-del', 'turn-index.json'))).toBe(true)
+    })
+    await fallback.harness.dispatchStop(['root-fallback-del'])
+    expect(fallback.service.getBoard('root-fallback-del')).not.toBeNull()
+
+    await fallback.harness.dispatchDeleted(['root-fallback-del'])
+    expect(fallback.service.getBoard('root-fallback-del')).toBeNull()
+    expect(existsSync(join(fallback.dataDir, 'root-fallback-del'))).toBe(false)
+    expect(hasPersistedBoardData(join(fallback.dataDir, 'root-fallback-del'))).toBe(false)
+    expect(fallback.harness.warnings).toEqual([])
+  })
+
+  it('reclaims clean and verified-handoff branch and share Private roots and removes the board directory', async () => {
+    const cleanGit = (cwd: string, args: readonly string[]): string => {
+      const env = { ...process.env }
+      for (const key of Object.keys(env)) {
+        if (key.startsWith('GIT_')) Reflect.deleteProperty(env, key)
+      }
+      const res = spawnSync('git', [...args], { cwd, env, encoding: 'utf8' })
+      if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`)
+      return res.stdout.trim()
+    }
+
+    const { service, harness, workspaceDir, dataDir } = await setupDeletionHost({
+      initGitRepo: true,
+    })
+
+    const rootClean = harness.createMockAgent('root-reclaim-clean')
+    const { orchestrator: orchClean } = await service.activateForAgent(rootClean.agent)
+    expect(
+      await orchClean.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-branch-clean',
+        workspace: 'branch',
+        brief: 'Clean branch worker',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchClean.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-share-clean',
+        workspace: 'share',
+        paths: ['.'],
+        brief: 'Clean share worker',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchClean.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-killed-branch',
+        workspace: 'branch',
+        brief: 'Killed clean worker',
+      }),
+    ).toMatchObject({ ok: true })
+
+    const cleanBranchPath = orchClean.board.member('w-branch-clean')!.workspace!.path
+    const cleanSharePath = orchClean.board.member('w-share-clean')!.workspace!.path
+    const killedBranchPath = orchClean.board.member('w-killed-branch')!.workspace!.path
+    expect(existsSync(cleanBranchPath)).toBe(true)
+    expect(existsSync(cleanSharePath)).toBe(true)
+    expect(existsSync(killedBranchPath)).toBe(true)
+
+    expect(
+      await orchClean.executeTool('coordinator', 'swarm', {
+        action: 'kill',
+        name: 'w-killed-branch',
+      }),
+    ).toMatchObject({ ok: true, retained: [] })
+    expect(existsSync(killedBranchPath)).toBe(false)
+
+    await harness.dispatchDeleted(['root-reclaim-clean'])
+
+    expect(existsSync(cleanBranchPath)).toBe(false)
+    expect(existsSync(cleanSharePath)).toBe(false)
+    expect(existsSync(join(dataDir, 'root-reclaim-clean'))).toBe(false)
+    expect(cleanGit(workspaceDir, ['worktree', 'list', '--porcelain'])).not.toContain(
+      cleanBranchPath,
+    )
+    expect(harness.warnings).toEqual([])
+
+    const rootHandoff = harness.createMockAgent('root-reclaim-handoff')
+    const { orchestrator: orchHandoff } = await service.activateForAgent(rootHandoff.agent)
+    expect(
+      await orchHandoff.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-branch-merged',
+        workspace: 'branch',
+        brief: 'Merged branch worker',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchHandoff.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-share-handed',
+        workspace: 'share',
+        paths: ['app.txt'],
+        brief: 'Handed off share worker',
+      }),
+    ).toMatchObject({ ok: true })
+
+    const mergedBranchPath = orchHandoff.board.member('w-branch-merged')!.workspace!.path
+    const handedSharePath = orchHandoff.board.member('w-share-handed')!.workspace!.path
+
+    writeFileSync(join(mergedBranchPath, 'merged.txt'), 'from branch\n', 'utf8')
+    cleanGit(mergedBranchPath, ['add', 'merged.txt'])
+    cleanGit(mergedBranchPath, ['commit', '-m', 'branch feature'])
+    const branchCommit = cleanGit(mergedBranchPath, ['rev-parse', 'HEAD'])
+    cleanGit(workspaceDir, ['merge', '--ff-only', branchCommit])
+
+    writeFileSync(join(handedSharePath, 'app.txt'), 'handed off\n', 'utf8')
+    writeFileSync(join(workspaceDir, 'app.txt'), 'handed off\n', 'utf8')
+
+    await harness.dispatchStop(['root-reclaim-handoff'])
+    expect(service.getSwarm('root-reclaim-handoff')).toBeNull()
+
+    await harness.dispatchDeleted(['root-reclaim-handoff'])
+
+    expect(existsSync(mergedBranchPath)).toBe(false)
+    expect(existsSync(handedSharePath)).toBe(false)
+    expect(existsSync(join(dataDir, 'root-reclaim-handoff'))).toBe(false)
+    expect(cleanGit(workspaceDir, ['worktree', 'list', '--porcelain'])).not.toContain(
+      mergedBranchPath,
+    )
+    expect(harness.warnings).toEqual([])
+  })
+
+  it('preserves dirty and unverified Private roots with warning logs while reclaiming clean roots and purging board metadata', async () => {
+    const cleanGit = (cwd: string, args: readonly string[]): string => {
+      const env = { ...process.env }
+      for (const key of Object.keys(env)) {
+        if (key.startsWith('GIT_')) Reflect.deleteProperty(env, key)
+      }
+      const res = spawnSync('git', [...args], { cwd, env, encoding: 'utf8' })
+      if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`)
+      return res.stdout.trim()
+    }
+
+    const { service, harness, dataDir } = await setupDeletionHost({ initGitRepo: true })
+
+    const rootMixed = harness.createMockAgent('root-mixed-dirty')
+    const { orchestrator } = await service.activateForAgent(rootMixed.agent)
+
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-clean-branch',
+        workspace: 'branch',
+        brief: 'Clean branch',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-dirty-branch',
+        workspace: 'branch',
+        brief: 'Dirty uncommitted branch',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-unmerged-branch',
+        workspace: 'branch',
+        brief: 'Unmerged commit branch',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-dirty-share',
+        workspace: 'share',
+        paths: ['app.txt'],
+        brief: 'Dirty share copy',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-unverified-share',
+        workspace: 'share',
+        paths: ['app.txt'],
+        brief: 'Unverified baseline share copy',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'w-clean-share',
+        workspace: 'share',
+        paths: ['app.txt'],
+        brief: 'Clean share copy',
+      }),
+    ).toMatchObject({ ok: true })
+
+    const cleanBranch = orchestrator.board.member('w-clean-branch')!.workspace!
+    const dirtyBranch = orchestrator.board.member('w-dirty-branch')!.workspace!
+    const unmergedBranch = orchestrator.board.member('w-unmerged-branch')!.workspace!
+    const dirtyShare = orchestrator.board.member('w-dirty-share')!.workspace!
+    const unverifiedShare = orchestrator.board.member('w-unverified-share')!.workspace!
+    const cleanShare = orchestrator.board.member('w-clean-share')!.workspace!
+
+    writeFileSync(join(dirtyBranch.path, 'wip.txt'), 'uncommitted work\n', 'utf8')
+    writeFileSync(join(unmergedBranch.path, 'local.txt'), 'unmerged commit\n', 'utf8')
+    cleanGit(unmergedBranch.path, ['add', 'local.txt'])
+    cleanGit(unmergedBranch.path, ['commit', '-m', 'unmerged local commit'])
+    writeFileSync(join(dirtyShare.path, 'app.txt'), 'unmerged share edit\n', 'utf8')
+
+    const boardDir = join(dataDir, 'root-mixed-dirty')
+    rmSync(join(boardDir, 'manifests', `${unverifiedShare.id!}.json`), { force: true })
+
+    await harness.dispatchStop(['root-mixed-dirty'])
+    expect(service.getBoard('root-mixed-dirty')).not.toBeNull()
+
+    await harness.dispatchDeleted(['root-mixed-dirty'])
+
+    expect(existsSync(cleanBranch.path)).toBe(false)
+    expect(existsSync(cleanShare.path)).toBe(false)
+    expect(existsSync(join(boardDir, 'manifests', `${cleanBranch.id!}.json`))).toBe(false)
+    expect(existsSync(join(boardDir, 'manifests', `${cleanShare.id!}.json`))).toBe(false)
+
+    expect(readFileSync(join(dirtyBranch.path, 'wip.txt'), 'utf8')).toBe('uncommitted work\n')
+    expect(readFileSync(join(unmergedBranch.path, 'local.txt'), 'utf8')).toBe('unmerged commit\n')
+    expect(readFileSync(join(dirtyShare.path, 'app.txt'), 'utf8')).toBe('unmerged share edit\n')
+    expect(existsSync(unverifiedShare.path)).toBe(true)
+
+    expect(hasPersistedBoardData(boardDir)).toBe(false)
+    expect(service.getBoard('root-mixed-dirty')).toBeNull()
+    expect(existsSync(join(boardDir, 'board.jsonl'))).toBe(false)
+    expect(existsSync(join(boardDir, 'members.json'))).toBe(false)
+    expect(existsSync(join(boardDir, 'runtime.json'))).toBe(false)
+
+    for (const preservedPath of [
+      dirtyBranch.path,
+      unmergedBranch.path,
+      dirtyShare.path,
+      unverifiedShare.path,
+    ]) {
+      expect(harness.warnings.some((msg) => msg.includes(preservedPath))).toBe(true)
+    }
+    expect(harness.warnings.some((msg) => msg.includes(cleanBranch.path))).toBe(false)
+    expect(harness.warnings.some((msg) => msg.includes(cleanShare.path))).toBe(false)
+  })
+
+  it('isolates per-session batch failures, preserves untracked workspace dirs, and ignores unsafe or non-swarm session IDs', async () => {
+    const { service, harness, dataDir, profileHome } = await setupDeletionHost()
+    const executor = service.getSessionExecutor()!
+
+    const ok1 = harness.createMockAgent('batch-ok-1')
+    const ok2 = harness.createMockAgent('batch-ok-2')
+    const corrupt = harness.createMockAgent('batch-corrupt-orphan')
+    await service.activateForAgent(ok1.agent)
+    await service.activateForAgent(ok2.agent)
+    await service.activateForAgent(corrupt.agent)
+    expect(
+      await executor.saveForSession({
+        sessionId: 'batch-ok-1',
+        rev: 0,
+        createdAt: ok1.agent.session.header.createdAt,
+        provider: 'mock',
+        model: 'mock-fast',
+        effort: '',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await executor.saveForSession({
+        sessionId: 'batch-ok-2',
+        rev: 0,
+        createdAt: ok2.agent.session.header.createdAt,
+        provider: 'mock',
+        model: 'mock-fast',
+        effort: '',
+      }),
+    ).toMatchObject({ ok: true })
+
+    await harness.dispatchStop(['batch-corrupt-orphan'])
+    const corruptDir = join(dataDir, 'batch-corrupt-orphan')
+    const orphanDir = join(corruptDir, 'workspaces', 'orphan-legacy')
+    mkdirSync(orphanDir, { recursive: true })
+    writeFileSync(join(orphanDir, 'notes.txt'), 'preserve me\n', 'utf8')
+    writeFileSync(join(corruptDir, 'runtime.json'), '{broken-json', 'utf8')
+
+    const nonDirPath = join(dataDir, 'batch-failing-file')
+    writeFileSync(nonDirPath, 'not a directory', 'utf8')
+
+    const parentSentinel = join(dataDir, '..', 'escape-sentinel.txt')
+    writeFileSync(parentSentinel, 'must stay', 'utf8')
+
+    await harness.dispatchDeleted([
+      '../escape-sentinel.txt',
+      '',
+      'nested/path',
+      'CON',
+      ' leading-space',
+      null,
+      42,
+      'never-a-swarm',
+      'batch-ok-1',
+      'batch-failing-file',
+      'batch-corrupt-orphan',
+      'batch-ok-2',
+      'batch-ok-1',
+    ])
+
+    expect(existsSync(parentSentinel)).toBe(true)
+    expect(existsSync(join(dataDir, 'never-a-swarm'))).toBe(false)
+    expect(existsSync(join(dataDir, 'batch-ok-1'))).toBe(false)
+    expect(existsSync(join(dataDir, 'batch-ok-2'))).toBe(false)
+    expect(service.getSwarm('batch-ok-1')).toBeNull()
+    expect(service.getSwarm('batch-ok-2')).toBeNull()
+
+    expect(existsSync(nonDirPath)).toBe(true)
+    expect(harness.warnings.some((msg) => msg.includes('batch-failing-file'))).toBe(true)
+
+    expect(readFileSync(join(orphanDir, 'notes.txt'), 'utf8')).toBe('preserve me\n')
+    expect(hasPersistedBoardData(corruptDir)).toBe(false)
+    expect(harness.warnings.some((msg) => msg.includes(orphanDir))).toBe(true)
+
+    expect(querySqliteTable(profileHome!, 'SELECT id FROM executor_root_preferences')).toEqual([])
+  })
+
+  it('does not subscribe to workspace/session-deleted on DSH 0.3 hosts', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-delete-03-'))
+    dirs.push(root)
+    const dataDir = join(root, 'data')
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = createLifecycleHarness(ctx, root, '0.3')
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir })
+
+    const rootAgent = harness.createMockAgent('root-03-keep')
+    await ctx.agySwarm.activateForAgent(rootAgent.agent)
+    await harness.dispatchDeleted(['root-03-keep'])
+
+    expect(ctx.agySwarm.getSwarm('root-03-keep')).not.toBeNull()
+    expect(existsSync(join(dataDir, 'root-03-keep'))).toBe(true)
   })
 })

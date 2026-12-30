@@ -66,6 +66,7 @@ export interface TurnIndexRepositoryPort {
     items: readonly TurnIndexLookupItem[],
     signal?: AbortSignal,
   ): Promise<Readonly<Record<string, SwarmTurnIndexEntry>>>
+  deleteRootSession(rootSessionId: string, signal?: AbortSignal): Promise<void>
 }
 
 export interface TurnIndexPort {
@@ -100,6 +101,7 @@ export interface SessionExecutorRepositoryPort {
     readonly canCommit?: () => boolean
     readonly signal?: AbortSignal
   }) => Promise<boolean>
+  readonly deleteRootSession: (rootSessionId: string, signal?: AbortSignal) => Promise<void>
 }
 
 export type SessionExecutorValidator = (

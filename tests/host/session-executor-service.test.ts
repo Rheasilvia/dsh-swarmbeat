@@ -2,7 +2,11 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SwarmExecutorModelConfig } from '@shared'
-import { describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createHostIo, createSessionExecutorRepository } from '@host/persistence'
 import { createSessionExecutorService, type SessionExecutorRepositoryPort } from '@host/service'
 
 interface MemoryRow {
@@ -44,6 +48,12 @@ function createFakeRepository(initialDefault = ''): {
         rows.set(input.key, { rev: cur.rev + 1, raw: input.rawValue })
         homeDefault = input.rawValue
         return true
+      },
+      deleteRootSession: async (rootSessionId) => {
+        for (const key of [...rows.keys()]) {
+          const parsed: unknown = JSON.parse(key)
+          if (Array.isArray(parsed) && parsed[0] === rootSessionId) rows.delete(key)
+        }
       },
     },
   }
@@ -404,5 +414,111 @@ describe('createSessionExecutorService (in-memory Hexagonal port tests)', () => 
     } finally {
       service.dispose()
     }
+  })
+
+  it('awaits in-flight startup durability completion before deleting root executor rows', async () => {
+    const rootF = createStubAgent('root-f', 6000)
+    const ctx = createStubContext(new Map([[rootF.id, rootF]]))
+    const fake = createFakeRepository(
+      JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', effort: '' }),
+    )
+    let releaseFlush!: () => void
+    let flushEntered!: () => void
+    const flushGate = new Promise<void>((r) => {
+      releaseFlush = r
+    })
+    const flushStarted = new Promise<void>((r) => {
+      flushEntered = r
+    })
+    const service = createSessionExecutorService(
+      ctx,
+      {
+        repository: fake.repository,
+        confirmSessionDurable: async () => {
+          flushEntered()
+          await flushGate
+        },
+        validateConfig: async () => null,
+      },
+      () => true,
+    )
+    try {
+      ctx.emit('session/created', rootF.session)
+      const startupDone = ctx.serial('agent/created', { agent: rootF, source: 'startup' })
+      await flushStarted
+
+      const deleteDone = service.deleteRootSession('root-f')
+      releaseFlush()
+      await Promise.all([startupDone, deleteDone])
+
+      expect([...fake.rows.keys()]).toEqual([])
+    } finally {
+      service.dispose()
+    }
+  })
+})
+
+describe('createSessionExecutorRepository.deleteRootSession (SQLite)', () => {
+  const dirs: string[] = []
+  const ios: Array<ReturnType<typeof createHostIo>> = []
+
+  afterEach(async () => {
+    for (const io of ios.splice(0)) await io.dispose()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function setupSqliteRepo() {
+    const home = mkdtempSync(join(tmpdir(), 'swarmbeat-exec-del-'))
+    dirs.push(home)
+    const ctx = new Context()
+    ctx.provide('profileContext', { home })
+    const io = createHostIo(ctx)
+    ios.push(io)
+    const repo = createSessionExecutorRepository(io)
+    return { home, io, repo }
+  }
+
+  it('no-ops without creating a SQLite file when none exists', async () => {
+    const { home, repo } = setupSqliteRepo()
+    await repo.deleteRootSession('missing-root')
+    expect(existsSync(join(home, 'swarmbeat', 'swarmbeat.sqlite'))).toBe(false)
+  })
+
+  it('deletes all createdAt generations for the target root session while preserving sibling sessions and home default', async () => {
+    const { repo } = setupSqliteRepo()
+    const cfgA = JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', effort: 'high' })
+    const cfgB = JSON.stringify({ provider: 'openai', model: 'gpt-5', effort: '' })
+    await repo.saveRootCas({ key: JSON.stringify(['sess-1', 1000]), rev: 0, rawValue: cfgA })
+    await repo.initRoot(JSON.stringify(['sess-1', 2000]), cfgB)
+    await repo.initRoot(JSON.stringify(['sess-10', 1000]), cfgB)
+    await repo.initRoot(JSON.stringify(['other', 1000]), cfgA)
+
+    await repo.deleteRootSession('sess-1')
+
+    expect(await repo.readRoot(JSON.stringify(['sess-1', 1000]))).toEqual({
+      rev: 0,
+      provider: '',
+      model: '',
+      effort: '',
+    })
+    expect(await repo.readRoot(JSON.stringify(['sess-1', 2000]))).toEqual({
+      rev: 0,
+      provider: '',
+      model: '',
+      effort: '',
+    })
+    expect(await repo.readRoot(JSON.stringify(['sess-10', 1000]))).toEqual({
+      rev: 0,
+      provider: 'openai',
+      model: 'gpt-5',
+      effort: '',
+    })
+    expect(await repo.readRoot(JSON.stringify(['other', 1000]))).toEqual({
+      rev: 0,
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      effort: 'high',
+    })
+    expect(await repo.readHomeDefault()).toBe(cfgA)
   })
 })

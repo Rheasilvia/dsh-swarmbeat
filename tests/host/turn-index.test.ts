@@ -18,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import * as hostPlugin from '@host'
+import { createHostIo, createTurnIndexRepository } from '@host/persistence'
 import { createTurnIndexService, type TurnIndexRepositoryPort } from '@host/service'
 import { SwarmTurnIndexResponseSchema } from '@shared'
 
@@ -248,8 +249,11 @@ describe('Turn index service boundaries', () => {
     })
     const upsert = vi.fn<TurnIndexRepositoryPort['upsert']>().mockResolvedValue(undefined)
     const readBatch = vi.fn<TurnIndexRepositoryPort['readBatch']>().mockResolvedValue({})
-    const index = createTurnIndexService(ctx, { upsert, readBatch })
-    return { index, agent, upsert, readBatch }
+    const deleteRootSession = vi
+      .fn<TurnIndexRepositoryPort['deleteRootSession']>()
+      .mockResolvedValue(undefined)
+    const index = createTurnIndexService(ctx, { upsert, readBatch, deleteRootSession })
+    return { index, agent, upsert, readBatch, deleteRootSession }
   }
 
   it.each([
@@ -304,6 +308,46 @@ describe('Turn index service boundaries', () => {
     const { index, agent, readBatch } = setup()
     expect(await index.readBatch(agent.id, [own], { createdAt: 999 })).toEqual({ turns: {} })
     expect(readBatch).not.toHaveBeenCalled()
+  })
+
+  it('awaits pending writes and clears dedup state on TurnIndexService.deleteRootSession', async () => {
+    const { index, agent, upsert, deleteRootSession } = setup()
+    let releaseUpsert!: () => void
+    let markStarted!: () => void
+    const upsertStarted = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const upsertOrder: string[] = []
+    upsert.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          upsertOrder.push('upsert-start')
+          markStarted()
+          releaseUpsert = () => {
+            upsertOrder.push('upsert-end')
+            resolve()
+          }
+        }),
+    )
+    deleteRootSession.mockImplementation(async () => {
+      upsertOrder.push('delete')
+    })
+
+    index.recordConfirmedState(agent, snapshot)
+    await upsertStarted
+    const delPromise = index.deleteRootSession(agent.id)
+    releaseUpsert()
+    await delPromise
+
+    expect(upsertOrder).toEqual(['upsert-start', 'upsert-end', 'delete'])
+    expect(deleteRootSession).toHaveBeenCalledWith(agent.id, undefined)
+
+    await index.deleteRootSession('../unsafe')
+    expect(deleteRootSession).toHaveBeenCalledTimes(1)
+
+    index.recordConfirmedState(agent, snapshot)
+    await index.readBatch(agent.id, [own])
+    expect(upsert).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -640,5 +684,76 @@ describe('SwarmBeat-owned Turn Index', () => {
       'minimal mock without turnBoundaryOf',
     )
     expect(() => minOrch.onTurnStart('coordinator')).not.toThrow()
+  })
+
+  it('deletes root session rows in SQLite and fallback JSON without creating missing storage', async () => {
+    const root = makeTempDir('swarmbeat-turn-del-')
+    const profileHome = join(root, 'profile')
+    mkdirSync(profileHome, { recursive: true })
+    const sqliteCtx = new Context()
+    contexts.push(sqliteCtx)
+    sqliteCtx.provide('profileContext', { home: profileHome })
+    const sqliteIo = createHostIo(sqliteCtx)
+    const sqliteRepo = createTurnIndexRepository(sqliteIo, {
+      resolveBoardDir: (id) => join(root, 'boards-sqlite', id),
+    })
+
+    try {
+      await sqliteRepo.deleteRootSession('absent-root')
+      expect(existsSync(join(profileHome, 'swarmbeat', 'swarmbeat.sqlite'))).toBe(false)
+
+      await sqliteRepo.upsert(
+        { rootSessionId: 'root-a', sessionCreatedAt: 1000, turnNumber: 1, openingSeq: 0 },
+        { finished: false, hasWorkers: true },
+      )
+      await sqliteRepo.upsert(
+        { rootSessionId: 'root-a', sessionCreatedAt: 2000, turnNumber: 2, openingSeq: 4 },
+        { finished: true, hasWorkers: true },
+      )
+      await sqliteRepo.upsert(
+        { rootSessionId: 'root-b', sessionCreatedAt: 1000, turnNumber: 1, openingSeq: 0 },
+        { finished: false, hasWorkers: false },
+      )
+
+      await sqliteRepo.deleteRootSession('root-a')
+
+      expect(
+        await sqliteRepo.readBatch('root-a', 1000, [{ turnNumber: 1, openingSeq: 0 }]),
+      ).toEqual({})
+      expect(
+        await sqliteRepo.readBatch('root-a', 2000, [{ turnNumber: 2, openingSeq: 4 }]),
+      ).toEqual({})
+      expect(
+        await sqliteRepo.readBatch('root-b', 1000, [{ turnNumber: 1, openingSeq: 0 }]),
+      ).toEqual({ '1:0': { finished: false, hasWorkers: false } })
+    } finally {
+      await sqliteIo.dispose()
+    }
+
+    const fallbackCtx = new Context()
+    contexts.push(fallbackCtx)
+    const fallbackIo = createHostIo(fallbackCtx)
+    const fallbackBoards = join(root, 'boards-fallback')
+    const fallbackRepo = createTurnIndexRepository(fallbackIo, {
+      resolveBoardDir: (id) => join(fallbackBoards, id),
+    })
+    try {
+      await fallbackRepo.deleteRootSession('missing-fallback')
+      expect(existsSync(join(fallbackBoards, 'missing-fallback'))).toBe(false)
+
+      await fallbackRepo.upsert(
+        { rootSessionId: 'fb-a', sessionCreatedAt: 1000, turnNumber: 1, openingSeq: 0 },
+        { finished: false, hasWorkers: true },
+      )
+      expect(existsSync(join(fallbackBoards, 'fb-a', 'turn-index.json'))).toBe(true)
+
+      await fallbackRepo.deleteRootSession('fb-a')
+      expect(existsSync(join(fallbackBoards, 'fb-a', 'turn-index.json'))).toBe(false)
+      expect(
+        await fallbackRepo.readBatch('fb-a', 1000, [{ turnNumber: 1, openingSeq: 0 }]),
+      ).toEqual({})
+    } finally {
+      await fallbackIo.dispose()
+    }
   })
 })

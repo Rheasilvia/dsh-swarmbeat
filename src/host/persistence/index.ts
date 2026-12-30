@@ -58,6 +58,13 @@ export {
   type PersistedSwarmStatusReport,
 } from './board/reader.ts'
 export {
+  inspectBoardForPurge,
+  purgeBoardDirectory,
+  type BoardPurgeInspection,
+  type BoardPurgeResult,
+  type RemainingWorkspaceEntry,
+} from './board/purge.ts'
+export {
   BoardEventsLog,
   EVENTS_CHECKPOINT_INTERVAL,
   type AppendBoardEventInput,
