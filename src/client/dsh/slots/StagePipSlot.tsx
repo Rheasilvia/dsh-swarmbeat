@@ -1,5 +1,10 @@
 import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {
+  PropsLocale,
+  PropsRenderFactories,
+  PropsRuntime,
+  Translate,
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   createElement,
   useCallback,
@@ -31,7 +36,8 @@ import { withSlotErrorBoundary } from './registry.ts'
 import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type StagePipOverlaySlotProps = PropsRuntime<'conversation.input.overlay'> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  Partial<PropsRenderFactories>
 
 type SessionsHook = StagePipOverlaySlotProps['useSessions']
 type InputHook = StagePipOverlaySlotProps['useInput']
@@ -102,6 +108,7 @@ interface BoundStagePipProps {
   readonly useSessions: SessionsHook
   readonly useInput?: InputHook | undefined
   readonly inputActions?: InputActions | undefined
+  readonly renderFactorySlot?: unknown
   readonly t: Translate<SwarmLocaleKey>
   readonly syncStore: BoardSyncStore
   readonly liveStore: SwarmLiveStore
@@ -115,6 +122,7 @@ function BoundStagePip({
   useSessions,
   useInput,
   inputActions,
+  renderFactorySlot,
   t,
   syncStore,
   liveStore,
@@ -129,7 +137,10 @@ function BoundStagePip({
   const swarmId = snapshot?.swarmId ?? null
   const prefs = useUiPreferences(uiPrefsStore)
   const runtime = useStageSwarmRuntime(uiPrefsStore, swarmId)
-  const documentRenderers = useMemo(() => createDshStageDocumentRenderers(t), [t])
+  const documentRenderers = useMemo(
+    () => createDshStageDocumentRenderers(t, { renderFactorySlot }),
+    [renderFactorySlot, t],
+  )
 
   const prevSwarmIdRef = useRef<string | null>(swarmId)
 
@@ -246,6 +257,7 @@ export function createStagePipSlot(
         useSessions: props.useSessions,
         useInput: typeof props.useInput === 'function' ? props.useInput : undefined,
         inputActions: props.inputActions,
+        renderFactorySlot: props.renderFactorySlot,
         t: typeof props.t === 'function' ? props.t : fallbackT,
         syncStore,
         liveStore,

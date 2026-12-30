@@ -10,8 +10,9 @@ import {
   useUiPreferences,
   type UiPreferencesStore,
 } from '@client/prefs'
-import { SwarmBoardTab, type SwarmLocaleKey } from '@client/ui'
+import { SwarmBoardTab, type StageDocumentRenderers, type SwarmLocaleKey } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES, type PreviewScenarioId } from '@fixtures/swarm-scenarios'
+import { createPlaygroundDocumentRenderers } from './PlaygroundCodeViewer.tsx'
 import { SwarmPlaygroundChatColumn } from './SwarmPlaygroundChatColumn.tsx'
 import { SwarmPlaygroundHeader } from './SwarmPlaygroundHeader.tsx'
 import css from './SwarmPlaygroundWorkbench.module.css'
@@ -97,6 +98,10 @@ export function SwarmPlaygroundWorkbench({
   const sampleOverviewError = pt('playground.overviewSampleError')
   const stageSnapshot = useMemo(() => buildPreviewStageSnapshot(fixture), [fixture])
   const stageFetch = useMemo(() => createPlaygroundStageFetch(), [])
+  const documentRenderers: StageDocumentRenderers = useMemo(
+    () => createPlaygroundDocumentRenderers(t),
+    [t],
+  )
 
   const syncState: BoardSyncState = useMemo(() => {
     const overviewState = buildPreviewOverviewState(fixture, overviewMode, sampleOverviewError)
@@ -248,6 +253,7 @@ export function SwarmPlaygroundWorkbench({
           stageMinimized={stageRuntime.minimized}
           selectedStageArtifactId={stageRuntime.selectedArtifactId}
           stageFetch={stageFetch}
+          documentRenderers={documentRenderers}
           wakePayload={wakePayload}
           previewWaitingSince={previewWaitingSince}
           turnProcessOpen={turnProcessOpen}
@@ -267,6 +273,7 @@ export function SwarmPlaygroundWorkbench({
             t={t}
             sessionUsage={sessionUsage}
             fetchImpl={stageFetch}
+            documentRenderers={documentRenderers}
             onRetry={handleRetry}
             onOpenWorkerChat={setOpenedChat}
           />

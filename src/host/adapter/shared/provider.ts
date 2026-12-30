@@ -4,6 +4,7 @@ import type {
   DshRuntimeProvider,
   DshRuntimeProviderService,
 } from '@host/adapter'
+import { registerWorkspaceHooks } from './hooks.ts'
 import { canActivateMemberViaSubagent } from './setup.ts'
 
 type Operations = Omit<DshRuntimeProvider, 'canActivateViaSubagent'>
@@ -12,10 +13,13 @@ export function defineProvider(operations: (toolkit: DshProviderToolkit) => Oper
   function createProvider(toolkit: DshProviderToolkit): DshRuntimeProvider {
     const adapter = operations(toolkit)
     const { authorizeWorkspaces } = toolkit.isolation
+    const extraHooks = adapter.registerWorkspaceLifecycleHooks
     return {
       ...adapter,
       canActivateViaSubagent: (ctx, spec, parent) =>
         canActivateMemberViaSubagent(toolkit, ctx, spec, parent),
+      registerWorkspaceLifecycleHooks: (ctx, handlers) =>
+        registerWorkspaceHooks(toolkit, ctx, handlers, extraHooks?.(ctx, handlers)),
       async createMemberSession(input) {
         await authorizeWorkspaces(input.workspaceAuthority, input.spec.name, input.spec)
         return adapter.createMemberSession(input)

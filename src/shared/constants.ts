@@ -118,6 +118,7 @@ export const STAGE_ARTIFACT_KINDS = [
   'markdown',
   'data',
   'mermaid',
+  'code',
 ] as const
 export const STAGE_ARTIFACT_SOURCES = ['publish', 'refresh', 'discovery'] as const
 export const MEMBER_MANUAL_PAUSE_STATES = ['stopping', 'unconfirmed', 'paused'] as const
@@ -142,6 +143,7 @@ export const SWARM_ADD_ERROR_CODES = [
   'source_unavailable',
   'no_ended_turn',
   'fork_boundary_unsupported',
+  'multi_dir_workspace_unsupported',
   'partial_failure',
 ] as const
 

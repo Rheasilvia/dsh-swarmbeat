@@ -16,6 +16,7 @@ import type {
   SwarmModelSelection,
   SwarmPromptTarget,
   SwarmTurnDelivery,
+  SwarmWorkspacePreflightInput,
   SwitchModelOptions,
 } from './adapter.ts'
 import {
@@ -98,6 +99,7 @@ export type {
   SwarmTurnDelivery,
   SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
+  SwarmWorkspacePreflightInput,
   SwitchModelOptions,
   TurnStartOptions,
 }

@@ -8,6 +8,7 @@ import type {
   MemberConfinementState,
   memberWorkspacesOf,
   SwarmMemberRecord,
+  SwarmWorkspaceMode,
   WorkspaceDescriptor,
 } from '@shared'
 import type { CreateMemberSpec } from '@host/swarm'
@@ -89,6 +90,22 @@ export type DshRequestFailureHandler = (
   event: DshRequestFailureEvent,
 ) => Promise<'handled' | 'delegate'>
 
+export interface DshWorkspaceActivityEntry {
+  readonly id: string
+  readonly label?: string
+}
+
+export interface DshWorkspaceActivityItem {
+  readonly kind: 'subagent'
+  readonly items?: readonly DshWorkspaceActivityEntry[]
+}
+
+export interface DshWorkspaceLifecycleHandlers {
+  readonly reportActivity: (sessionId: string) => readonly DshWorkspaceActivityItem[]
+  readonly onSessionsStopped: (sessionIds: readonly string[]) => Promise<void>
+  readonly onSessionsDeleted?: ((sessionIds: readonly string[]) => Promise<void>) | undefined
+}
+
 export interface DshPreStepBoundaryCheckInput {
   readonly ctx: Context
   readonly agent: Agent
@@ -100,14 +117,26 @@ export interface DshPreStepBoundaryCheckInput {
 export type DshPreStepBoundaryCheckResult =
   { readonly ok: true } | { readonly ok: false; readonly reason: string }
 
+export interface DshWorkspacePreflightInput {
+  readonly ctx: Context
+  readonly rootAgent: Agent
+  readonly parentAgent: Agent
+  readonly workspaceMode: SwarmWorkspaceMode
+}
+
 export interface DshRuntimeProvider {
   readonly line: DshRuntimeLine
   canActivateViaSubagent(ctx: Context, spec: CreateMemberSpec, parentAgent: Agent): boolean
+  checkWorkspacePreflight?(input: DshWorkspacePreflightInput): void
   createMemberSession(input: DshCreateMemberSessionInput): Promise<DshCreatedMemberSession>
   resumeMemberSession(input: DshResumeMemberSessionInput): Promise<DshResumedMemberSession>
   resolveVerifierConfinement(ctx: Context, session: Agent['session']): MemberConfinementState
   bindMemberWorkspaces(input: DshMemberWorkspaceBindingInput): Promise<readonly (() => void)[]>
   registerRequestFailureHook(agent: Agent, handler: DshRequestFailureHandler): () => void
+  registerWorkspaceLifecycleHooks?(
+    ctx: Context,
+    handlers: DshWorkspaceLifecycleHandlers,
+  ): () => void
   verifyPreStepBoundary?(
     input: DshPreStepBoundaryCheckInput,
   ): Promise<DshPreStepBoundaryCheckResult> | DshPreStepBoundaryCheckResult
@@ -129,6 +158,7 @@ export interface DshProviderToolkit {
   readonly drainDisposers: typeof drainDisposers
   readonly createForkBoundaryError: (message: string, cause?: unknown) => Error
   readonly createInvalidRequestError: (message: string, cause?: unknown) => Error
+  readonly createMultiDirWorkspaceError: (message: string, cause?: unknown) => Error
   readonly assertValidMemberSeed: (seed: DshMemberSeedInput) => void
   readonly applyDshModelSelection: typeof applyDshModelSelection
   readonly toDshSelection: typeof toDshSelection

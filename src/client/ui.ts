@@ -10,6 +10,16 @@ export {
 } from './components/MemberAvatar.tsx'
 export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
+export type {
+  StageCodeRendererInput,
+  StageCodeScrollNavigation,
+  StageDocumentRenderers,
+} from './features/stage/SwarmStagePane.tsx'
+export {
+  classifyDiffLines,
+  isUnifiedDiffPath,
+  type DiffLineKind,
+} from '@client/features/stage/viewers/diff'
 export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,

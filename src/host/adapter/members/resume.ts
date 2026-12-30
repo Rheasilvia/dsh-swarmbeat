@@ -23,6 +23,7 @@ export interface AttachLiveMemberDeps extends MemberAttachBaseDeps {
   readonly member: SwarmMemberRecord
   readonly agent: Agent
   readonly cleanup?: () => Promise<void> | void
+  readonly signal?: AbortSignal | undefined
 }
 
 async function runCleanupSafe(cleanup: (() => Promise<void> | void) | undefined): Promise<void> {
@@ -50,17 +51,27 @@ export function createBlockedSwarmMemberResumeError(
 }
 
 export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<Agent | null> {
-  const latestMember = deps.getRuntime()?.resolveMember(deps.member.name) ?? null
-  const targetMember = latestMember ?? deps.member
-  const blockedWhenFinished =
-    deps.getRuntime()?.isFinished?.() === true &&
-    !getRoleCapabilities(targetMember).wakeableAfterFinish
-  if (
-    deps.isDisposed() ||
-    latestMember?.killed === true ||
-    latestMember?.retired === true ||
-    blockedWhenFinished
-  ) {
+  const isBlocked = (): boolean => {
+    const latest = deps.getRuntime()?.resolveMember(deps.member.name) ?? null
+    const target = latest ?? deps.member
+    const blockedWhenFinished =
+      deps.getRuntime()?.isFinished?.() === true && !getRoleCapabilities(target).wakeableAfterFinish
+    return (
+      deps.isDisposed() ||
+      deps.signal?.aborted === true ||
+      latest?.killed === true ||
+      latest?.retired === true ||
+      blockedWhenFinished
+    )
+  }
+  const targetMember = deps.getRuntime()?.resolveMember(deps.member.name) ?? deps.member
+  if (isBlocked()) {
+    await runCleanupSafe(deps.cleanup)
+    return null
+  }
+  const abortAttach = async (): Promise<null> => {
+    deps.registry.unmarkComposed(deps.agent)
+    deps.registry.disposeMemberDisposers(targetMember.name)
     await runCleanupSafe(deps.cleanup)
     return null
   }
@@ -99,12 +110,17 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
       await runCleanupSafe(deps.cleanup)
       throw error
     }
+    if (isBlocked()) return abortAttach()
   }
+  if (!isCoordinatorMember(targetMember)) {
+    await restoreTurnBoundary(deps.agent, deps.signal)
+    if (isBlocked()) return abortAttach()
+  }
+  if (isBlocked()) return abortAttach()
   deps.onChildRegistered?.(deps.agent.id)
   deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
   if (deps.cleanup !== undefined)
     deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
-  if (!isCoordinatorMember(targetMember)) await restoreTurnBoundary(deps.agent)
   return deps.agent
 }
 
@@ -126,11 +142,13 @@ export async function reattachLiveDshMembers(deps: {
   readonly registry: DshSessionRegistry
   readonly members: readonly SwarmMemberRecord[]
   readonly attach: (member: SwarmMemberRecord, live: Agent) => Promise<Agent | null>
+  readonly signal?: AbortSignal | undefined
 }): Promise<void> {
-  if (deps.isDisposed()) return
+  if (deps.isDisposed() || deps.signal?.aborted) return
   const agents = lookupOptionalService(deps.ctx, 'agents')
   if (agents === undefined) return
   for (const member of deps.members) {
+    if (deps.isDisposed() || deps.signal?.aborted) return
     if (member.killed || member.retired === true || isCoordinatorMember(member)) {
       continue
     }
@@ -177,6 +195,10 @@ export async function handleDshMemberCreated(
         runtime?.onConfinementResolved?.(pending.spec.name, state)
       },
     })
+    if (deps.isDisposed()) {
+      deps.registry.unmarkComposed(deps.agent)
+      deps.registry.disposeMemberDisposers(pending.spec.name)
+    }
     return
   }
   if (deps.isDisposed() || deps.agent.id === deps.rootAgentId) return
@@ -231,6 +253,7 @@ export async function resumeDshMember(
   return attachLiveDshMember({
     ...attachDeps,
     agent: resumed.agent,
+    ...(signal !== undefined ? { signal } : {}),
     cleanup: async () => {
       await resumed.dispose().catch(() => undefined)
     },

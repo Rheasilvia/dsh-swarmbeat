@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { SwarmExecutorModelConfig } from '@shared'
+import { parseExecutorRootSessionId, type SwarmExecutorModelConfig } from '@shared'
 import { SqliteStorageError } from '../core/diagnostics.ts'
 import type { HostIo } from './io.ts'
 import type { SqliteComponentSchema } from './migrate.ts'
@@ -23,6 +23,7 @@ export interface SessionExecutorRepository {
   readonly readRoot: (key: string, signal?: AbortSignal) => Promise<PersistedSessionExecutorRecord>
   readonly initRoot: (key: string, rawValue: string, signal?: AbortSignal) => Promise<void>
   readonly saveRootCas: (input: SaveSessionExecutorCasInput) => Promise<boolean>
+  readonly deleteRootSession: (rootSessionId: string, signal?: AbortSignal) => Promise<void>
 }
 
 interface Statements {
@@ -31,6 +32,8 @@ interface Statements {
   readonly init: StatementSync
   readonly save: StatementSync
   readonly remember: StatementSync
+  readonly allIds: StatementSync
+  readonly del: StatementSync
 }
 
 export const EMPTY_EXECUTOR_CONFIG: SwarmExecutorModelConfig = {
@@ -110,6 +113,8 @@ export function createSessionExecutorRepository(
         remember: db.prepare(
           "INSERT INTO executor_home_defaults VALUES('default',?) ON CONFLICT(scope) DO UPDATE SET value=excluded.value",
         ),
+        allIds: db.prepare('SELECT id FROM executor_root_preferences'),
+        del: db.prepare('DELETE FROM executor_root_preferences WHERE id=?'),
       }
       cache.set(db, s)
     }
@@ -204,6 +209,28 @@ export function createSessionExecutorRepository(
         {
           ...(input.signal !== undefined ? { signal: input.signal } : {}),
         },
+      )
+    },
+    deleteRootSession: async (rootSessionId, signal) => {
+      if (!io.hasProfile() || !io.hasSqliteFile()) return
+      const ensured = await io.ensureSqliteComponent(getSchema(), 'read', {
+        ...(signal !== undefined ? { signal } : {}),
+      })
+      if (ensured.status === 'uninitialized') return
+      await io.runSqliteWrite(
+        (db) => {
+          const s = stmts(db)
+          const rows = s.allIds.all() as ReadonlyArray<{ readonly id?: unknown }>
+          for (const row of rows) {
+            if (
+              typeof row.id === 'string' &&
+              parseExecutorRootSessionId(row.id) === rootSessionId
+            ) {
+              s.del.run(row.id)
+            }
+          }
+        },
+        { ...(signal !== undefined ? { signal } : {}) },
       )
     },
   }

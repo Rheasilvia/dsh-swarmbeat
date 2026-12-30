@@ -24,3 +24,8 @@ export type {
 }
 export { assessHandoff } from './handoff.ts'
 export { assertWorkspaceOwnership, type WorkspaceLocation } from './manifest.ts'
+export {
+  reclaimPrivateWorkspaces,
+  type PreservedPrivateWorkspace,
+  type ReclaimPrivateWorkspacesResult,
+} from './reclaim.ts'

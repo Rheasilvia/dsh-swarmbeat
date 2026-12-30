@@ -2631,4 +2631,112 @@ describe('stage discovery (watcher and reconciliation)', () => {
       orch.board.stageSnapshot().artifacts.find((item) => item.target === 'while-paused.html'),
     ).toBeUndefined()
   })
+
+  it('excludes source code and patches from passive watch and [done] posts while supporting explicit stage_artifact, hot-reload, dedupe, and containment', async () => {
+    const { root, ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+
+    const outsideSecret = join(root, 'outside.ts')
+    writeFileSync(outsideSecret, 'export const secret = true\n', 'utf8')
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coder',
+      brief: 'Implement and stage code artifacts explicitly',
+      workspace: 'inherit',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('coder')
+
+    mkdirSync(join(ws, 'src'), { recursive: true })
+    mkdirSync(join(ws, 'patches'), { recursive: true })
+    mkdirSync(join(ws, '.git'), { recursive: true })
+    writeFileSync(join(ws, 'src/app.ts'), 'export const v = 1\n', 'utf8')
+    writeFileSync(join(ws, 'src/unstaged.ts'), 'export const noise = true\n', 'utf8')
+    writeFileSync(join(ws, 'patches/fix.diff'), '--- a/src/app.ts\n+++ b/src/app.ts\n', 'utf8')
+    writeFileSync(join(ws, 'patches/review.patch'), '@@ -1 +1 @@\n-old\n+new\n', 'utf8')
+    writeFileSync(join(ws, '.env'), 'API_MODE=dev\n', 'utf8')
+    writeFileSync(join(ws, '.dockerfile'), 'FROM node:24\n', 'utf8')
+    writeFileSync(join(ws, '.git/hook.sh'), '#!/bin/sh\n', 'utf8')
+    symlinkSync(outsideSecret, join(ws, 'src/escape.ts'))
+
+    await sleep(90)
+    expect(orch.board.stageSnapshot().artifacts).toHaveLength(0)
+
+    await orch.executeTool('coder', 'post_message', {
+      to: ['@coordinator'],
+      text: '@coordinator [done] Updated src/app.ts, patches/fix.diff, patches/review.patch, and .env.',
+    })
+    expect(orch.board.stageSnapshot().artifacts).toHaveLength(0)
+
+    const stagedTs = await orch.executeTool('coder', 'stage_artifact', {
+      path: 'src/app.ts',
+      title: 'App Entry',
+    })
+    const stagedDiff = await orch.executeTool('coder', 'stage_artifact', {
+      path: 'patches/fix.diff',
+      title: 'Fix Diff',
+    })
+    const stagedEnv = await orch.executeTool('coder', 'stage_artifact', {
+      path: '.env',
+      title: 'Env Config',
+    })
+    const stagedDocker = await orch.executeTool('coder', 'stage_artifact', {
+      path: '.dockerfile',
+      title: 'Dockerfile',
+    })
+    expect(stagedTs).toMatchObject({ ok: true, revision: 1, hotReload: true })
+    expect(stagedDiff).toMatchObject({ ok: true, revision: 1, hotReload: true })
+    expect(stagedEnv).toMatchObject({ ok: true, revision: 1, hotReload: true })
+    expect(stagedDocker).toMatchObject({ ok: true, revision: 1, hotReload: true })
+
+    const repeatTs = await orch.executeTool('coder', 'stage_artifact', {
+      path: './src/app.ts',
+    })
+    expect(repeatTs).toMatchObject({
+      ok: true,
+      unchanged: true,
+      artifactId: stagedTs.artifactId,
+      revision: 1,
+    })
+
+    expect(
+      orch.board.stageSnapshot().artifacts.map((item) => [item.target, item.kind, item.explicit]),
+    ).toEqual([
+      ['src/app.ts', 'code', true],
+      ['patches/fix.diff', 'code', true],
+      ['.env', 'code', true],
+      ['.dockerfile', 'code', true],
+    ])
+
+    await expect(
+      orch.executeTool('coder', 'stage_artifact', { path: '../outside.ts' }),
+    ).rejects.toThrow()
+    await expect(
+      orch.executeTool('coder', 'stage_artifact', { path: 'src/escape.ts' }),
+    ).rejects.toThrow(/escapes/i)
+    await expect(
+      orch.executeTool('coder', 'stage_artifact', { path: '.git/hook.sh' }),
+    ).rejects.toThrow(/escapes/i)
+
+    writeFileSync(join(ws, 'src/unstaged.ts'), 'export const noise = 2\n', 'utf8')
+    writeFileSync(join(ws, 'patches/review.patch'), '@@ -1 +1 @@\n-old\n+newer\n', 'utf8')
+    writeFileSync(join(ws, 'src/app.ts'), 'export const v = 2\n', 'utf8')
+    writeFileSync(join(ws, 'patches/fix.diff'), '--- a/src/app.ts\n+++ b/src/app.ts\n+v2\n', 'utf8')
+    writeFileSync(join(ws, '.env'), 'API_MODE=staging\n', 'utf8')
+
+    await vi.waitFor(() => {
+      const artifacts = orch.board.stageSnapshot().artifacts
+      expect(artifacts.find((item) => item.target === 'src/app.ts')?.revision).toBe(2)
+      expect(artifacts.find((item) => item.target === 'patches/fix.diff')?.revision).toBe(2)
+      expect(artifacts.find((item) => item.target === '.env')?.revision).toBe(2)
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'src/unstaged.ts'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'patches/review.patch'),
+    ).toBeUndefined()
+  })
 })
