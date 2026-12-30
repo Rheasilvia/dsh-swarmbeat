@@ -1,6 +1,6 @@
 # 0042. DSH 0.4 session lifecycle, Stage code viewer, and multi-directory boundary
 
-**Status** Proposed 2026-12-30 (Stage UI layout pending Playground prototype confirmation)
+**Status** Proposed 2026-12-30 (Stage UI Variant D1 confirmed on `prototype/stage-code-viewer`; finalize after integration)
 
 ## Context
 
@@ -14,9 +14,13 @@ DeepSeek Harness `0.4.x` introduced three runtime capabilities that interact dir
    - On `workspace/session-stop`, halt timers and wakes, dispose all managed and direct child Agent handles in parallel within DSH's `deleteReleaseTimeoutMs` (`3_000ms`), and close the **Board** and **Swarm Stage** watcher without marking the **Board** **Finished**, so unarchived sessions keep **Restart Recovery**.
    - On `workspace/session-deleted`, permanently delete the root session's **Board** files, cold cache, and shared SQLite rows (`executor_root_preferences`, `turn_index`), and reclaim clean or verified-handoff **Private roots**. Preserve dirty or unverified-handoff **Private roots** on disk with a warning log, matching DSH's own non-force worktree policy and [ADR-0037](0037-private-workspace-ownership.md).
 
-2. **Explicit `code` **Stage Artifact** reusing DSH `code.viewer`.**
+2. **Explicit `code` **Stage Artifact** reusing DSH `code.viewer` (Variant D1 layout).**
    - Add one unified `code` kind to `StageArtifactKind` covering source files and `.diff`/`.patch` patches, published explicitly via `stage_artifact` only and excluded from passive directory watching. Add a dedicated `Code` filter group to **Stage Browser**.
    - Extend the shared `StageDocumentRenderers` seam with `renderCode`, consumed identically by Board **Swarm Stage**, Stage PiP, and Playground. On `0.4` hosts, `createDshStageDocumentRenderers` delegates `code` artifacts, Markdown `Source` view, and JSON raw fallback to DSH's `renderFactorySlot('code.viewer', ...)` with zero bundled CodeMirror bytes.
+   - Adopt the Playground-confirmed **Variant D1 (A+ Hybrid with Floating File Index)** interaction model (captured on branch `prototype/stage-code-viewer`):
+     - Non-diff code files, Markdown `Source`, and JSON raw fallback pass straight into `code.viewer` without stacked top toolbars; the `Wrap` toggle lives alongside `StageMetaBar` actions (plus `Copy` when running the `0.3` fallback).
+     - `.diff` and `.patch` artifacts add a single slim 28px bar directly above `code.viewer` showing aggregate `+N`/`-M` counts (prefixed with `~` when truncated at the 512 KB preview cap), a green/red ratio bar (omitted in compact PiP), the active hunk badge (`@@ L<n> (i/k)` with hover header), `▲`/`▼` hunk navigation wired to `scrollportRef` (`revealLine`), and `Wrap` (plus `Copy` on `0.3` fallback).
+     - When a unified diff modifies more than one file, the slim bar adds a left-side `N files ▾` toggle pill (omitted for single-file diffs) that opens an absolutely positioned floating file-index popover over the viewer without shrinking code height. The popover includes a filter input at 6+ files, per-file `M`/`A`/`D` status, path + bold filename, and colored `+N`/`-M` counts; clicking a file jumps via `revealLine` and closes the popover, and `Escape` or outside click dismisses it.
    - Verify structural compatibility against `@deepseek-ai/dsh-client-ui-code-viewer/client` in `types/dsh-04/contract-check.ts` while keeping `src/client/` free of `0.4`-only package imports so `typecheck:03` stays green.
    - On `0.3` hosts or chunk-load failure, fall back to a dependency-free monospace renderer with line numbers and `.diff`/`.patch` (`+`/`-`/`@@`) tinting within existing bundle limits.
 
@@ -30,9 +34,10 @@ DeepSeek Harness `0.4.x` introduced three runtime capabilities that interact dir
 - **Marking the Board Finished on `workspace/session-stop`**: Rejected because DSH intentionally dispatches the same event for archive-with-stop and deletion; marking **Finished** would break **Restart Recovery** after unarchive.
 - **Relaxing `verifyIsolatedBoundary` for `session-environment` roots**: Rejected because it would allow isolated `branch`/`share` workers to write sibling repositories directly.
 - **Splitting `code` and `diff` into two wire kinds**: Rejected because `code.viewer` resolves language and unified-diff highlighting from `path`, so one `code` kind avoids duplicating viewer routing and wire schemas.
+- **Alternative Stage code/diff layouts prototyped on `prototype/stage-code-viewer` (Variants A, B, C, inline drawer, and D2 native `<select>`)**: Pure passthrough (A) omitted at-a-glance diff `+N`/`-M` stats; always-on top strip (B) and heavy review header (C) duplicated `StageMetaBar` or added stacked toolbars; an inline expanded file drawer compressed the code viewport vertically; native `<select>` (D2) lacked colored per-file stats, search filtering, and clean truncation in narrow PiP.
 
 ## Consequences
 
 - Deleting an active or forked swarm session in DSH `0.4` releases child write locks within the 3-second deletion timeout and removes orphaned **Board** and SQLite records while protecting dirty **Private roots**.
-- Code and diff artifacts render with CodeMirror 6 syntax highlighting, search, and copy on DSH `0.4` without expanding the client bundle past [ADR-0033](0033-dsh-host-admission-and-adapters.md) caps, and degrade cleanly on DSH `0.3`.
+- Code and diff artifacts render with CodeMirror 6 syntax highlighting, search, and copy on DSH `0.4` without expanding the client bundle past [ADR-0033](0033-dsh-host-admission-and-adapters.md) caps, scale smoothly from single-file patches to multi-file diffs, and degrade cleanly on DSH `0.3`.
 - Multi-directory workspace users receive an immediate preflight explanation instead of a late worktree creation + rollback + `unauthorized_extra_root` failure.
