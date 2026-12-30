@@ -103,3 +103,26 @@ export interface DshSessionDataService {
     options?: DshSessionDataCreateOptions,
   ) => Promise<DshWritableSessionData>
 }
+
+export interface Dsh04EnvironmentResource {
+  readonly kind: string
+  readonly path?: string
+}
+
+export interface Dsh04Environment<TEnvId extends string = string> {
+  readonly id: TEnvId
+  readonly resources: readonly Dsh04EnvironmentResource[]
+}
+
+export interface Dsh04EnvironmentStore<TEnvId extends string = string> {
+  get(id: TEnvId): Dsh04Environment<TEnvId> | undefined
+}
+
+export interface Dsh04Workspace<TEnvId extends string = string> {
+  readonly defaultEnvironmentId: TEnvId
+}
+
+export interface Dsh04WorkspaceRegistry<TEnvId extends string = string> {
+  readonly environments: Dsh04EnvironmentStore<TEnvId>
+  resolveBySession(sessionId: SessionId): Dsh04Workspace<TEnvId> | undefined
+}

@@ -12,6 +12,7 @@ import type { ExecHostPolicyService } from '@deepseek-ai/dsh-exec-host-policy'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
+import type { EnvironmentId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
 import type { DshSandboxPolicyService } from '@host/compat'
 import type * as dsh04ProviderModule from '@host/adapter/dsh-04'
@@ -19,6 +20,7 @@ import type {
   DshExecHostPolicyService,
   DshSessionDataService,
   Dsh04WorkingDirectoryService,
+  Dsh04WorkspaceRegistry,
   Dsh04AgentRegistry,
   Dsh04RequestFinishAction,
   Dsh04RequestFinishPayload,
@@ -32,6 +34,9 @@ type CheckAgentRegistry = Assert<IsAssignable<AgentRegistry, Dsh04AgentRegistry<
 type CheckSessionDataService = Assert<IsAssignable<SessionDataService, DshSessionDataService>>
 type CheckWorkingDirectoryService = Assert<
   IsAssignable<WorkingDirectoryService, Dsh04WorkingDirectoryService>
+>
+type CheckWorkspaceRegistry = Assert<
+  IsAssignable<WorkspaceRegistry, Dsh04WorkspaceRegistry<EnvironmentId>>
 >
 type CheckExecHostPolicyService = Assert<
   IsAssignable<ExecHostPolicyService, DshExecHostPolicyService>
@@ -79,6 +84,7 @@ export type Dsh04SdkContractAssertions = readonly [
   CheckAgentRegistry,
   CheckSessionDataService,
   CheckWorkingDirectoryService,
+  CheckWorkspaceRegistry,
   CheckExecHostPolicyService,
   CheckSandboxPolicyService,
   CheckRequestFinishPayload,

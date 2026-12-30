@@ -5,6 +5,7 @@ import {
   getRoleCapabilities,
   isAuxiliaryMember,
   matchGroupMembers,
+  memberWorkspacesOf,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberDuty,
@@ -14,6 +15,7 @@ import {
   type SwarmPublicRole,
   type SwarmToolName,
   type SwarmWorkspaceMode,
+  type WorkspaceDescriptor,
 } from '@shared'
 import type { WakeEngine } from '@host/wake'
 import type { SwarmWaitDeferredResult } from './commands/outcomes.ts'
@@ -95,6 +97,12 @@ export function resolveMemberWorkspaceMode(
   if (requested !== undefined) return requested
   if (getPublicRoleCapabilities(member).readOnlyWorkspace) return 'inherit'
   return defaultMode
+}
+
+export function getForkableSourceWorkspaces(
+  source: SwarmMemberRecord,
+): readonly WorkspaceDescriptor[] {
+  return memberWorkspacesOf(source).filter((ws) => ws.kind === 'share' || ws.kind === 'branch')
 }
 
 export function expandKillMemberTargets(board: Board, rawName: string): readonly string[] {

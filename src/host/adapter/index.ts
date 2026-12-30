@@ -17,6 +17,7 @@ export {
   type DshResumedMemberSession,
   type DshRuntimeProvider,
   type DshRuntimeProviderService,
+  type DshWorkspacePreflightInput,
   type HostProviderModule,
 } from './provider.ts'
 export type { IsolationFailureCode, PinnedWorkspace } from './isolation.ts'

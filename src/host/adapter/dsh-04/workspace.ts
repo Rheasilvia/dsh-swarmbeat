@@ -3,8 +3,12 @@ import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState, WorkspaceDescriptor } from '@shared'
-import type { DshMemberWorkspaceBindingInput, DshProviderToolkit } from '@host/adapter'
-import type { Dsh04WorkingDirectoryService } from './sdk.ts'
+import type {
+  DshMemberWorkspaceBindingInput,
+  DshProviderToolkit,
+  DshWorkspacePreflightInput,
+} from '@host/adapter'
+import type { Dsh04WorkingDirectoryService, Dsh04WorkspaceRegistry } from './sdk.ts'
 import { resolveSharedVerifierConfinement } from '../shared/setup.ts'
 import {
   pinAssignedWorkspaces,
@@ -19,6 +23,44 @@ import {
   lockSessionLocalExecHost,
   verifyLocalExecHostBoundary,
 } from './exec-host.ts'
+
+export function checkDsh04WorkspacePreflight(
+  toolkit: DshProviderToolkit,
+  input: DshWorkspacePreflightInput,
+): void {
+  const { ctx, rootAgent, parentAgent, workspaceMode } = input
+  if (workspaceMode !== 'branch' && workspaceMode !== 'share') return
+  const registry = toolkit.lookupOptionalService<Partial<Dsh04WorkspaceRegistry>>(
+    parentAgent.ctx,
+    'workspaceRegistry',
+    ctx,
+  )
+  if (
+    typeof registry?.resolveBySession !== 'function' ||
+    typeof registry.environments?.get !== 'function'
+  ) {
+    return
+  }
+  const parentSessionId = parentAgent.session.id
+  const rootSessionId = rootAgent.session.id
+  const workspace =
+    registry.resolveBySession(parentSessionId) ??
+    (parentSessionId !== rootSessionId ? registry.resolveBySession(rootSessionId) : undefined)
+  if (workspace === undefined || typeof workspace.defaultEnvironmentId !== 'string') return
+  const environment = registry.environments.get(workspace.defaultEnvironmentId)
+  const resources: readonly unknown[] | undefined = environment?.resources
+  if (!Array.isArray(resources)) return
+  const dirCount = resources.filter(
+    (resource) =>
+      typeof resource === 'object' &&
+      resource !== null &&
+      (resource as { readonly kind?: unknown }).kind === 'dir',
+  ).length
+  if (dirCount < 2) return
+  throw toolkit.createMultiDirWorkspaceError(
+    `Cannot create an isolated "${workspaceMode}" worker in a multi-directory workspace (${String(dirCount)} directories mounted). DSH 0.4 automatically grants sibling workspace directories to subagent sessions at turn start, which conflicts with single-root private workspace isolation. Use workspace: "inherit" with disjoint file paths, or switch to a single-directory workspace.`,
+  )
+}
 
 export function resolveDsh04VerifierConfinement(
   toolkit: DshProviderToolkit,
