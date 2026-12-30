@@ -71,6 +71,7 @@ export const EXTENDED_LOCALE_ENTRIES = [
   ['stage.browserKind3d', '3D', '3D'],
   ['stage.browserKindMedia', '音视频', 'Media'],
   ['stage.browserKindDocs', '文档', 'Docs'],
+  ['stage.browserKindCode', '代码', 'Code'],
   ['stage.browserShowMore', '展开其余 {count} 项', 'Show {count} more'],
   ['stage.browserEmpty', '无匹配产物', 'No matching artifacts'],
   ['stage.prevArtifact', '上一个产物', 'Previous artifact'],
