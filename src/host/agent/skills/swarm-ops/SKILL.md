@@ -14,7 +14,7 @@ Broadcasts never restore stopped members. Address a stopped owner directly. Chec
 Start independent work cold. Use `fork` only for essential history through the last ended turn. Readable killed sources work. Give a new name and include new constraints in the brief. Forks exclude the open turn. Recover missing evidence before cold starts. On `quota_exceeded` reuse owners or shrink the batch. On `partial_failure` keep `started` and retry missing items.
 
 - Use `inherit` for disjoint edits. Isolate locked builds. `branch` requires a detached Git worktree. Report failure and preserve isolation.
-- Multi-directory workspaces: no `branch`/`share`; use `inherit` with disjoint paths or a single-directory workspace.
+- Multi-directory workspaces block `branch`/`share`; use `inherit` for disjoint edits or a single-directory workspace.
 - Check the scope and exclusions of each `share` copy before claiming coverage.
 - `fork` without `workspace` clones current private roots, pending edits and Git index. Session history cannot restore past files.
 - Integrate and verify changes including deletions before `kill`. Report retained paths and reasons. Push or discard only if asked.

@@ -294,7 +294,7 @@ describe('assembleSystemPrompt', () => {
         const workspacesSection =
           swarmOps.match(/## Workspaces & Quota([\s\S]*?)(?=\n## |$)/)?.[1] ?? ''
         expect(workspacesSection).toMatch(
-          /multi-directory[\s\S]{0,120}`branch`\/`share`[\s\S]{0,120}`inherit`[\s\S]{0,80}disjoint paths[\s\S]{0,60}single-directory/i,
+          /multi-directory[\s\S]{0,120}`branch`\/`share`[\s\S]{0,120}`inherit`[\s\S]{0,80}disjoint (?:edits|paths)[\s\S]{0,60}single-directory/i,
         )
       }
       expect(fullText).toMatch(/broadcasts never restore/i)
