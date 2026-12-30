@@ -8,6 +8,7 @@ import type {
   MemberConfinementState,
   memberWorkspacesOf,
   SwarmMemberRecord,
+  SwarmWorkspaceMode,
   WorkspaceDescriptor,
 } from '@shared'
 import type { CreateMemberSpec } from '@host/swarm'
@@ -116,9 +117,17 @@ export interface DshPreStepBoundaryCheckInput {
 export type DshPreStepBoundaryCheckResult =
   { readonly ok: true } | { readonly ok: false; readonly reason: string }
 
+export interface DshWorkspacePreflightInput {
+  readonly ctx: Context
+  readonly rootAgent: Agent
+  readonly parentAgent: Agent
+  readonly workspaceMode: SwarmWorkspaceMode
+}
+
 export interface DshRuntimeProvider {
   readonly line: DshRuntimeLine
   canActivateViaSubagent(ctx: Context, spec: CreateMemberSpec, parentAgent: Agent): boolean
+  checkWorkspacePreflight?(input: DshWorkspacePreflightInput): void
   createMemberSession(input: DshCreateMemberSessionInput): Promise<DshCreatedMemberSession>
   resumeMemberSession(input: DshResumeMemberSessionInput): Promise<DshResumedMemberSession>
   resolveVerifierConfinement(ctx: Context, session: Agent['session']): MemberConfinementState
@@ -149,6 +158,7 @@ export interface DshProviderToolkit {
   readonly drainDisposers: typeof drainDisposers
   readonly createForkBoundaryError: (message: string, cause?: unknown) => Error
   readonly createInvalidRequestError: (message: string, cause?: unknown) => Error
+  readonly createMultiDirWorkspaceError: (message: string, cause?: unknown) => Error
   readonly assertValidMemberSeed: (seed: DshMemberSeedInput) => void
   readonly applyDshModelSelection: typeof applyDshModelSelection
   readonly toDshSelection: typeof toDshSelection

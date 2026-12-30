@@ -15,6 +15,7 @@ import type {
   SwarmModelCatalog,
   SwarmModelSelection,
   SwarmTurnDelivery,
+  SwarmWorkspacePreflightInput,
   SwitchModelOptions,
 } from '@host/swarm'
 import { requireDshAgents, requireDshLlm } from '../compat.ts'
@@ -123,6 +124,16 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       'coordinator',
       options.awaitInitialCoordinatorTurnStart === true ? { awaitInitialTurnStart: true } : {},
     )
+  }
+
+  checkWorkspacePreflight(input: SwarmWorkspacePreflightInput): void {
+    const parentAgent = this.#reg.resolveAgentByName(this.#ctx, input.addedBy) ?? this.#root
+    this.#provider.checkWorkspacePreflight?.({
+      ctx: this.#ctx,
+      rootAgent: this.#root,
+      parentAgent,
+      workspaceMode: input.workspaceMode,
+    })
   }
 
   createCoordinator(spec: CreateCoordinatorSpec): CreatedMemberBinding {
@@ -344,17 +355,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     if (pending !== undefined) return pending
     const p = Promise.resolve()
       .then(task)
-      .finally(() => {
-        map.delete(key)
-      })
+      .finally(() => map.delete(key))
     map.set(key, p)
     return p
   }
-
   #trackAttach(name: string, task: () => Promise<Agent | null>): Promise<Agent | null> {
     return this.#inFlight(this.#attaching, name.toLowerCase(), task)
   }
-
   #attachLive(member: SwarmMemberRecord, live: Agent): Promise<Agent | null> {
     return this.#trackAttach(member.name, () =>
       attachLiveDshMember({ ...this.#attachBaseDeps, member, agent: live }),

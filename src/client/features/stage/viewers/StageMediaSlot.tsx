@@ -128,7 +128,12 @@ function renderNonMediaPreview(
       />
     )
   }
-  if (artifact.kind === 'pdf' || artifact.kind === 'markdown' || artifact.kind === 'data') {
+  if (
+    artifact.kind === 'pdf' ||
+    artifact.kind === 'markdown' ||
+    artifact.kind === 'data' ||
+    artifact.kind === 'code'
+  ) {
     return (
       <StageDocumentViewer
         swarmId={swarmId}

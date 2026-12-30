@@ -8,6 +8,7 @@ import { assertWorkspaceOwnership, assessHandoff, type WorkspaceManager } from '
 import type { Board } from '@host/board'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import { errorMessage, isSamePath, isPathWithin } from '@host/platform'
+import { getForkableSourceWorkspaces } from '../helpers.ts'
 import { SwarmAddCodedError } from './preflight.ts'
 
 export interface AllocateMemberWorkspacesInput {
@@ -19,11 +20,7 @@ export interface AllocateMemberWorkspacesInput {
   readonly forkSource: SwarmMemberRecord | null
 }
 
-export function getForkableSourceWorkspaces(
-  source: SwarmMemberRecord,
-): readonly WorkspaceDescriptor[] {
-  return memberWorkspacesOf(source).filter((ws) => ws.kind === 'share' || ws.kind === 'branch')
-}
+export { getForkableSourceWorkspaces }
 
 export async function cleanupFailedMemberSpawn(
   board: Board,

@@ -20,6 +20,7 @@ export {
   type DshWorkspaceActivityEntry,
   type DshWorkspaceActivityItem,
   type DshWorkspaceLifecycleHandlers,
+  type DshWorkspacePreflightInput,
   type HostProviderModule,
 } from './provider.ts'
 export type { IsolationFailureCode, PinnedWorkspace } from './isolation.ts'

@@ -289,6 +289,14 @@ describe('assembleSystemPrompt', () => {
       expect(surface).toMatch(/integrate[\s\S]{0,80}(?:verify[\s\S]{0,80})?`?kill`?/i)
       expect(surface).toContain('eligible tree')
       expect(surface).toContain('group:dev')
+      if (role === 'coordinator') {
+        const swarmOps = skillsForPublicRole('coordinator')[0]?.content ?? ''
+        const workspacesSection =
+          swarmOps.match(/## Workspaces & Quota([\s\S]*?)(?=\n## |$)/)?.[1] ?? ''
+        expect(workspacesSection).toMatch(
+          /multi-directory[\s\S]{0,120}`branch`\/`share`[\s\S]{0,120}`inherit`[\s\S]{0,80}disjoint (?:edits|paths)[\s\S]{0,60}single-directory/i,
+        )
+      }
       expect(fullText).toMatch(/broadcasts never restore/i)
       expect(fullText).not.toMatch(/fall back|copy fallback/i)
       expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)

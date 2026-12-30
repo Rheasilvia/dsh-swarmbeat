@@ -91,24 +91,27 @@ export function parseRelativePathSegments(
   return segments
 }
 
-const EXTENSION_GROUPS: ReadonlyArray<
-  readonly [Exclude<StageArtifactKind, 'localhost'>, readonly string[]]
-> = [
-  ['image', ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.ico']],
-  ['svg', ['.svg']],
-  ['audio', ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac']],
-  ['video', ['.mp4', '.webm', '.mov', '.m4v']],
-  ['model3d', ['.glb', '.gltf', '.obj', '.stl']],
-  ['html', ['.html', '.htm']],
-  ['pdf', ['.pdf']],
-  ['markdown', ['.md', '.markdown']],
-  ['data', ['.csv', '.tsv', '.json']],
-  ['mermaid', ['.mmd', '.mermaid']],
-]
+const STAGE_EXTENSION_MAP = new Map<string, Exclude<StageArtifactKind, 'localhost'>>()
+for (const [kind, exts] of [
+  ['image', 'png jpg jpeg webp gif bmp avif ico'],
+  ['svg', 'svg'],
+  ['audio', 'mp3 wav ogg flac m4a aac'],
+  ['video', 'mp4 webm mov m4v'],
+  ['model3d', 'glb gltf obj stl'],
+  ['html', 'html htm'],
+  ['pdf', 'pdf'],
+  ['markdown', 'md markdown'],
+  ['data', 'csv tsv json'],
+  ['mermaid', 'mmd mermaid'],
+  [
+    'code',
+    'ts tsx mts cts js jsx mjs cjs py go rs java kt c cc cpp h hpp cs rb php swift sh bash zsh sql css scss less xml yaml yml toml ini env dockerfile graphql proto vue svelte diff patch',
+  ],
+] as const) {
+  for (const ext of exts.split(' ')) STAGE_EXTENSION_MAP.set(`.${ext}`, kind)
+}
 
-export const SUPPORTED_STAGE_EXTENSIONS: readonly string[] = EXTENSION_GROUPS.flatMap(
-  ([, exts]) => exts,
-)
+export const SUPPORTED_STAGE_EXTENSIONS: readonly string[] = [...STAGE_EXTENSION_MAP.keys()]
 
 const PASSIVE_WATCH_STAGE_KINDS = new Set<StageArtifactKind>([
   'image',
@@ -184,11 +187,7 @@ export function inferStageArtifactKind(target: string, isUrl = false): StageArti
   const fileName = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean
   const dot = fileName.lastIndexOf('.')
   if (dot < 0) return null
-  const ext = fileName.slice(dot).toLowerCase()
-  for (const [kind, exts] of EXTENSION_GROUPS) {
-    if (exts.includes(ext)) return kind
-  }
-  return null
+  return STAGE_EXTENSION_MAP.get(fileName.slice(dot).toLowerCase()) ?? null
 }
 
 export function createStageArtifactDedupeKey(

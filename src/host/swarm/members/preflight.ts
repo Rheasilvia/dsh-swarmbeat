@@ -12,6 +12,7 @@ import {
   type SwarmAddErrorCode,
   type SwarmExecutorModelConfig,
   type SwarmMemberRecord,
+  type SwarmWorkspaceMode,
 } from '@shared'
 import type {
   CapturedForkCursor,
@@ -20,7 +21,12 @@ import type {
   SwarmModelSelection,
 } from '../adapter.ts'
 import { validateBatchAddArgs, type SwarmAddArgs } from '../commands/schemas.ts'
-import { buildPlannedRequests, type PlannedMemberRequest } from '../helpers.ts'
+import {
+  buildPlannedRequests,
+  getForkableSourceWorkspaces,
+  resolveMemberWorkspaceMode,
+  type PlannedMemberRequest,
+} from '../helpers.ts'
 import { reviewCapacityError } from '../tasks/review.ts'
 import { resolveAddModelSelection } from './models.ts'
 
@@ -267,6 +273,43 @@ function captureInitialForkCursor(
   }
 }
 
+export function checkWorkspaceModesPreflight(
+  adapter: SwarmAgentAdapter,
+  adderName: string,
+  args: SwarmAddArgs,
+  defaultWorkspaceMode: SwarmWorkspaceMode,
+  identities: ReadonlyMap<string, ResolvedAddIdentity>,
+  forkSource: SwarmMemberRecord | null,
+): SwarmAddFailure | null {
+  if (adapter.checkWorkspacePreflight === undefined) return null
+  const cloned =
+    forkSource && args.workspace === undefined ? getForkableSourceWorkspaces(forkSource) : []
+  const modes = new Set<SwarmWorkspaceMode>(
+    cloned.length
+      ? cloned.map((ws) => ws.kind)
+      : [...identities].map(([name, identity]) =>
+          resolveMemberWorkspaceMode(args.workspace, defaultWorkspaceMode, {
+            name,
+            ...identity,
+            public_role: identity.publicRole,
+          }),
+        ),
+  )
+  for (const workspaceMode of modes) {
+    try {
+      adapter.checkWorkspacePreflight({ addedBy: adderName, workspaceMode })
+    } catch (error) {
+      return createAddFailure(
+        error instanceof SwarmAddCodedError && error.code !== 'partial_failure'
+          ? error.code
+          : 'invalid_request',
+        errorMessage(error),
+      )
+    }
+  }
+  return null
+}
+
 export async function preflightAddWorkers(
   board: Board,
   adapter: SwarmAgentAdapter,
@@ -276,6 +319,7 @@ export async function preflightAddWorkers(
   args: SwarmAddArgs,
   channelsEnabled = true,
   executorConfig?: SwarmExecutorModelConfig,
+  defaultWorkspaceMode: SwarmWorkspaceMode = 'inherit',
 ): Promise<AddPreflightPrepared> {
   const batchError = validateBatchAddArgs(args.n, args.tasks)
   if (batchError !== null) {
@@ -297,6 +341,18 @@ export async function preflightAddWorkers(
   )
   if (!initial.ok) {
     return initial
+  }
+
+  const workspaceFailure = checkWorkspaceModesPreflight(
+    adapter,
+    initial.adder.name,
+    args,
+    defaultWorkspaceMode,
+    initial.identities,
+    initial.forkSource,
+  )
+  if (workspaceFailure !== null) {
+    return workspaceFailure
   }
 
   const caller = adapter.currentModel(board.coordinator() ?? initial.adder)
