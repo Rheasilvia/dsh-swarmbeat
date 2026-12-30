@@ -292,47 +292,50 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined {
-    const agent = isCoordinatorMember(member) ? this.#root : this.#liveMember(member)
-    return agent?.model.current()
+    return (isCoordinatorMember(member) ? this.#root : this.#liveMember(member))?.model.current()
   }
-
   async validateModel(selection: SwarmModelSelection): Promise<void> {
     await requireDshLlm(this.#ctx).resolveCallConfig(toDshSelection(selection))
   }
-
   listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> {
     return listDshModels(this.#ctx, query)
   }
-
   resolveModelInfo(provider: string, model: string) {
     return resolveDshModelInfo(this.#ctx, provider, model)
   }
-
   onBoardToolsUnlocked(member: SwarmMemberRecord): void {
-    if (!this.#disposed && member.role === 'coordinator') {
+    if (!this.#disposed && member.role === 'coordinator')
       this.#composer.unlockCoordinatorBoardTools(this.#root)
-    }
   }
-
   onStateChanged(snapshot: SwarmProjectionSnapshot): void {
     if (!this.#disposed) this.#opts.onStateChanged?.(snapshot)
   }
-
   onSwarmFinished(): void {
     if (!this.#disposed) this.#composer.detachCoordinatorSurface()
   }
-
   onSwarmReopened(): void {
     if (!this.#disposed) this.#composer.applyCoordinatorRestriction(this.#root)
   }
-
   dispose(): void {
+    this.#closeAdapter()
+    this.#reg.disposeAll()
+  }
+  disposeAndRelease(): Promise<void> {
+    const members = this.#rt?.workspaceAuthority?.members()
+    this.#closeAdapter()
+    return this.#reg.disposeAllAsync(
+      this.#ctx,
+      this.#root.id,
+      members,
+      this.#opts.onChildUnregistered,
+      [...this.#stopping.values(), ...this.#attaching.values()],
+    )
+  }
+  #closeAdapter(): void {
     this.#disposed = true
     this.#lifecycle.abort(new Error('DshAgentAdapter disposed'))
     this.#composer.detachCoordinatorSurface()
-    this.#reg.disposeAll()
   }
-
   snapshotLiveMemberStates(): ReadonlyMap<string, 'idle' | 'running'> {
     return snapshotDshLiveMemberStates(this.#ctx)
   }
@@ -352,17 +355,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     if (pending !== undefined) return pending
     const p = Promise.resolve()
       .then(task)
-      .finally(() => {
-        map.delete(key)
-      })
+      .finally(() => map.delete(key))
     map.set(key, p)
     return p
   }
-
   #trackAttach(name: string, task: () => Promise<Agent | null>): Promise<Agent | null> {
     return this.#inFlight(this.#attaching, name.toLowerCase(), task)
   }
-
   #attachLive(member: SwarmMemberRecord, live: Agent): Promise<Agent | null> {
     return this.#trackAttach(member.name, () =>
       attachLiveDshMember({ ...this.#attachBaseDeps, member, agent: live }),

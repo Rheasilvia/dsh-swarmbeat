@@ -1,6 +1,6 @@
 import { defineProvider } from '../shared/provider.ts'
 import { Dsh04BoundaryRegistry } from './boundary.ts'
-import { registerDsh04RequestFailureHook } from './hooks.ts'
+import { registerDsh04RequestFailureHook, registerDsh04WorkspaceLifecycleHooks } from './hooks.ts'
 import { resumeDsh04MemberSession } from './resume.ts'
 import { createDsh04MemberSession } from './spawn.ts'
 import {
@@ -20,6 +20,7 @@ export const { createProvider, createProviderPlugin } = defineProvider((toolkit)
     resolveVerifierConfinement: (ctx, session) =>
       resolveDsh04VerifierConfinement(toolkit, ctx, session),
     registerRequestFailureHook: registerDsh04RequestFailureHook,
+    registerWorkspaceLifecycleHooks: registerDsh04WorkspaceLifecycleHooks,
     verifyPreStepBoundary: ({ ctx, agent }) => {
       const result = boundaries.verify(toolkit, ctx, agent.session)
       return result.ok ? { ok: true } : { ok: false, reason: result.reason }

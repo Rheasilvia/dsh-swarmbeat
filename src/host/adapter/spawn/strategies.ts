@@ -36,7 +36,14 @@ export interface DshSpawnContext {
   readonly signal?: AbortSignal
 }
 
-export async function spawnDshMember(
+export function spawnDshMember(
+  spawnCtx: DshSpawnContext,
+  spec: CreateMemberSpec,
+): Promise<CreatedMemberBinding> {
+  return spawnCtx.registry.trackSpawn(runSpawnDshMember(spawnCtx, spec))
+}
+
+async function runSpawnDshMember(
   spawnCtx: DshSpawnContext,
   spec: CreateMemberSpec,
 ): Promise<CreatedMemberBinding> {
@@ -73,6 +80,14 @@ export async function spawnDshMember(
       initialTurnViaSubagent,
       ...(spawnCtx.signal !== undefined ? { signal: spawnCtx.signal } : {}),
     })
+    if (spawnCtx.signal?.aborted) {
+      await Promise.resolve()
+        .then(created.cleanup)
+        .catch(() => undefined)
+      throw spawnCtx.signal.reason instanceof Error
+        ? spawnCtx.signal.reason
+        : new Error('Swarm member creation aborted')
+    }
     if (created.sessionId !== childId) {
       spawnCtx.onChildRegistered?.(created.sessionId)
     }

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { StorageMigration } from '@host/persistence'
 import { errorMessage } from '@host/platform'
+import { isSafeSwarmId, type SwarmEntry } from './mount.ts'
 
 export function warnServiceRehydrate(ctx: Context, sessionId: string, error: unknown): void {
   const message = `swarm auto-rehydrate failed for ${sessionId}: ${errorMessage(error)}`
@@ -29,4 +31,50 @@ export function shouldAutoRehydrateBoard(
     return false
   }
   return report.status === 'unfinished' || canRecover
+}
+
+export async function rehydrateRootAgent(
+  ctx: Context,
+  migration: StorageMigration | null,
+  pending: Map<string, Promise<SwarmEntry | null>>,
+  stopEpochs: ReadonlyMap<string, number>,
+  agent: Agent,
+  canRun: (sessionId: string) => boolean,
+  getEntry: (sessionId: string) => SwarmEntry | undefined,
+  disposeRoot: (sessionId: string) => void,
+  resolveDir: (sessionId: string) => string,
+  activate: (expectedEpoch: number) => Promise<SwarmEntry | null>,
+): Promise<void> {
+  let sessionId = 'unknown'
+  let activation: Promise<SwarmEntry | null> | undefined
+  try {
+    sessionId = agent.id
+    for (;;) {
+      if (!canRun(sessionId) || !isSafeSwarmId(sessionId)) return
+      const existing = getEntry(sessionId)
+      if (existing !== undefined) {
+        if (existing.rootAgent === agent) return
+        disposeRoot(sessionId)
+      }
+      if (!shouldAutoRehydrateBoard(ctx, migration, sessionId, resolveDir(sessionId))) return
+      const expectedEpoch = stopEpochs.get(sessionId) ?? 0
+      const inFlight = pending.get(sessionId)
+      const joinedOther = inFlight !== undefined && inFlight !== activation
+      activation = joinedOther ? inFlight : activate(expectedEpoch)
+      if (!joinedOther) pending.set(sessionId, activation)
+      const entry = await activation
+      if (pending.get(sessionId) === activation) pending.delete(sessionId)
+      if (
+        (stopEpochs.get(sessionId) ?? 0) !== expectedEpoch ||
+        (entry !== null && entry.rootAgent === agent) ||
+        !joinedOther
+      ) {
+        return
+      }
+    }
+  } catch (error) {
+    warnServiceRehydrate(ctx, sessionId, error)
+  } finally {
+    if (activation !== undefined && pending.get(sessionId) === activation) pending.delete(sessionId)
+  }
 }

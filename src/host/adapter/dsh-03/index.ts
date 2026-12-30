@@ -2,7 +2,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { PinnedWorkspace } from '@host/adapter'
 import { defineProvider } from '../shared/provider.ts'
 import { resolveSharedVerifierConfinement } from '../shared/setup.ts'
-import { registerDsh03RequestFailureHook } from './hooks.ts'
+import { registerDsh03RequestFailureHook, registerDsh03WorkspaceLifecycleHooks } from './hooks.ts'
 import { resumeDsh03MemberSession } from './resume.ts'
 import { createDsh03MemberSession } from './spawn.ts'
 import { bindDsh03MemberWorkspaces } from './workspace.ts'
@@ -17,6 +17,7 @@ export const { createProvider, createProviderPlugin } = defineProvider((toolkit)
     resolveVerifierConfinement: (ctx, session) =>
       resolveSharedVerifierConfinement(toolkit, ctx, session),
     registerRequestFailureHook: registerDsh03RequestFailureHook,
+    registerWorkspaceLifecycleHooks: registerDsh03WorkspaceLifecycleHooks,
     verifyPreStepBoundary: ({ ctx, agent }) => {
       const assigned = assignments.get(agent.session)
       return assigned === undefined

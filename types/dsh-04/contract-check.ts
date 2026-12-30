@@ -11,6 +11,7 @@ import type { OptionalSessionSeq, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ExecHostPolicyService } from '@deepseek-ai/dsh-exec-host-policy'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import type {} from '@deepseek-ai/dsh-subagent'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import type { EnvironmentId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
@@ -24,6 +25,10 @@ import type {
   Dsh04AgentRegistry,
   Dsh04RequestFinishAction,
   Dsh04RequestFinishPayload,
+  Dsh04SessionActivityListener,
+  Dsh04SessionActivityRequest,
+  Dsh04SessionDeletionRequest,
+  Dsh04SessionStopRequest,
 } from '@host/adapter/dsh-04'
 
 type Assert<T extends true> = T
@@ -101,4 +106,13 @@ export type Dsh04SdkContractAssertions = readonly [
   CheckTurnBoundaryProjectionToExpected,
   CheckExpectedToTurnBoundaryProjection,
   CheckTurnBoundaryProjectionNoLegacyTurn,
+  Assert<
+    IsAssignable<Parameters<Events['workspace/session-activity']>[0], Dsh04SessionActivityRequest>
+  >,
+  Assert<IsAssignable<Dsh04SessionActivityListener, Events['workspace/session-activity']>>,
+  Assert<IsAssignable<Parameters<Events['workspace/session-stop']>[0], Dsh04SessionStopRequest>>,
+  Assert<
+    IsAssignable<Parameters<Events['workspace/session-deleted']>[0], Dsh04SessionDeletionRequest>
+  >,
+  Assert<'workspace/session-deleted' extends keyof Events ? true : false>,
 ]

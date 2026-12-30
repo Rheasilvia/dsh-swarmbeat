@@ -90,6 +90,22 @@ export type DshRequestFailureHandler = (
   event: DshRequestFailureEvent,
 ) => Promise<'handled' | 'delegate'>
 
+export interface DshWorkspaceActivityEntry {
+  readonly id: string
+  readonly label?: string
+}
+
+export interface DshWorkspaceActivityItem {
+  readonly kind: 'subagent'
+  readonly items?: readonly DshWorkspaceActivityEntry[]
+}
+
+export interface DshWorkspaceLifecycleHandlers {
+  readonly reportActivity: (sessionId: string) => readonly DshWorkspaceActivityItem[]
+  readonly onSessionsStopped: (sessionIds: readonly string[]) => Promise<void>
+  readonly onSessionsDeleted?: ((sessionIds: readonly string[]) => Promise<void>) | undefined
+}
+
 export interface DshPreStepBoundaryCheckInput {
   readonly ctx: Context
   readonly agent: Agent
@@ -117,6 +133,10 @@ export interface DshRuntimeProvider {
   resolveVerifierConfinement(ctx: Context, session: Agent['session']): MemberConfinementState
   bindMemberWorkspaces(input: DshMemberWorkspaceBindingInput): Promise<readonly (() => void)[]>
   registerRequestFailureHook(agent: Agent, handler: DshRequestFailureHandler): () => void
+  registerWorkspaceLifecycleHooks?(
+    ctx: Context,
+    handlers: DshWorkspaceLifecycleHandlers,
+  ): () => void
   verifyPreStepBoundary?(
     input: DshPreStepBoundaryCheckInput,
   ): Promise<DshPreStepBoundaryCheckResult> | DshPreStepBoundaryCheckResult

@@ -331,9 +331,10 @@ export async function mountSwarmEntry(deps: {
       ? { onMigrationInvalidated: deps.onMigrationInvalidated }
       : {}),
   })
-  const tearDown = () => {
-    adapter.dispose()
+  const tearDown = async () => {
+    const release = adapter.disposeAndRelease()
     orchestrator.close()
+    await release
   }
   const hasExistingCoordinator = orchestrator.board.member('coordinator') !== null
   try {
@@ -344,7 +345,7 @@ export async function mountSwarmEntry(deps: {
     const currentSelection = deps.rootAgent.model.current()
     if (orchestrator.board.finished) {
       if (deps.autoRehydrate) {
-        tearDown()
+        await tearDown()
         return null
       }
       await orchestrator.reopen(
@@ -377,11 +378,11 @@ export async function mountSwarmEntry(deps: {
       await adapter.reattachLiveMembers(orchestrator.board.allMembers())
     }
     if (deps.isInactiveRoot()) {
-      tearDown()
+      await tearDown()
       return null
     }
   } catch (error) {
-    tearDown()
+    await tearDown()
     throw error
   }
   return { rootSessionId: deps.rootAgent.id, rootAgent: deps.rootAgent, orchestrator, adapter }

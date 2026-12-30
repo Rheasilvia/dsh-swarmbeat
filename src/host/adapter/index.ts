@@ -17,6 +17,9 @@ export {
   type DshResumedMemberSession,
   type DshRuntimeProvider,
   type DshRuntimeProviderService,
+  type DshWorkspaceActivityEntry,
+  type DshWorkspaceActivityItem,
+  type DshWorkspaceLifecycleHandlers,
   type DshWorkspacePreflightInput,
   type HostProviderModule,
 } from './provider.ts'
