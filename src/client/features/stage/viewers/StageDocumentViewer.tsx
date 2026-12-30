@@ -315,6 +315,20 @@ export function StageDocumentViewer({
       />
     )
   }
+  if (artifactKind === 'code') {
+    const preview =
+      rawText.length > MAX_STAGE_TEXT_PREVIEW_BYTES
+        ? truncateStageTextPreview(rawText)
+        : { text: rawText, truncated: false }
+    return (
+      <div className={cx(primitives['col'], css['docScroll'])}>
+        {fetchTruncated || preview.truncated ? (
+          <output className={css['metaBanner']}>{t('stage.truncatedNotice')}</output>
+        ) : null}
+        <pre className={cx(primitives['mono'], css['rawPre'])}>{preview.text}</pre>
+      </div>
+    )
+  }
   return (
     <DataDocumentPreview
       key={artifactId}

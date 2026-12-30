@@ -3,7 +3,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { leafDirectoryLabel, parentDirectoryOf } from './curation.ts'
 
 export type StageScopeFilter = 'all' | 'delivered'
-export type StageKindGroup = 'all' | 'images' | 'html' | '3d' | 'media' | 'docs'
+export type StageKindGroup = 'all' | 'images' | 'html' | '3d' | 'media' | 'docs' | 'code'
 
 export interface StageBrowserFilter {
   readonly query: string
@@ -53,6 +53,7 @@ export const STAGE_KIND_GROUP_OPTIONS: readonly {
   { id: '3d', labelKey: 'stage.browserKind3d' },
   { id: 'media', labelKey: 'stage.browserKindMedia' },
   { id: 'docs', labelKey: 'stage.browserKindDocs' },
+  { id: 'code', labelKey: 'stage.browserKindCode' },
 ]
 
 export function matchesStageKindGroup(
@@ -64,6 +65,7 @@ export function matchesStageKindGroup(
   if (group === 'html') return kind === 'html' || kind === 'localhost'
   if (group === '3d') return kind === 'model3d'
   if (group === 'media') return kind === 'audio' || kind === 'video'
+  if (group === 'code') return kind === 'code'
   return kind === 'markdown' || kind === 'pdf' || kind === 'data' || kind === 'mermaid'
 }
 

@@ -3,7 +3,7 @@ import { extname, posix } from 'node:path'
 import { Readable } from 'node:stream'
 import { resolveStageOrigin, type Board } from '@host/board'
 import { excludeDirsForRoot, openContainedFile } from '@host/platform'
-import { normalizeStageRelativePath, type StageArtifactView } from '@shared'
+import { inferStageArtifactKind, normalizeStageRelativePath, type StageArtifactView } from '@shared'
 import { jsonResponse } from './response.ts'
 
 const U8 = '; charset=utf-8'
@@ -199,7 +199,12 @@ export function serveStageContent(board: Board, request: Request, url: URL): Res
   if (relPath === null) return jsonError(403, 'stage asset path is not allowed', request.method)
 
   const ext = extname(relPath).toLowerCase()
-  const contentType = (hasAssetParam ? STAGE_ASSET_MIME_TYPES : STAGE_PRIMARY_MIME_TYPES).get(ext)
+  const contentType =
+    !hasAssetParam && artifact.kind === 'code'
+      ? inferStageArtifactKind(relPath, false) === 'code'
+        ? `text/plain${U8}`
+        : undefined
+      : (hasAssetParam ? STAGE_ASSET_MIME_TYPES : STAGE_PRIMARY_MIME_TYPES).get(ext)
   if (contentType === undefined) {
     return jsonError(403, 'stage asset MIME type is not allowed', request.method)
   }
