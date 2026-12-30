@@ -35,6 +35,7 @@ describe('stage artifacts', () => {
       'markdown',
       'data',
       'mermaid',
+      'code',
     ])
     expectTypeOf<StageArtifactKind>().toEqualTypeOf<
       | 'image'
@@ -48,6 +49,7 @@ describe('stage artifacts', () => {
       | 'markdown'
       | 'data'
       | 'mermaid'
+      | 'code'
     >()
   })
 
@@ -144,8 +146,59 @@ describe('stage artifacts', () => {
     expect(inferStageArtifactKind('data/summary.json')).toBe('data')
     expect(inferStageArtifactKind('diagrams/arch.mmd')).toBe('mermaid')
     expect(inferStageArtifactKind('diagrams/flow.mermaid')).toBe('mermaid')
+    for (const codePath of [
+      'src/app.ts',
+      'src/App.tsx',
+      'src/mod.mts',
+      'src/mod.cts',
+      'src/index.js',
+      'src/view.jsx',
+      'src/esm.mjs',
+      'src/cjs.cjs',
+      'scripts/run.py',
+      'cmd/main.go',
+      'src/lib.rs',
+      'src/Main.java',
+      'src/Main.kt',
+      'native/a.c',
+      'native/a.cc',
+      'native/a.cpp',
+      'native/a.h',
+      'native/a.hpp',
+      'src/Program.cs',
+      'lib/app.rb',
+      'web/index.php',
+      'ios/App.swift',
+      'bin/build.sh',
+      'bin/setup.bash',
+      'bin/env.zsh',
+      'db/schema.sql',
+      'styles/app.css',
+      'styles/theme.scss',
+      'styles/base.less',
+      'config/site.xml',
+      'config/ci.yaml',
+      'config/app.yml',
+      'Cargo.toml',
+      'config/app.ini',
+      '.env',
+      'config/.env',
+      '.dockerfile',
+      'docker/app.dockerfile',
+      'api/schema.graphql',
+      'proto/service.proto',
+      'ui/Panel.vue',
+      'ui/Widget.svelte',
+      'patches/fix.diff',
+      'patches/review.patch',
+      'SRC/UPPER.TS',
+      'PATCHES/UPPER.DIFF',
+    ]) {
+      expect(inferStageArtifactKind(codePath), codePath).toBe('code')
+    }
     expect(inferStageArtifactKind('http://localhost:5173', true)).toBe('localhost')
     expect(inferStageArtifactKind('notes/readme.txt')).toBeNull()
+    expect(inferStageArtifactKind('Dockerfile')).toBeNull()
   })
 
   it('limits passive discovery to supported visual kinds', () => {
@@ -156,6 +209,7 @@ describe('stage artifacts', () => {
     expect(isPassiveWatchStageKind('markdown')).toBe(false)
     expect(isPassiveWatchStageKind('data')).toBe(false)
     expect(isPassiveWatchStageKind('mermaid')).toBe(false)
+    expect(isPassiveWatchStageKind('code')).toBe(false)
     expect(isPassiveWatchStageKind('localhost')).toBe(false)
     expect(isPassiveWatchStageKind(null)).toBe(false)
   })
@@ -210,6 +264,7 @@ describe('stage artifacts', () => {
 
   it('validates missing files and explicit publication flags', () => {
     expect(StageArtifactKindSchema.parse('model3d')).toBe('model3d')
+    expect(StageArtifactKindSchema.parse('code')).toBe('code')
     expect(StageArtifactViewSchema.parse(validArtifact)).toEqual(validArtifact)
     expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
       false,
