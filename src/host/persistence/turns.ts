@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { formatTurnIndexKey, SwarmTurnIndexEntrySchema, type SwarmTurnIndexEntry } from '@shared'
 import { ensureDir, isPlainObject } from './core/files.ts'
@@ -117,6 +117,22 @@ export function createTurnIndexRepository(
         }
       }
       return result
+    },
+
+    deleteRootSession: async (rootSessionId, signal) => {
+      if (io.hasProfile()) {
+        await sqliteRepo.deleteRootSession(rootSessionId, signal)
+        return
+      }
+      const filePath = fallbackFilePath(rootSessionId)
+      if (!existsSync(filePath)) return
+      await io.withLock(
+        `turn-index-fallback:${filePath}`,
+        () => {
+          if (existsSync(filePath)) rmSync(filePath, { force: true })
+        },
+        signal,
+      )
     },
   }
 }

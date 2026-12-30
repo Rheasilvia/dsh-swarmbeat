@@ -15,6 +15,7 @@ import type {
 export interface SessionExecutorService extends SessionExecutorPort {
   readonly lookup: (agent: Agent) => SessionExecutorSnapshot
   readonly prepareRoot: (agent: Agent) => Promise<void>
+  readonly deleteRootSession: (rootSessionId: string, signal?: AbortSignal) => Promise<void>
   readonly dispose: () => void
 }
 
@@ -33,6 +34,7 @@ export function createSessionExecutorService(
       storeState: () => 'unavailable_capability',
       lookup: (a) => ({ rev: 0, createdAt: a.session.header.createdAt, ...EMPTY }),
       prepareRoot: async () => undefined,
+      deleteRootSession: async () => undefined,
       getForSession: async () => ({ ok: false, status: 503 }),
       saveForSession: async () => ({ ok: false, status: 503 }),
       dispose: () => undefined,
@@ -46,6 +48,7 @@ export function createSessionExecutorService(
   const pending = new WeakMap<Session, string | null>()
   const needsFlush = new WeakSet<Session>()
   const completing = new WeakMap<Session, Promise<void>>()
+  const completingById = new Map<string, Promise<void>>()
   const serviceAbort = new AbortController()
 
   const combineSignal = (signal?: AbortSignal): AbortSignal =>
@@ -91,8 +94,10 @@ export function createSessionExecutorService(
       }
     })().finally(() => {
       if (completing.get(session) === task) completing.delete(session)
+      if (completingById.get(agent.id) === task) completingById.delete(agent.id)
     })
     completing.set(session, task)
+    completingById.set(agent.id, task)
     return task
   }
 
@@ -239,10 +244,18 @@ export function createSessionExecutorService(
     },
     lookup,
     prepareRoot,
+    deleteRootSession: async (rootSessionId, signal) => {
+      if (disposed || !isAvailable()) return
+      const inFlight = completingById.get(rootSessionId)
+      if (inFlight !== undefined) await inFlight.catch(() => undefined)
+      if (disposed || !isAvailable()) return
+      await repository.deleteRootSession(rootSessionId, combineSignal(signal))
+    },
     getForSession: (sessionId, signal) => runAction(sessionId, signal),
     saveForSession: (input, signal) => runAction(input.sessionId, signal, input),
     dispose: () => {
       disposed = true
+      completingById.clear()
       serviceAbort.abort(new Error('SwarmBeat session executor scope disposed'))
       offSession?.()
       offAgent?.()

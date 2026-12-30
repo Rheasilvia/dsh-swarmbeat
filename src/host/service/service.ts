@@ -103,15 +103,19 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     )
     this.sessionExecutor = executor
     this.turnIndex = turnIndex
-    const lifecycleDisposer = registerServiceWorkspaceLifecycleHooks(
-      this.ctx,
-      () => this.disposed,
-      this.swarms,
-      this.bySession,
-      this.pending,
-      this.stopEpochs,
-      this.cold,
-    )
+    const lifecycleDisposer = registerServiceWorkspaceLifecycleHooks({
+      ctx: this.ctx,
+      cfg: this.cfg,
+      isDisposed: () => this.disposed,
+      swarms: this.swarms,
+      bySession: this.bySession,
+      pending: this.pending,
+      stopEpochs: this.stopEpochs,
+      cold: this.cold,
+      migration: () => this.migration,
+      sessionExecutor: () => this.sessionExecutor,
+      turnIndex: () => this.turnIndex,
+    })
     this.teardowns.push(
       ...(lifecycleDisposer !== undefined ? [lifecycleDisposer] : []),
       () => executor.dispose(),

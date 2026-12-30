@@ -83,7 +83,8 @@ export function registerDsh04WorkspaceLifecycleHooks(
     }),
     (ctx.on.bind(ctx) as SessionDeletedSubscriber)('workspace/session-deleted', async (request) => {
       if (Array.isArray(request?.sessionIds)) {
-        await handlers.onSessionsDeleted?.(request.sessionIds)
+        const ids = request.sessionIds.filter((id): id is string => typeof id === 'string')
+        if (ids.length > 0) await handlers.onSessionsDeleted?.(ids)
       }
     }),
   ]
