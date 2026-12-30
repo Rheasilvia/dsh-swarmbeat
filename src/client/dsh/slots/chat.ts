@@ -113,6 +113,7 @@ export function registerChatSlots({
 }: RegisterChatSlotsOptions): void {
   const SwarmDockSlot = createDockSlot(syncStore, liveStore, uiPrefsStore)
   const StagePipSlot = createStagePipSlot(
+    ctx.slots,
     syncStore,
     liveStore,
     uiPrefsStore,

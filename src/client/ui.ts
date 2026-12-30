@@ -10,6 +10,11 @@ export {
 } from './components/MemberAvatar.tsx'
 export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
+export type {
+  StageCodeRendererInput,
+  StageCodeScrollNavigation,
+  StageDocumentRenderers,
+} from './features/stage/SwarmStagePane.tsx'
 export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,

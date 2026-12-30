@@ -26,6 +26,10 @@ export interface StageMetaBarProps {
   readonly jumpSeq?: ((seq: number) => void) | undefined
   readonly onRefresh: () => void
   readonly onReferenceArtifact?: ((artifact: StageArtifactView) => void) | undefined
+  readonly showCodeWrap?: boolean | undefined
+  readonly codeWrap?: boolean | undefined
+  readonly onToggleCodeWrap?: (() => void) | undefined
+  readonly fallbackCopyText?: (() => string) | null | undefined
 }
 
 export function StageMetaBar({
@@ -39,6 +43,10 @@ export function StageMetaBar({
   jumpSeq,
   onRefresh,
   onReferenceArtifact,
+  showCodeWrap = false,
+  codeWrap = false,
+  onToggleCodeWrap,
+  fallbackCopyText = null,
 }: StageMetaBarProps) {
   const canRefresh = active.kind !== 'audio' && active.kind !== 'video'
   const canCite = onReferenceArtifact !== undefined
@@ -74,6 +82,27 @@ export function StageMetaBar({
           </span>
         </div>
         <div className={css['compactActions']}>
+          {showCodeWrap && onToggleCodeWrap !== undefined ? (
+            <button
+              type="button"
+              aria-pressed={codeWrap}
+              title={codeWrap ? t('stage.codeUnwrap') : t('stage.codeWrap')}
+              className={cx(primitives['focusRing'], css['compactBtn'])}
+              onClick={onToggleCodeWrap}
+            >
+              {t('stage.wrap')}
+            </button>
+          ) : null}
+          {fallbackCopyText !== null ? (
+            <StageCopyButton
+              key={active.id}
+              idleKey="stage.copy"
+              getText={fallbackCopyText}
+              t={t}
+              withTitle
+              className={cx(primitives['focusRing'], css['compactBtn'])}
+            />
+          ) : null}
           {canCite ? (
             <button
               type="button"
@@ -183,6 +212,26 @@ export function StageMetaBar({
       </div>
 
       <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['group'])}>
+        {showCodeWrap && onToggleCodeWrap !== undefined ? (
+          <button
+            type="button"
+            aria-pressed={codeWrap}
+            title={codeWrap ? t('stage.codeUnwrap') : t('stage.codeWrap')}
+            className={cx(pillBtn, css['toggleBtn'])}
+            onClick={onToggleCodeWrap}
+          >
+            {t('stage.wrap')}
+          </button>
+        ) : null}
+        {fallbackCopyText !== null ? (
+          <StageCopyButton
+            key={active.id}
+            idleKey="stage.copy"
+            getText={fallbackCopyText}
+            t={t}
+            className={pillBtn}
+          />
+        ) : null}
         {active.seq > 0 && knownSeqs.has(active.seq) && jumpSeq !== undefined ? (
           <button type="button" className={pillBtn} onClick={() => jumpSeq(active.seq)}>
             {`#${String(active.seq)}`}

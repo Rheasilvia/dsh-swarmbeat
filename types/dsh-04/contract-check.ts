@@ -8,12 +8,23 @@ import type {
   TurnBoundaryProjection,
 } from '@deepseek-ai/dsh-agent'
 import type { OptionalSessionSeq, SessionSeq } from '@deepseek-ai/dsh-session'
+import type {
+  CodeViewerInput,
+  CodeViewerScrollNavigation,
+} from '@deepseek-ai/dsh-client-ui-code-viewer/client'
+import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { SlotFactoryMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ExecHostPolicyService } from '@deepseek-ai/dsh-exec-host-policy'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import type { EnvironmentId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
+import type {
+  DshCodeViewerInput,
+  SlotSnapshotRegistry,
+  StageCodeScrollNavigation,
+} from '@client/dsh/bridges/stage'
 import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
 import type { DshSandboxPolicyService } from '@host/compat'
 import type * as dsh04ProviderModule from '@host/adapter/dsh-04'
@@ -83,9 +94,31 @@ type CheckTurnBoundaryProjectionNoLegacyTurn = IsExactFalse<
 >
 
 type CheckDsh04ProviderModule = Assert<IsAssignable<typeof dsh04ProviderModule, HostProviderModule>>
+type CheckCodeViewerInputToSdk = Assert<IsAssignable<DshCodeViewerInput, CodeViewerInput>>
+type CheckSdkToCodeViewerInput = Assert<IsAssignable<CodeViewerInput, DshCodeViewerInput>>
+type CheckCodeScrollNavToSdk = Assert<
+  IsAssignable<StageCodeScrollNavigation, CodeViewerScrollNavigation>
+>
+type CheckSdkToCodeScrollNav = Assert<
+  IsAssignable<CodeViewerScrollNavigation, StageCodeScrollNavigation>
+>
+type CheckCodeFactorySlotToSdk = Assert<
+  IsAssignable<DshCodeViewerInput, SlotFactoryMap['code.viewer']['props']>
+>
+type CheckSdkToCodeFactorySlot = Assert<
+  IsAssignable<SlotFactoryMap['code.viewer']['props'], DshCodeViewerInput>
+>
+type CheckSlotSnapshotRegistry = Assert<IsAssignable<SlotRegistry, SlotSnapshotRegistry>>
 
 export type Dsh04SdkContractAssertions = readonly [
   CheckDsh04ProviderModule,
+  CheckCodeViewerInputToSdk,
+  CheckSdkToCodeViewerInput,
+  CheckCodeScrollNavToSdk,
+  CheckSdkToCodeScrollNav,
+  CheckCodeFactorySlotToSdk,
+  CheckSdkToCodeFactorySlot,
+  CheckSlotSnapshotRegistry,
   CheckAgentRegistry,
   CheckSessionDataService,
   CheckWorkingDirectoryService,

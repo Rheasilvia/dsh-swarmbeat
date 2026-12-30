@@ -5,7 +5,11 @@ import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { StageDocumentViewer, type StageDocumentRenderers } from './StageDocumentViewer.tsx'
+import {
+  StageDocumentViewer,
+  type StageCodeMetaActions,
+  type StageDocumentRenderers,
+} from './StageDocumentViewer.tsx'
 import { StageHtmlSandboxFrame } from './StageHtmlSandboxFrame.tsx'
 import { StageImageViewport } from './StageImageViewport.tsx'
 import { StageMermaidViewer } from './StageMermaidViewer.tsx'
@@ -23,6 +27,9 @@ export interface StageMediaSlotProps {
   readonly playingArtifactId: string | null
   readonly safeLoopbackUrl: string | null
   readonly compact?: boolean | undefined
+  readonly codeWrap?: boolean | undefined
+  readonly onToggleCodeWrap?: (() => void) | undefined
+  readonly onCodeMetaChange?: ((meta: StageCodeMetaActions | null) => void) | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl?: typeof fetch
   readonly documentRenderers?: StageDocumentRenderers | undefined
@@ -95,6 +102,9 @@ function renderNonMediaPreview(
   compact: boolean,
   refreshNonce: number,
   documentRenderers?: StageDocumentRenderers,
+  codeWrap?: boolean,
+  onToggleCodeWrap?: () => void,
+  onCodeMetaChange?: (meta: StageCodeMetaActions | null) => void,
 ) {
   if (artifact.kind === 'localhost') {
     if (safeLoopbackUrl === null) {
@@ -139,6 +149,10 @@ function renderNonMediaPreview(
         swarmId={swarmId}
         artifact={artifact}
         t={t}
+        compact={compact}
+        codeWrap={codeWrap}
+        onToggleCodeWrap={onToggleCodeWrap}
+        onCodeMetaChange={onCodeMetaChange}
         fetchImpl={fetchImpl}
         documentRenderers={documentRenderers}
         refreshNonce={refreshNonce}
@@ -199,6 +213,9 @@ export function StageMediaSlot({
   playingArtifactId,
   safeLoopbackUrl,
   compact = false,
+  codeWrap,
+  onToggleCodeWrap,
+  onCodeMetaChange,
   t,
   fetchImpl,
   documentRenderers,
@@ -257,6 +274,9 @@ export function StageMediaSlot({
           compact,
           refreshNonce,
           documentRenderers,
+          codeWrap,
+          onToggleCodeWrap,
+          onCodeMetaChange,
         )
       )}
       {mountedMedia.map((media) => {
