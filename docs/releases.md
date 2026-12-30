@@ -6,6 +6,14 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.6
+
+[GitHub Release `v0.3.6`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.6) · [ADR-0042](adr/0042-dsh-04-session-lifecycle-stage-code-viewer-and-multidir-boundary.md)
+
+- **Workspace session activity, bounded stop, and permanent deletion across DSH 0.3 and 0.4.** Normalized `workspace/session-activity`, `workspace/session-stop` (`{ sessionId }` on `0.3` and `{ sessionIds }` on `0.4`), and `workspace/session-deleted` (`0.4`) behind one runtime provider seam. Active work is reported only when an unfinished swarm has a working member (including `stopping`/`unconfirmed` manual pauses), a queued wakeup, or an active Monitor. Stopping a session aborts in-flight activations and releases child handles in parallel within DSH's 3-second budget without marking the Board Finished so Restart Recovery stays intact. Permanent deletion clears Board files, cold caches, and shared SQLite rows (`executor_root_preferences`, `turn_index`), reclaims clean or verified-handoff Private roots, and preserves dirty or unverified Private roots on disk with a warning log.
+- **Explicit `code` Stage Artifacts with DSH 0.4 `code.viewer` and Variant D1 navigation.** Added a unified `code` artifact kind for 42 source and `.diff`/`.patch` extensions (explicit via `stage_artifact` only, excluded from passive directory watching, served as `text/plain; charset=utf-8` with `nosniff` and bounded 512 KB previews) plus a bilingual **Code** filter group in **Stage Browser**. Shared `StageDocumentRenderers.renderCode` across Board Stage, Stage PiP, and Playground for `code` artifacts, Markdown `Source`, and JSON raw fallbacks—delegating reactively to DSH 0.4's `code.viewer` with zero bundled CodeMirror bytes and falling back to a dependency-free line/diff viewer on DSH 0.3 or chunk failure. Ordinary code keeps a clean passthrough with `Wrap` in `StageMetaBar`; `.diff`/`.patch` files add a 28px diff bar (`+N`/`-M`, `~` truncation marker, hunk jump via `revealLine`), and multi-file diffs add a floating filterable file-index popover that adapts cleanly to compact PiP without shrinking code height.
+- **Early multi-directory workspace preflight guard on DSH 0.4.** Rejects isolated `branch`/`share` worker allocation before creating worktrees or private copies when a DSH 0.4 `Multi-Directory Environment` mounts two or more directories (`multi_dir_workspace_unsupported`), guiding the Coordinator to `inherit` or a single-directory workspace while keeping `inherit` working and confinement fail-closed. Added a concise operational rule to `swarm-ops` within existing ADR-0038 model context budgets.
+
 ## v0.3.5
 
 [GitHub Release `v0.3.5`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.5) · [#28](https://github.com/Rheasilvia/dsh-swarmbeat/issues/28)

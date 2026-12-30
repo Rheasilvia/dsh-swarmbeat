@@ -6,6 +6,14 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.6
+
+[GitHub Release `v0.3.6`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.6) · [ADR-0042](adr/0042-dsh-04-session-lifecycle-stage-code-viewer-and-multidir-boundary.md)
+
+- **统一接管 DSH 0.3 / 0.4 工作区会话活动、停机与永久删除。** 在单一运行时适配接缝后归一化接入 `workspace/session-activity`、`workspace/session-stop`（0.3 为 `{ sessionId }`，0.4 为 `{ sessionIds }`）与 `workspace/session-deleted`（0.4）。仅在未完成集群存在运行中成员（含 `stopping`/`unconfirmed` 手动暂停态）、待派发唤醒或活跃 Monitor 时上报活动；停机时主动中止进行中的激活并在 3 秒窗口内并行释放全部子代理句柄，同时不标记看板为已完成以保留重启恢复；永久删除时清理看板文件、冷缓存与共享 SQLite 记录（`executor_root_preferences`、`turn_index`），自动回收干净或已验证交接的私有根目录，对脏或未验证交接的私有工作区保守留存并输出路径告警。
+- **舞台显式 `code` 产物、DSH 0.4 `code.viewer` 桥接与 D1 浮层文件索引。** 新增统一 `code` 类型（覆盖 42 种常见源码及 `.diff`/`.patch` 扩展名，仅限 `stage_artifact` 显式发布、排除在被动监听之外、HTTP 路由强制 `text/plain; charset=utf-8` + `nosniff` 并受 512 KB 预览上限约束），并在 **Stage Browser** 增加中英文「代码 / Code」过滤分组。Board 舞台、画中画 PiP 与演练场共享 `StageDocumentRenderers.renderCode`（覆盖 `code` 产物、Markdown 源码与 JSON 原文回退），DSH 0.4 响应式委托原生 `code.viewer` 且零 CodeMirror 打包体积，DSH 0.3 或加载失败自动回退至无依赖行号/diff 着色等宽视图。普通代码保持无双层工具栏直通（`换行` 融入底部 `StageMetaBar`），单文件 Diff 提供 28px 轻条与 `revealLine` Hunk 跳转，多文件 Diff 增加不挤占代码高度的可筛选浮层文件索引并适配紧凑 PiP。
+- **DSH 0.4 多目录工作区前置拒绝。** 在检测到 0.4 多目录环境挂载两个及以上根目录时，于创建工作树或副本之前即刻拒绝 `branch`/`share` 隔离请求并返回 `multi_dir_workspace_unsupported` 引导改用 `inherit` 或单目录工作区，同时保持 `inherit` 正常通行与沙箱 fail-closed 边界不变；在不放宽 ADR-0038 提示词上限的前提下于 `swarm-ops` 补充简明规则。
+
 ## v0.3.5
 
 [GitHub Release `v0.3.5`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.5) · [#28](https://github.com/Rheasilvia/dsh-swarmbeat/issues/28)
