@@ -5,7 +5,7 @@ import {
   type MarkdownLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useLayoutEffect, type ReactNode } from 'react'
+import { createElement, type ReactNode } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import type {
   StageCodeRendererInput,
@@ -25,34 +25,25 @@ export interface DshCodeViewerInput {
   readonly onLoadFailure: () => void
 }
 
-export interface SlotSnapshotRegistry {
-  readonly snapshot?: ((root?: string) => readonly unknown[]) | undefined
+export interface DshCodeViewerFactoryOptions {
+  readonly fallback?: ReactNode | undefined
 }
 
 export interface DshStageDocumentRenderersOptions {
   readonly renderFactorySlot?: unknown
-  readonly slots?: SlotSnapshotRegistry | undefined
 }
 
 type FactorySlotCaller = (
   name: string,
   props: DshCodeViewerInput,
-  options?: { readonly fallback?: ReactNode },
+  options?: DshCodeViewerFactoryOptions,
 ) => ReactNode
 
 const CODE_VIEWER_FACTORY = 'code.viewer'
-const CODE_VIEWER_SNAPSHOT_ROOT = `factory:${CODE_VIEWER_FACTORY}`
 const NOOP = (): void => undefined
 
 function isRenderableComponent(value: unknown): boolean {
   return typeof value === 'function' || (typeof value === 'object' && value !== null)
-}
-
-function FactoryFallbackSignal({ onUnavailable }: { readonly onUnavailable: () => void }) {
-  useLayoutEffect(() => {
-    onUnavailable()
-  }, [onUnavailable])
-  return null
 }
 
 export function createDshStageDocumentRenderers(
@@ -87,16 +78,9 @@ export function createDshStageDocumentRenderers(
     typeof options?.renderFactorySlot === 'function'
       ? (options.renderFactorySlot as FactorySlotCaller)
       : null
-  const slots = options?.slots
   const renderCode =
     callFactory !== null
       ? (input: StageCodeRendererInput): ReactNode | null => {
-          if (
-            typeof slots?.snapshot === 'function' &&
-            slots.snapshot(CODE_VIEWER_SNAPSHOT_ROOT).length === 0
-          ) {
-            return null
-          }
           const onLoadFailure = input.onLoadFailure ?? NOOP
           return (
             callFactory(
@@ -109,7 +93,7 @@ export function createDshStageDocumentRenderers(
                 scrollportRef: input.scrollportRef,
                 onLoadFailure,
               },
-              { fallback: createElement(FactoryFallbackSignal, { onUnavailable: onLoadFailure }) },
+              input.fallback !== undefined ? { fallback: input.fallback } : undefined,
             ) ?? null
           )
         }

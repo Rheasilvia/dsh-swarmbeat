@@ -526,6 +526,7 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
 
       await user.click(screen.getByRole('button', { name: /6 files/ }))
       const pipPopover = screen.getByRole('region', { name: 'Changed files' })
+      expect(pipPopover).toHaveAttribute('data-compact', 'true')
       expect(within(pipPopover).queryByText('src/a/')).toBeNull()
       expect(within(pipPopover).getByText('alpha.ts')).toBeInTheDocument()
       await expectNoA11yViolations(pipRendered.container)
@@ -615,26 +616,13 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
       expect(pipSlot).toBeDefined()
 
       let capturedOnLoadFailure: (() => void) | undefined
-      const renderFactorySlot = vi.fn(
-        (
-          name: string,
-          props: {
-            readonly code: string
-            readonly path?: string
-            readonly onLoadFailure: () => void
-          },
-          options?: { readonly fallback?: unknown },
-        ) => {
-          capturedOnLoadFailure = props.onLoadFailure
-          if (name === 'code.viewer' && options?.fallback !== undefined && !hostedAvailable) {
-            return options.fallback
-          }
-          return (
-            <section aria-label={`DSH factory ${name} ${props.path ?? ''}`}>{props.code}</section>
-          )
-        },
-      )
-      let hostedAvailable = true
+      const renderRegistered = vi.fn((name: string, props: Record<string, unknown>) => {
+        const code = typeof props['code'] === 'string' ? props['code'] : ''
+        const path = typeof props['path'] === 'string' ? props['path'] : ''
+        capturedOnLoadFailure = props['onLoadFailure'] as (() => void) | undefined
+        return <section aria-label={`DSH factory ${name} ${path}`}>{code}</section>
+      })
+      const renderFactorySlot = harness.createRenderFactorySlot(renderRegistered)
 
       const sidebarView = render(
         createElement(sidebarSlot!.component, {
@@ -654,28 +642,16 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
       expect(await screen.findByRole('region', { name: 'src/bridge.ts' })).toHaveTextContent(
         'export const bridged = true',
       )
-      expect(renderFactorySlot).not.toHaveBeenCalled()
+      expect(renderRegistered).not.toHaveBeenCalled()
       expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
-      sidebarView.unmount()
 
-      harness.setFactoryRegistered('code.viewer', true)
-      const sidebarView04 = render(
-        createElement(sidebarSlot!.component, {
-          sessionId: activeSnapshot.swarmId,
-          useTabInfo: () => ({
-            tab: {
-              id: 'tab-1',
-              navigation: { address: `dsh-resource://agy-swarm/session/${activeSnapshot.swarmId}` },
-            },
-          }),
-          t,
-          renderFactorySlot,
-        }),
-      )
+      act(() => {
+        harness.setFactoryRegistered('code.viewer', true)
+      })
       expect(
         await screen.findByRole('region', { name: 'DSH factory code.viewer src/bridge.ts' }),
       ).toHaveTextContent('export const bridged = true')
-      const firstCall = renderFactorySlot.mock.calls[0]
+      const firstCall = renderRegistered.mock.calls[0]
       expect(firstCall?.[0]).toBe('code.viewer')
       expect(firstCall?.[1]).toMatchObject({
         code: 'export const bridged = true\n',
@@ -683,8 +659,21 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
         wrap: false,
         partial: false,
       })
-      expect(typeof firstCall?.[1]?.onLoadFailure).toBe('function')
-      expect(firstCall?.[2]?.fallback).toBeDefined()
+      expect(typeof firstCall?.[1]?.['onLoadFailure']).toBe('function')
+      expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+
+      act(() => {
+        harness.setFactoryRegistered('code.viewer', false)
+      })
+      expect(await screen.findByRole('region', { name: 'src/bridge.ts' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+
+      act(() => {
+        harness.setFactoryRegistered('code.viewer', true)
+      })
+      expect(
+        await screen.findByRole('region', { name: 'DSH factory code.viewer src/bridge.ts' }),
+      ).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
 
       act(() => {
@@ -692,25 +681,7 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
       })
       expect(await screen.findByRole('region', { name: 'src/bridge.ts' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
-      sidebarView04.unmount()
-
-      hostedAvailable = false
-      const fallbackSignalView = render(
-        createElement(sidebarSlot!.component, {
-          sessionId: activeSnapshot.swarmId,
-          useTabInfo: () => ({
-            tab: {
-              id: 'tab-1',
-              navigation: { address: `dsh-resource://agy-swarm/session/${activeSnapshot.swarmId}` },
-            },
-          }),
-          t,
-          renderFactorySlot,
-        }),
-      )
-      expect(await screen.findByRole('region', { name: 'src/bridge.ts' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
-      fallbackSignalView.unmount()
+      sidebarView.unmount()
     } finally {
       harness.disposeEffects()
     }
@@ -728,11 +699,11 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
           entry.descriptor.id === 'swarmbeat-stage-pip',
       )
       expect(pipSlot).toBeDefined()
-      const pipFactory = vi.fn(
-        (name: string, props: { readonly code: string; readonly path?: string }) => (
-          <section aria-label={`PiP factory ${name} ${props.path ?? ''}`}>{props.code}</section>
-        ),
-      )
+      const pipFactory = pipHarness.createRenderFactorySlot((name, props) => {
+        const code = typeof props['code'] === 'string' ? props['code'] : ''
+        const path = typeof props['path'] === 'string' ? props['path'] : ''
+        return <section aria-label={`PiP factory ${name} ${path}`}>{code}</section>
+      })
       render(
         <div data-conversation-content="true">
           {createElement(pipSlot!.component, {
@@ -749,5 +720,115 @@ describe('Stage code viewer, renderCode seam, fallback, and Variant D1', () => {
     } finally {
       pipHarness.disposeEffects()
     }
+  })
+
+  it('handles hunkless files, hunk-body triple-sign lines, quoted Git paths, artifact switch reset, and defaultPrevented Escape', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const hunklessArt = makeArtifact('art-hunkless', 'patches/mixed.diff', 'Mixed Patch', 'code', 3)
+    const trickyArt = makeArtifact('art-tricky', 'patches/tricky.diff', 'Tricky Patch', 'code', 2)
+    const plainCodeArt = makeArtifact('art-plain', 'src/plain.ts', 'Plain File', 'code', 1)
+
+    const mixedDiff = [
+      'diff --git a/assets/logo.png b/assets/logo.png',
+      'new file mode 100644',
+      'Binary files /dev/null and b/assets/logo.png differ',
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,1 +1,2 @@',
+      ' const x = 1',
+      '+const y = 2',
+      'diff --git a/docs/empty.md b/docs/empty.md',
+      'new file mode 100644',
+    ].join('\n')
+
+    const trickyDiff = [
+      'diff --git "a/dir/my file.ts" "b/dir/my file.ts"',
+      'index 1111111..2222222 100644',
+      '--- "a/dir/my file.ts"',
+      '+++ "b/dir/my file.ts"',
+      '@@ -1,3 +1,3 @@',
+      ' keep',
+      '--- note',
+      '----',
+      '+++ count',
+      '+++i',
+    ].join('\n')
+
+    const plainCode = 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\n'
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('artifactId=art-hunkless')) return new Response(mixedDiff, { status: 200 })
+      if (url.includes('artifactId=art-tricky')) return new Response(trickyDiff, { status: 200 })
+      if (url.includes('artifactId=art-plain')) return new Response(plainCode, { status: 200 })
+      return new Response(null, { status: 404 })
+    })
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: 3,
+            artifacts: [plainCodeArt, trickyArt, hunklessArt],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    const mixedRegion = await screen.findByRole('region', { name: 'patches/mixed.diff' })
+    expect(mixedRegion).toBeInTheDocument()
+    const initialBadge = screen.getByText('logo.png')
+    expect(initialBadge).toHaveAttribute('title', 'assets/logo.png')
+
+    await user.click(screen.getByRole('button', { name: 'Next hunk' }))
+    const appBadge = screen.getByText('app.ts · @@ L1 (1/1)')
+    expect(appBadge).toHaveAttribute('title', 'src/app.ts · @@ -1,1 +1,2 @@')
+    expect(mixedRegion.querySelector('[data-line="7"]')).toHaveAttribute('data-revealed', 'true')
+
+    await user.click(screen.getByRole('button', { name: /3 files/ }))
+    const popover = screen.getByRole('region', { name: 'Changed files' })
+    const preventedEscape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    })
+    preventedEscape.preventDefault()
+    act(() => {
+      window.dispatchEvent(preventedEscape)
+    })
+    expect(screen.getByRole('region', { name: 'Changed files' })).toBeInTheDocument()
+
+    await user.click(within(popover).getByRole('button', { name: /empty\.md/ }))
+    expect(screen.queryByRole('region', { name: 'Changed files' })).toBeNull()
+    const emptyBadge = screen.getByText('empty.md')
+    expect(emptyBadge).toHaveAttribute('title', 'docs/empty.md')
+
+    await selectBoardStageItem(user, 'art-tricky')
+    const trickyRegion = await screen.findByRole('region', { name: 'patches/tricky.diff' })
+    expect(screen.queryByRole('button', { name: /files/i })).toBeNull()
+    expect(screen.getByText('+2')).toBeInTheDocument()
+    expect(screen.getByText('-2')).toBeInTheDocument()
+    const trickyBadge = screen.getByText('@@ L1 (1/1)')
+    expect(trickyBadge).toHaveAttribute('title', 'dir/my file.ts · @@ -1,3 +1,3 @@')
+    expect(trickyRegion.querySelector('[data-line="7"]')).toHaveAttribute('data-diff', 'del')
+    expect(trickyRegion.querySelector('[data-line="8"]')).toHaveAttribute('data-diff', 'del')
+    expect(trickyRegion.querySelector('[data-line="9"]')).toHaveAttribute('data-diff', 'add')
+    expect(trickyRegion.querySelector('[data-line="10"]')).toHaveAttribute('data-diff', 'add')
+    expect(trickyRegion.querySelector('[data-revealed="true"]')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Next hunk' }))
+    expect(trickyRegion.querySelector('[data-line="5"]')).toHaveAttribute('data-revealed', 'true')
+
+    await selectBoardStageItem(user, 'art-plain')
+    const plainRegion = await screen.findByRole('region', { name: 'src/plain.ts' })
+    expect(plainRegion.querySelector('[data-revealed="true"]')).toBeNull()
   })
 })

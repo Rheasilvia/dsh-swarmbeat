@@ -130,6 +130,8 @@ function createLifecycleHarness(
     ) => Promise<void> | void
     readonly onStartActivation?: (spec: SubagentActivationSpec) => Promise<void> | void
     readonly onSessionReadEvents?: (sessionId: string) => Promise<void> | void
+    readonly onWorkingDirectorySet?: (sessionId: string, path: string) => Promise<void> | void
+    readonly onSessionFlush?: (session: Session) => Promise<void> | void
     readonly forceDirectCreateForParent?: (parentId: string) => boolean
     readonly profileHome?: string
     readonly turnBoundaries?: Map<SessionInterface, TurnBoundaryProjection>
@@ -306,6 +308,7 @@ function createLifecycleHarness(
     workingDirectory: {
       get: workingDirectoryOf,
       set: async (agent: Agent, path: string) => {
+        await options.onWorkingDirectorySet?.(agent.id, path)
         workingDirCalls.push({ sessionId: agent.id, path })
         return path
       },
@@ -431,6 +434,9 @@ function createLifecycleHarness(
           result: new Promise(() => undefined),
           dispose: async () => {
             await options.onChildDispose?.(id, 'activation')
+            for (let i = workingDirCalls.length - 1; i >= 0; i -= 1) {
+              if (workingDirCalls[i]?.sessionId === id) workingDirCalls.splice(i, 1)
+            }
             agents.delete(id)
           },
         }
@@ -440,7 +446,10 @@ function createLifecycleHarness(
 
   if (options.profileHome !== undefined) {
     services['sessions'] = {
-      flush: async () => true,
+      flush: async (session: Session) => {
+        await options.onSessionFlush?.(session)
+        return true
+      },
       get: (id: string) => agents.get(id)?.agent.session,
     }
     services['sessionPersistence'] = {
@@ -481,6 +490,14 @@ function createLifecycleHarness(
   return {
     agents,
     warnings,
+    writableRoots,
+    resetPersistedCwd: (sessionId: string, cwd: string) => {
+      for (let i = workingDirCalls.length - 1; i >= 0; i -= 1) {
+        if (workingDirCalls[i]?.sessionId === sessionId) workingDirCalls.splice(i, 1)
+      }
+      const prev = persistedHeaders.get(sessionId)
+      persistedHeaders.set(sessionId, { ...prev, cwd })
+    },
     createMockAgent,
     emitCreated,
     queryActivity,
@@ -989,6 +1006,191 @@ describe.each(['0.3', '0.4'] as const)('workspace session lifecycle on DSH %s', 
     expect(disposed.some((entry) => entry.kind === 'activation')).toBe(true)
     expect(harness.agents.has(resumedChildId)).toBe(false)
     expect([...harness.agents.keys()]).toEqual(['root-resumed-and-spawning'])
+  })
+
+  it('reports activity for workers in manual_pause stopping or unconfirmed states while ignoring confirmed paused workers', async () => {
+    const { service, harness } = await setupHost()
+    const rootHandle = harness.createMockAgent('root-manual-pause')
+    const { orchestrator } = await service.activateForAgent(rootHandle.agent)
+    orchestrator.onTurnStart('coordinator')
+
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'worker-hold',
+        brief: 'Long running turn',
+      }),
+    ).toMatchObject({ ok: true })
+    const workerId = orchestrator.board.member('worker-hold')!.dsh_session_id!
+    await orchestrator.settleAfterTurn('coordinator', { bypassParkGuard: true })
+    orchestrator.onTurnEnd('coordinator', 1)
+
+    orchestrator.board.transitionMember('worker-hold', {
+      type: 'hold',
+      pause: { session: workerId, turn: 1, id: 'req-1', state: 'stopping', brief: '' },
+    })
+    expect(await harness.queryActivity('root-manual-pause')).toEqual([
+      { kind: 'subagent', items: [{ id: workerId, label: '@worker-hold' }] },
+    ])
+
+    orchestrator.board.transitionMember('worker-hold', {
+      type: 'hold',
+      pause: { session: workerId, turn: 1, id: 'req-1', state: 'unconfirmed', brief: '' },
+    })
+    expect(await harness.queryActivity('root-manual-pause')).toEqual([
+      { kind: 'subagent', items: [{ id: workerId, label: '@worker-hold' }] },
+    ])
+
+    orchestrator.board.transitionMember('worker-hold', {
+      type: 'hold',
+      pause: { session: workerId, turn: 1, id: 'req-1', state: 'paused', brief: '' },
+    })
+    expect(await harness.queryActivity('root-manual-pause')).toEqual([])
+  })
+
+  it('awaits resumed child dispose and leaks zero disposers when workspace/session-stop hits mid-attach during composeMember', async () => {
+    const wdStarted = createDeferred()
+    const wdRelease = createDeferred()
+    const disposeStarted = createDeferred()
+    const disposeRelease = createDeferred()
+    let blockWdId = ''
+    let gateDisposeId = ''
+    let disposeFinished = false
+
+    const { service, harness } = await setupHost({
+      onWorkingDirectorySet: async (sessionId) => {
+        if (sessionId === blockWdId) {
+          wdStarted.resolve()
+          await wdRelease.promise
+        }
+      },
+      onChildDispose: async (sessionId, kind) => {
+        if (sessionId === gateDisposeId && kind === 'resume') {
+          disposeStarted.resolve()
+          await disposeRelease.promise
+          disposeFinished = true
+        }
+      },
+    })
+
+    const rootHandle = harness.createMockAgent('root-mid-attach')
+    const { orchestrator: firstOrch } = await service.activateForAgent(rootHandle.agent)
+    firstOrch.onTurnStart('coordinator')
+    expect(
+      await firstOrch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'worker-attach-race',
+        workspace: 'share',
+        paths: ['.'],
+        brief: 'Resume race worker',
+      }),
+    ).toMatchObject({ ok: true })
+    const workerMember = firstOrch.board.member('worker-attach-race')!
+    const workerId = workerMember.dsh_session_id!
+    const nestedShareSubdir = join(workerMember.workspace!.path, 'sub')
+    mkdirSync(nestedShareSubdir, { recursive: true })
+
+    await harness.dispatchStop(['root-mid-attach'])
+    harness.resetPersistedCwd(workerId, nestedShareSubdir)
+    await harness.emitCreated(rootHandle.agent, 'resume')
+    const orchestrator = service.getSwarm('root-mid-attach')!
+    orchestrator.onTurnStart('coordinator')
+
+    blockWdId = workerId
+    gateDisposeId = workerId
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      to: ['@worker-attach-race'],
+      text: 'Trigger resume mid-compose',
+    })
+    await wdStarted.promise
+
+    let stopResolved = false
+    const stopPromise = harness.dispatchStop(['root-mid-attach']).then(() => {
+      stopResolved = true
+    })
+
+    wdRelease.resolve()
+    await disposeStarted.promise
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(stopResolved).toBe(false)
+    expect(disposeFinished).toBe(false)
+
+    disposeRelease.resolve()
+    await stopPromise
+    expect(stopResolved).toBe(true)
+    expect(disposeFinished).toBe(true)
+    expect(harness.agents.has(workerId)).toBe(false)
+    expect(harness.writableRoots.filter((entry) => !entry.disposed)).toEqual([])
+    expect(harness.warnings).toEqual([])
+  })
+
+  it('aborts hung in-flight prepareRoot immediately on workspace/session-stop without hitting release timeout', async () => {
+    const flushStarted = createDeferred()
+    const flushRelease = createDeferred()
+    let blockFlush = false
+    const profileHome = mkdtempSync(join(tmpdir(), `swarmbeat-abort-${runtimeLine}-`))
+    dirs.push(profileHome)
+
+    const { ctx, service, harness } = await setupHost({
+      profileHome,
+      onSessionFlush: async () => {
+        if (blockFlush) {
+          flushStarted.resolve()
+          await flushRelease.promise
+        }
+      },
+    })
+
+    try {
+      const rootAbort = harness.createMockAgent('root-abort-prepare')
+      ;(ctx.emit.bind(ctx) as (event: string, session: SessionInterface) => void)(
+        'session/created',
+        rootAbort.agent.session,
+      )
+      blockFlush = true
+      void harness.emitCreated(rootAbort.agent, 'startup')
+      await flushStarted.promise
+
+      const pendingActivation = service.activateForAgent(
+        rootAbort.agent,
+        'Goal during hung prepare',
+      )
+      await Promise.resolve()
+
+      const stopStart = Date.now()
+      await harness.dispatchStop(['root-abort-prepare'])
+      const elapsedMs = Date.now() - stopStart
+
+      await expect(pendingActivation).rejects.toThrow(/cancelled|no longer active/i)
+      expect(elapsedMs).toBeLessThan(1_000)
+      expect(rootAbort.followups).toEqual([])
+      expect(service.getSwarm('root-abort-prepare')).toBeNull()
+      expect(harness.warnings).toEqual([])
+    } finally {
+      flushRelease.resolve()
+    }
+  })
+
+  it('rejects activateForAgent without enqueuing a goal when workspace/session-stop fires after activateRoot resolves', async () => {
+    const { service, harness } = await setupHost()
+    const rootRace = harness.createMockAgent('root-microtask-race')
+    const waitStop = createDeferred()
+    const stopHooks: Array<Promise<void>> = []
+    const unsubWait = service.onBoardActivation('root-microtask-race', () => {
+      stopHooks.push(harness.dispatchStop(['root-microtask-race']))
+      waitStop.resolve()
+    })
+    try {
+      const racePromise = service.activateForAgent(rootRace.agent, 'Goal that must not enqueue')
+      await waitStop.promise
+      await Promise.all(stopHooks)
+      await expect(racePromise).rejects.toThrow(/cancelled|no longer active/i)
+      expect(rootRace.followups).toEqual([])
+      expect(service.getSwarm('root-microtask-race')).toBeNull()
+    } finally {
+      unsubWait()
+    }
   })
 })
 

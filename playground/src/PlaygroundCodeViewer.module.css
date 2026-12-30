@@ -23,7 +23,7 @@
 }
 
 .copyBtn {
-  min-height: 22px;
+  min-height: 24px;
   padding: 1px 7px;
   border: 0.5px solid var(--swarm-border-2);
   border-radius: var(--swarm-radius-sm);
@@ -36,6 +36,11 @@
 .copyBtn:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
+}
+
+.copyBtn:focus-visible {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: 2px;
 }
 
 .scroller {

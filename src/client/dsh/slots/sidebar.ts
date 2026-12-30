@@ -23,10 +23,7 @@ import {
   type SessionsHolder,
 } from '@client/dsh/bridges/usage'
 import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './registry.ts'
-import {
-  createDshStageDocumentRenderers,
-  type SlotSnapshotRegistry,
-} from '@client/dsh/bridges/stage'
+import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
@@ -44,7 +41,6 @@ export interface RegisterSidebarSlotsOptions {
 }
 
 function createSwarmSidebarBoardContainer(
-  slots: SlotSnapshotRegistry | undefined,
   syncStore: BoardSyncStore,
   liveStore: SwarmLiveStore,
   prefsStore: UiPreferencesStore,
@@ -70,11 +66,7 @@ function createSwarmSidebarBoardContainer(
       useLayoutEffect(() => liveStore.trackBoardOpen(swarmId, sessionId), [swarmId, sessionId])
       const syncState = useBoardSync(syncStore, swarmId)
       const documentRenderers = useMemo(
-        () =>
-          createDshStageDocumentRenderers(t, {
-            renderFactorySlot,
-            slots,
-          }),
+        () => createDshStageDocumentRenderers(t, { renderFactorySlot }),
         [renderFactorySlot, t],
       )
 
@@ -151,7 +143,6 @@ export function registerSidebarSlots({
 }: RegisterSidebarSlotsOptions): void {
   const sessionsHolder = providedSessionsHolder ?? createSessionsHolder(ctx)
   const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
-    ctx.slots,
     syncStore,
     liveStore,
     uiPrefsStore,

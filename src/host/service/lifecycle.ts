@@ -23,6 +23,7 @@ export interface WorkspaceLifecycleDeps {
   readonly swarms: Map<string, SwarmEntry>
   readonly bySession: Map<string, string>
   readonly pending: ReadonlyMap<string, Promise<SwarmEntry | null>>
+  readonly pendingAborts: ReadonlyMap<string, AbortController>
   readonly stopEpochs: Map<string, number>
   readonly cold: ColdBoardCache
   readonly migration: () => StorageMigration | null
@@ -39,8 +40,12 @@ export function reportWorkspaceSwarmActivity(
   const items: DshWorkspaceActivityEntry[] = []
   const seen = new Set<string>()
   for (const m of orch.board.allMembers()) {
-    if (m.killed || m.retired || m.paused || m.manual_pause || deriveMemberState(m) !== 'working')
-      continue
+    if (m.killed || m.retired) continue
+    const unconfirmedStop =
+      m.manual_pause?.state === 'stopping' || m.manual_pause?.state === 'unconfirmed'
+    const activeWorking =
+      !m.paused && m.manual_pause?.state !== 'paused' && deriveMemberState(m) === 'working'
+    if (!unconfirmedStop && !activeWorking) continue
     const id = m.dsh_session_id ?? m.conversation_id ?? `${sessionId}:${m.name}`
     if (!seen.has(id)) {
       seen.add(id)
@@ -53,46 +58,42 @@ export function reportWorkspaceSwarmActivity(
 }
 
 export function stopMountedSwarm(
-  swarms: Map<string, SwarmEntry>,
-  bySession: Map<string, string>,
-  cold: ColdBoardCache,
+  deps: Pick<WorkspaceLifecycleDeps, 'swarms' | 'bySession' | 'cold'>,
   rootSessionId: string,
 ): Promise<void> | null {
-  const swarmId = bySession.get(rootSessionId)
+  const swarmId = deps.bySession.get(rootSessionId)
   if (swarmId === undefined) return null
-  bySession.delete(rootSessionId)
-  const entry = swarms.get(swarmId)
+  deps.bySession.delete(rootSessionId)
+  const entry = deps.swarms.get(swarmId)
   if (entry === undefined) return null
-  swarms.delete(swarmId)
-  cold.deleteBySwarmId(swarmId)
+  deps.swarms.delete(swarmId)
+  deps.cold.deleteBySwarmId(swarmId)
   const release = entry.adapter.disposeAndRelease()
   entry.orchestrator.close()
   return release
 }
 
 export async function stopWorkspaceSwarms(
-  ctx: Context,
-  swarms: Map<string, SwarmEntry>,
-  bySession: Map<string, string>,
-  pending: ReadonlyMap<string, Promise<SwarmEntry | null>>,
-  stopEpochs: Map<string, number>,
-  cold: ColdBoardCache,
+  deps: Pick<
+    WorkspaceLifecycleDeps,
+    'ctx' | 'swarms' | 'bySession' | 'pending' | 'pendingAborts' | 'stopEpochs' | 'cold'
+  >,
   sessionIds: readonly string[],
 ): Promise<void> {
   const releases: Promise<unknown>[] = []
   const stopped: string[] = []
   for (const id of new Set(sessionIds)) {
     if (typeof id !== 'string' || !id) continue
-    const inFlight = pending.get(id)
-    if (inFlight === undefined && !bySession.has(id)) continue
-    stopEpochs.set(id, (stopEpochs.get(id) ?? 0) + 1)
+    const inFlight = deps.pending.get(id)
+    const abort = deps.pendingAborts.get(id)
+    if (inFlight === undefined && abort === undefined && !deps.bySession.has(id)) continue
+    deps.stopEpochs.set(id, (deps.stopEpochs.get(id) ?? 0) + 1)
+    abort?.abort(new Error('SwarmBeat root session stopped'))
     stopped.push(id)
-    const release = stopMountedSwarm(swarms, bySession, cold, id)
+    const release = stopMountedSwarm(deps, id)
     if (release !== null) releases.push(release)
     if (inFlight !== undefined) {
-      releases.push(
-        inFlight.catch(() => null).then(() => stopMountedSwarm(swarms, bySession, cold, id)),
-      )
+      releases.push(inFlight.catch(() => null).then(() => stopMountedSwarm(deps, id)))
     }
   }
   if (releases.length === 0) return
@@ -113,7 +114,7 @@ export async function stopWorkspaceSwarms(
     clearTimeout(timer)
   }
   if (timedOut) {
-    ctx.logger?.warn(
+    deps.ctx.logger?.warn(
       `SwarmBeat workspace/session-stop release exceeded ${String(WORKSPACE_STOP_RELEASE_BUDGET_MS)}ms for ${stopped.join(', ')}`,
     )
   }
@@ -132,15 +133,7 @@ async function deleteSingleWorkspaceSwarm(
     : []
 
   if (liveEntry !== undefined || deps.pending.has(sessionId) || deps.bySession.has(sessionId)) {
-    await stopWorkspaceSwarms(
-      deps.ctx,
-      deps.swarms,
-      deps.bySession,
-      deps.pending,
-      deps.stopEpochs,
-      deps.cold,
-      [sessionId],
-    )
+    await stopWorkspaceSwarms(deps, [sessionId])
   }
 
   const boardDir = resolveSwarmRootDir(deps.cfg, sessionId)
@@ -163,7 +156,7 @@ async function deleteSingleWorkspaceSwarm(
   await runStep('turn index', async () => {
     await deps.turnIndex()?.deleteRootSession(sessionId)
   })
-  await runStep('executor preferences', async () => {
+  await runStep('session executor', async () => {
     await deps.sessionExecutor()?.deleteRootSession(sessionId)
   })
   await runStep('board purge', async () => {
@@ -226,16 +219,7 @@ export function registerServiceWorkspaceLifecycleHooks(
   return lookupDshRuntimeProvider(deps.ctx)?.registerWorkspaceLifecycleHooks?.(deps.ctx, {
     reportActivity: (id) =>
       deps.isDisposed() ? [] : reportWorkspaceSwarmActivity(id, deps.swarms.get(id)),
-    onSessionsStopped: (ids) =>
-      stopWorkspaceSwarms(
-        deps.ctx,
-        deps.swarms,
-        deps.bySession,
-        deps.pending,
-        deps.stopEpochs,
-        deps.cold,
-        ids,
-      ),
+    onSessionsStopped: (ids) => stopWorkspaceSwarms(deps, ids),
     onSessionsDeleted: (ids) => deleteWorkspaceSwarms(deps, ids),
   })
 }

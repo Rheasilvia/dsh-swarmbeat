@@ -291,29 +291,26 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     })
   }
 
-  currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined {
-    return (isCoordinatorMember(member) ? this.#root : this.#liveMember(member))?.model.current()
-  }
-  async validateModel(selection: SwarmModelSelection): Promise<void> {
+  currentModel = (m: SwarmMemberRecord): SwarmModelSelection | undefined =>
+    (isCoordinatorMember(m) ? this.#root : this.#liveMember(m))?.model.current()
+  validateModel = async (selection: SwarmModelSelection): Promise<void> => {
     await requireDshLlm(this.#ctx).resolveCallConfig(toDshSelection(selection))
   }
-  listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> {
-    return listDshModels(this.#ctx, query)
-  }
-  resolveModelInfo(provider: string, model: string) {
-    return resolveDshModelInfo(this.#ctx, provider, model)
-  }
+  listModels = (query?: ModelCatalogQuery): Promise<SwarmModelCatalog> =>
+    listDshModels(this.#ctx, query)
+  resolveModelInfo = (provider: string, model: string) =>
+    resolveDshModelInfo(this.#ctx, provider, model)
   onBoardToolsUnlocked(member: SwarmMemberRecord): void {
     if (!this.#disposed && member.role === 'coordinator')
       this.#composer.unlockCoordinatorBoardTools(this.#root)
   }
-  onStateChanged(snapshot: SwarmProjectionSnapshot): void {
+  onStateChanged = (snapshot: SwarmProjectionSnapshot): void => {
     if (!this.#disposed) this.#opts.onStateChanged?.(snapshot)
   }
-  onSwarmFinished(): void {
+  onSwarmFinished = (): void => {
     if (!this.#disposed) this.#composer.detachCoordinatorSurface()
   }
-  onSwarmReopened(): void {
+  onSwarmReopened = (): void => {
     if (!this.#disposed) this.#composer.applyCoordinatorRestriction(this.#root)
   }
   dispose(): void {
@@ -336,42 +333,47 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.#lifecycle.abort(new Error('DshAgentAdapter disposed'))
     this.#composer.detachCoordinatorSurface()
   }
-  snapshotLiveMemberStates(): ReadonlyMap<string, 'idle' | 'running'> {
-    return snapshotDshLiveMemberStates(this.#ctx)
-  }
+  snapshotLiveMemberStates = (): ReadonlyMap<string, 'idle' | 'running'> =>
+    snapshotDshLiveMemberStates(this.#ctx)
 
-  reattachLiveMembers(members: readonly SwarmMemberRecord[]): Promise<void> {
+  reattachLiveMembers(members: readonly SwarmMemberRecord[], signal?: AbortSignal): Promise<void> {
+    const attachSignal = signal
+      ? AbortSignal.any([this.#lifecycle.signal, signal])
+      : this.#lifecycle.signal
     return reattachLiveDshMembers({
       ctx: this.#ctx,
       isDisposed: () => this.#disposed,
       registry: this.#reg,
       members,
-      attach: (member, live) => this.#attachLive(member, live),
+      signal: attachSignal,
+      attach: (member, live) => this.#attachLive(member, live, attachSignal),
     })
   }
 
   #inFlight<T>(map: Map<string, Promise<T>>, key: string, task: () => Promise<T>): Promise<T> {
-    const pending = map.get(key)
-    if (pending !== undefined) return pending
+    const existing = map.get(key)
+    if (existing !== undefined) return existing
     const p = Promise.resolve()
       .then(task)
       .finally(() => map.delete(key))
     map.set(key, p)
     return p
   }
-  #trackAttach(name: string, task: () => Promise<Agent | null>): Promise<Agent | null> {
-    return this.#inFlight(this.#attaching, name.toLowerCase(), task)
-  }
-  #attachLive(member: SwarmMemberRecord, live: Agent): Promise<Agent | null> {
-    return this.#trackAttach(member.name, () =>
-      attachLiveDshMember({ ...this.#attachBaseDeps, member, agent: live }),
+  #trackAttach = (name: string, task: () => Promise<Agent | null>) =>
+    this.#inFlight(this.#attaching, name.toLowerCase(), task)
+  #attachLive = (member: SwarmMemberRecord, live: Agent, signal?: AbortSignal) =>
+    this.#trackAttach(member.name, () =>
+      attachLiveDshMember({
+        ...this.#attachBaseDeps,
+        member,
+        agent: live,
+        ...(signal !== undefined ? { signal } : {}),
+      }),
     )
-  }
 
   async #ensureLive(member: SwarmMemberRecord): Promise<Agent | null> {
-    if (this.#disposed) return null
+    if (this.#disposed || member.killed) return null
     if (isCoordinatorMember(member)) return this.#root
-    if (member.killed) return null
     const knownId =
       (member.dsh_session_id as SessionId | undefined) ?? this.#reg.sessionIdOf(member.name)
     if (knownId === undefined) return null

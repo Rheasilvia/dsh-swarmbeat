@@ -1,6 +1,6 @@
 {
   "name": "stage_artifact",
-  "description": "Call once on visual/HTML/media/3D or explicit .pdf/.md/.csv/.json/.mmd/source code/.diff/.patch deliverables or http://localhost:<port> (disk edits hot-reload without waking @coordinator).",
+  "description": "Call once on visual/HTML/media/3D, .pdf/.md/.csv/.json/.mmd/source code/.diff/.patch, or http://localhost:<port> (edits hot-reload without waking @coordinator).",
   "parameters": {
     "path": {
       "type": "string",

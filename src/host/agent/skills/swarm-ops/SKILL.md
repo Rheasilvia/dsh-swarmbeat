@@ -7,18 +7,18 @@ description: Workspace isolation, forks, quota, channels and observers.
 
 ## Delivery
 
-Broadcasts never restore stopped members. Address a stopped owner directly. Check suppression reasons. Read truncated requests via `read_board` before parking.
+Broadcasts never restore stopped members; address them directly. Check suppression reasons; read truncated posts via `read_board` before parking.
 
 ## Workspaces & Quota
 
-Start independent work cold. Use `fork` only for essential history through the last ended turn. Readable killed sources work. Give a new name and include new constraints in the brief. Forks exclude the open turn. Recover missing evidence before cold starts. On `quota_exceeded` reuse owners or shrink the batch. On `partial_failure` keep `started` and retry missing items.
+Start independent work cold; `fork` only for essential history through the last ended turn (readable killed sources work; exclude open turn; give a new name and constraints). Recover missing evidence before cold starts. On `quota_exceeded` reuse owners or shrink batches; on `partial_failure` keep `started` and retry missing items.
 
 - Use `inherit` for disjoint edits. Isolate locked builds. `branch` requires a detached Git worktree. Report failure and preserve isolation.
 - Multi-directory workspaces block `branch`/`share`; use `inherit` for disjoint edits or a single-directory workspace.
-- Check the scope and exclusions of each `share` copy before claiming coverage.
-- `fork` without `workspace` clones current private roots, pending edits and Git index. Session history cannot restore past files.
+- Check `share` copy scope and exclusions before claiming coverage.
+- `fork` without `workspace` clones private roots, edits, and Git index; history cannot restore past files.
 - Integrate and verify changes including deletions before `kill`. Report retained paths and reasons. Push or discard only if asked.
-- On `[quota]` pause, check `swarm{action:"models"}` (copy `provider` + full `id`) and switch via `swarm{action:"model", name?, provider?, model?}` to preserve history (never `kill`+re-`add`; any member may self-switch; contact the owner after recovery).
+- On `[quota]`, check `swarm{action:"models"}` (`provider` + full `id`) and switch via `swarm{action:"model"}` to preserve history (never `kill`+re-`add`; self-switch allowed; re-contact owner).
 
 ## Swarm Channels
 

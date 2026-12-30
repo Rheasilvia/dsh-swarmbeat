@@ -12,8 +12,7 @@ import type {
   CodeViewerInput,
   CodeViewerScrollNavigation,
 } from '@deepseek-ai/dsh-client-ui-code-viewer/client'
-import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { SlotFactoryMap } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { RenderFactorySlot, SlotFactoryMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ExecHostPolicyService } from '@deepseek-ai/dsh-exec-host-policy'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
@@ -21,8 +20,8 @@ import type {} from '@deepseek-ai/dsh-subagent'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import type { EnvironmentId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type {
+  DshCodeViewerFactoryOptions,
   DshCodeViewerInput,
-  SlotSnapshotRegistry,
   StageCodeScrollNavigation,
 } from '@client/dsh/bridges/stage'
 import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
@@ -108,7 +107,9 @@ type CheckCodeFactorySlotToSdk = Assert<
 type CheckSdkToCodeFactorySlot = Assert<
   IsAssignable<SlotFactoryMap['code.viewer']['props'], DshCodeViewerInput>
 >
-type CheckSlotSnapshotRegistry = Assert<IsAssignable<SlotRegistry, SlotSnapshotRegistry>>
+type CheckCodeFactoryOptions = Assert<
+  IsAssignable<DshCodeViewerFactoryOptions, NonNullable<Parameters<RenderFactorySlot>[2]>>
+>
 
 export type Dsh04SdkContractAssertions = readonly [
   CheckDsh04ProviderModule,
@@ -118,7 +119,7 @@ export type Dsh04SdkContractAssertions = readonly [
   CheckSdkToCodeScrollNav,
   CheckCodeFactorySlotToSdk,
   CheckSdkToCodeFactorySlot,
-  CheckSlotSnapshotRegistry,
+  CheckCodeFactoryOptions,
   CheckAgentRegistry,
   CheckSessionDataService,
   CheckWorkingDirectoryService,

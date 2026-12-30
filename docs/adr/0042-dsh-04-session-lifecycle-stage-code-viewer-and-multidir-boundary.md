@@ -1,6 +1,6 @@
 # 0042. DSH 0.4 session lifecycle, Stage code viewer, and multi-directory boundary
 
-**Status** Proposed 2026-12-30 (Stage UI Variant D1 confirmed on `prototype/stage-code-viewer`; finalize after integration)
+**Status** Accepted 2026-12-30 (verified on `dev/dsh-04-enhancements` with full `pnpm run check` across DSH `0.3.0-rc.5` and `0.4.0-rc.1`)
 
 ## Context
 
@@ -22,7 +22,7 @@ DeepSeek Harness `0.4.x` introduced three runtime capabilities that interact dir
      - `.diff` and `.patch` artifacts add a single slim 28px bar directly above `code.viewer` showing aggregate `+N`/`-M` counts (prefixed with `~` when truncated at the 512 KB preview cap), a green/red ratio bar (omitted in compact PiP), the active hunk badge (`@@ L<n> (i/k)` with hover header), `▲`/`▼` hunk navigation wired to `scrollportRef` (`revealLine`), and `Wrap` (plus `Copy` on `0.3` fallback).
      - When a unified diff modifies more than one file, the slim bar adds a left-side `N files ▾` toggle pill (omitted for single-file diffs) that opens an absolutely positioned floating file-index popover over the viewer without shrinking code height. The popover includes a filter input at 6+ files, per-file `M`/`A`/`D` status, path + bold filename, and colored `+N`/`-M` counts; clicking a file jumps via `revealLine` and closes the popover, and `Escape` or outside click dismisses it.
    - Verify structural compatibility against `@deepseek-ai/dsh-client-ui-code-viewer/client` in `types/dsh-04/contract-check.ts` while keeping `src/client/` free of `0.4`-only package imports so `typecheck:03` stays green.
-   - On `0.3` hosts or chunk-load failure, fall back to a dependency-free monospace renderer with line numbers and `.diff`/`.patch` (`+`/`-`/`@@`) tinting within existing bundle limits.
+   - On `0.3` hosts or chunk-load failure, fall back to a dependency-free monospace renderer with line numbers and `.diff`/`.patch` (`+`/`-`/`@@`) tinting, zero bundled CodeMirror bytes, and calibrated host/client/archive budgets.
 
 3. **Multi-directory environment preflight guard.**
    - Keep [isolation.ts](../../src/host/adapter/isolation.ts) fail-closed against `additionalWritableRoots` outside assigned **Private roots**.
@@ -39,5 +39,19 @@ DeepSeek Harness `0.4.x` introduced three runtime capabilities that interact dir
 ## Consequences
 
 - Deleting an active or forked swarm session in DSH `0.4` releases child write locks within the 3-second deletion timeout and removes orphaned **Board** and SQLite records while protecting dirty **Private roots**.
-- Code and diff artifacts render with CodeMirror 6 syntax highlighting, search, and copy on DSH `0.4` without expanding the client bundle past [ADR-0033](0033-dsh-host-admission-and-adapters.md) caps, scale smoothly from single-file patches to multi-file diffs, and degrade cleanly on DSH `0.3`.
+- Code and diff artifacts render with CodeMirror 6 syntax highlighting, search, and copy on DSH `0.4` with zero bundled CodeMirror bytes under calibrated host, client, and archive budgets, scale smoothly from single-file patches to multi-file diffs, and degrade cleanly on DSH `0.3`.
 - Multi-directory workspace users receive an immediate preflight explanation instead of a late worktree creation + rollback + `unauthorized_extra_root` failure.
+
+## Bundle and archive budget amendment
+
+This decision adds workspace session lifecycle hooks (`workspace/session-activity`, bounded `workspace/session-stop`, and `workspace/session-deleted` with safe **Private root** reclamation and SQLite purge), explicit `code` **Stage Artifact** routing with Variant D1 diff parsing and floating file-index UI, the DSH `0.4` `code.viewer` bridge, and the zero-dependency `0.3`/failure fallback renderer. It bundles zero CodeMirror bytes and adds no runtime dependencies. The shared host entry, client bundle, and packed archive exceed the [previous host/archive limits](0037-private-workspace-ownership.md) and [client bundle caps](0033-dsh-host-admission-and-adapters.md); all provider chunks (`lib/providers/dsh-03.js`, `lib/providers/dsh-04.js`, `lib/providers/shared.js`), `lib/commands.js`, `lib/tools.js`, and compressed prompt assets (`lib/prompts.br <= 7_000`) remain within their existing limits.
+
+| Artifact in bytes         | Previous limit | Measured candidate |     Limit |
+| ------------------------- | -------------: | -----------------: | --------: |
+| `lib/index.js`            |      `435_000` |            445,885 | `448_000` |
+| Host entry gzip level 9   |      `136_000` |            139,569 | `141_000` |
+| `lib/client.js`           |      `532_000` |            548,916 | `552_000` |
+| Client entry gzip level 9 |      `151_000` |            154,725 | `156_000` |
+| Packed archive            |      `356_000` |            366,043 | `368_000` |
+
+Reproduce with the same lockfile, Node, and pnpm on each revision by running `pnpm run build` and `pnpm --config.ignore-scripts=true pack`. The [bundle](../../tests/integration/bundle.test.ts) and [archive](../../tests/integration/release.test.ts) tests enforce these limits, and [model context](0038-model-context-budget.md) ceilings remain unchanged.

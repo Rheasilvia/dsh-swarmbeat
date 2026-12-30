@@ -1,82 +1,82 @@
-.wrap,
-.pop,
-.bar {
+.root,
+.filePopover,
+.diffBar {
   gap: 6px;
 }
 
-.wrap,
-.host,
-.code {
+.root,
+.viewerHost,
+.fallbackCode {
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.anchor {
+.diffBarAnchor {
   position: relative;
 }
 
-.bar,
-.host {
+.diffBar,
+.viewerHost {
   border: 0.5px solid var(--swarm-border-1);
 }
 
-.bar,
-.btn,
-.flt,
-.fRow {
+.diffBar,
+.actionBtn,
+.filterInput,
+.fileRow {
   border-radius: var(--swarm-radius-sm);
 }
 
-.bar,
-.hunk,
-.btn,
-.fRow {
+.diffBar,
+.hunkBadge,
+.actionBtn,
+.fileRow {
   font-size: 11px;
 }
 
-.bar,
-.flt,
-.st {
+.diffBar,
+.filterInput,
+.statusBadge {
   background: var(--swarm-surface-1);
 }
 
-.bar {
+.diffBar {
   min-height: 28px;
   justify-content: space-between;
   padding: 2px 8px;
 }
 
-.grp {
+.barGroup {
   gap: 5px;
 }
 
-.add,
-.del,
-.hunk,
-.fBtn,
-.fName,
-.ln[data-diff='meta'],
-.btn[aria-pressed='true'],
-.btn[aria-expanded='true'] {
+.addCount,
+.delCount,
+.hunkBadge,
+.filesToggleBtn,
+.fileName,
+.codeLine[data-diff='meta'],
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'] {
   font-weight: 600;
 }
 
-.add,
-.st[data-status='added'] {
+.addCount,
+.statusBadge[data-status='added'] {
   color: var(--swarm-success-label);
 }
 
-.del,
-.st[data-status='deleted'] {
+.delCount,
+.statusBadge[data-status='deleted'] {
   color: var(--swarm-error-label);
 }
 
-.rat,
-.hunk {
+.ratioBar,
+.hunkBadge {
   border-radius: 999px;
 }
 
-.rat {
+.ratioBar {
   display: inline-flex;
   width: 36px;
   height: 5px;
@@ -84,79 +84,79 @@
   background: var(--swarm-track-bg);
 }
 
-.ratA {
+.ratioAdd {
   background: var(--swarm-success);
 }
 
-.ratD {
+.ratioDel {
   background: var(--swarm-error);
 }
 
-.hunk,
-.btn[aria-pressed='true'],
-.btn[aria-expanded='true'],
-.fRow[data-active='true'],
-.ln[data-diff='hunk'] {
+.hunkBadge,
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.fileRow[data-active='true'],
+.codeLine[data-diff='hunk'] {
   background: var(--swarm-accent-bg);
 }
 
-.hunk,
-.btn[aria-pressed='true'],
-.btn[aria-expanded='true'],
-.ln[data-diff='hunk'] {
+.hunkBadge,
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.codeLine[data-diff='hunk'] {
   color: var(--swarm-accent-label);
 }
 
-.hunk {
+.hunkBadge {
   max-width: 196px;
   padding: 1px 6px;
 }
 
-.btn,
-.flt,
-.pop {
+.actionBtn,
+.filterInput,
+.filePopover {
   border: 0.5px solid var(--swarm-border-2);
 }
 
-.btn,
-.host {
+.actionBtn,
+.viewerHost {
   background: var(--swarm-surface-2);
 }
 
-.btn {
-  min-height: 22px;
-  min-width: 22px;
+.actionBtn {
+  min-height: 24px;
+  min-width: 24px;
   padding: 1px 6px;
   color: var(--swarm-label-2);
   font-weight: 500;
   cursor: pointer;
 }
 
-.btn:hover,
-.fRow:hover {
+.actionBtn:hover,
+.fileRow:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
 
-.btn[aria-pressed='true'],
-.btn[aria-expanded='true'],
-.fRow[data-active='true'] {
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.fileRow[data-active='true'] {
   border-color: var(--swarm-accent);
 }
 
-.fBtn,
-.fName,
-.flt,
-.fRow[data-active='true'] {
+.filesToggleBtn,
+.fileName,
+.filterInput,
+.fileRow[data-active='true'] {
   color: var(--swarm-label-1);
 }
 
-.pop,
-.host {
+.filePopover,
+.viewerHost {
   border-radius: var(--swarm-radius-md);
 }
 
-.pop {
+.filePopover {
   position: absolute;
   inset: calc(100% + 4px) 0 auto;
   z-index: 20;
@@ -166,27 +166,41 @@
   backdrop-filter: var(--swarm-menu-backdrop);
 }
 
-.flt,
-.empty,
-.code {
+.filePopoverCompact {
+  gap: 4px;
+  padding: 5px;
+}
+
+.filterInput,
+.emptyFilter,
+.fallbackCode {
   font-size: 11.5px;
 }
 
-.flt {
+.filterInput {
   height: 26px;
   padding: 0 8px;
 }
 
-.list {
+.filePopoverCompact .filterInput {
+  height: 24px;
+}
+
+.fileList {
   gap: 2px;
   max-height: 212px;
   overflow-y: auto;
 }
 
-.fRow {
+.filePopoverCompact .fileList {
+  max-height: 82px;
+}
+
+.fileRow {
+  min-height: 24px;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 3px 8px;
   border: 0.5px solid transparent;
   background: transparent;
   color: var(--swarm-label-2);
@@ -194,11 +208,11 @@
   cursor: pointer;
 }
 
-.fPath {
+.filePath {
   align-items: baseline;
 }
 
-.st {
+.statusBadge {
   margin-right: 5px;
   padding: 0 4px;
   border-radius: 3px;
@@ -206,62 +220,62 @@
   font-weight: 700;
 }
 
-.st,
-.dir,
-.empty,
-.gut,
-.ln[data-diff='meta'] {
+.statusBadge,
+.fileDir,
+.emptyFilter,
+.lineGutter,
+.codeLine[data-diff='meta'] {
   color: var(--swarm-label-3);
 }
 
-.st[data-status='added'],
-.ln[data-diff='add'] {
+.statusBadge[data-status='added'],
+.codeLine[data-diff='add'] {
   background: var(--swarm-success-bg);
 }
 
-.st[data-status='deleted'],
-.ln[data-diff='del'] {
+.statusBadge[data-status='deleted'],
+.codeLine[data-diff='del'] {
   background: var(--swarm-error-bg);
 }
 
-.empty {
+.emptyFilter {
   padding: 8px;
   text-align: center;
 }
 
-.host {
+.viewerHost {
   overflow: hidden;
 }
 
-.code {
+.fallbackCode {
   overflow: auto;
   padding: 6px 0;
   background: var(--swarm-code-bg);
   line-height: 1.5;
 }
 
-.ln {
+.codeLine {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr);
   padding: 0 10px 0 0;
 }
 
-.ln[data-revealed='true'] {
+.codeLine[data-revealed='true'] {
   box-shadow: inset 2px 0 0 var(--swarm-accent);
   background: var(--swarm-accent-bg);
 }
 
-.gut {
+.lineGutter {
   padding: 0 8px 0 6px;
   text-align: right;
   user-select: none;
 }
 
-.txt {
+.lineText {
   white-space: pre;
 }
 
-.txtW {
+.lineTextWrap {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

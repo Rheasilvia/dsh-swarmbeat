@@ -16,6 +16,11 @@ export type {
   StageDocumentRenderers,
 } from './features/stage/SwarmStagePane.tsx'
 export {
+  classifyDiffLines,
+  isUnifiedDiffPath,
+  type DiffLineKind,
+} from '@client/features/stage/viewers/diff'
+export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,
 } from '@client/features/stage/pip/SwarmStagePipWindow'

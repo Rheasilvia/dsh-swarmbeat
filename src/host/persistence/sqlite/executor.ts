@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { SwarmExecutorModelConfig } from '@shared'
+import { parseExecutorRootSessionId, type SwarmExecutorModelConfig } from '@shared'
 import { SqliteStorageError } from '../core/diagnostics.ts'
 import type { HostIo } from './io.ts'
 import type { SqliteComponentSchema } from './migrate.ts'
@@ -222,14 +222,12 @@ export function createSessionExecutorRepository(
           const s = stmts(db)
           const rows = s.allIds.all() as ReadonlyArray<{ readonly id?: unknown }>
           for (const row of rows) {
-            if (typeof row.id !== 'string') continue
-            let parsed: unknown
-            try {
-              parsed = JSON.parse(row.id)
-            } catch {
-              continue
+            if (
+              typeof row.id === 'string' &&
+              parseExecutorRootSessionId(row.id) === rootSessionId
+            ) {
+              s.del.run(row.id)
             }
-            if (Array.isArray(parsed) && parsed[0] === rootSessionId) s.del.run(row.id)
           }
         },
         { ...(signal !== undefined ? { signal } : {}) },

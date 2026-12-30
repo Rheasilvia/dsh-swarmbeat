@@ -51,7 +51,7 @@ export function StageDiffBar({
       }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.isComposing) return
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       setPopover((prev) => ({ ...prev, open: false }))
@@ -70,23 +70,49 @@ export function StageDiffBar({
   const hunkCount = diffSummary.hunks.length
   const safeHunkIdx = hunkCount > 0 ? hunkIndex % hunkCount : 0
   const activeHunk = hunkCount > 0 ? diffSummary.hunks[safeHunkIdx] : undefined
-  const activeFile =
-    diffSummary.files.length > 0
-      ? (diffSummary.files[activeFileIndex % diffSummary.files.length] ?? diffSummary.files[0])
-      : undefined
+  const safeFileIdx = diffSummary.files.length > 0 ? activeFileIndex % diffSummary.files.length : 0
+  const activeFile = diffSummary.files[safeFileIdx]
+  const activeFileHasHunk =
+    activeFile !== undefined &&
+    activeHunk !== undefined &&
+    activeFile.firstHunkIndex >= 0 &&
+    activeHunk.fileIndex === safeFileIdx
   const isMultiFile = diffSummary.files.length > 1
-  const hunkLabel =
-    activeHunk !== undefined
-      ? isMultiFile
-        ? compact
-          ? `${activeHunk.fileName} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
-          : `${activeHunk.fileName} · @@ ${activeHunk.label} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
-        : `@@ ${activeHunk.label} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
-      : null
+  const badgeText = activeFileHasHunk
+    ? isMultiFile
+      ? compact
+        ? `${activeHunk.fileName} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
+        : `${activeHunk.fileName} · @@ ${activeHunk.label} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
+      : `@@ ${activeHunk.label} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
+    : activeFile !== undefined
+      ? activeFile.name
+      : activeHunk !== undefined
+        ? `@@ ${activeHunk.label} (${String(safeHunkIdx + 1)}/${String(hunkCount)})`
+        : null
+  const badgeTitle = activeFileHasHunk
+    ? `${activeFile.path} · ${activeHunk.header}`
+    : activeFile !== undefined
+      ? activeFile.path
+      : activeHunk?.header
 
   const jumpHunk = (delta: -1 | 1): void => {
     if (hunkCount === 0) return
-    const next = (safeHunkIdx + delta + hunkCount) % hunkCount
+    let next: number
+    if (activeFileHasHunk || activeFile === undefined) {
+      next = (safeHunkIdx + delta + hunkCount) % hunkCount
+    } else if (delta === 1) {
+      const after = diffSummary.hunks.findIndex((h) => h.line > activeFile.line)
+      next = after >= 0 ? after : 0
+    } else {
+      let before = -1
+      for (let i = hunkCount - 1; i >= 0; i -= 1) {
+        if ((diffSummary.hunks[i]?.line ?? 0) < activeFile.line) {
+          before = i
+          break
+        }
+      }
+      next = before >= 0 ? before : hunkCount - 1
+    }
     const target = diffSummary.hunks[next]
     if (target === undefined) return
     setCursor({ key: resetKey, hunk: next, file: target.fileIndex })
@@ -115,37 +141,37 @@ export function StageDiffBar({
   }, [diffSummary, fileListOpen, fileQuery])
 
   const filterLabel = t('stage.diffFilterFiles', { count: diffSummary.files.length })
-  const btnCls = cx(primitives['focusRing'], css['btn'])
+  const btnCls = cx(primitives['focusRing'], css['actionBtn'])
   const rowCls = cx(
     primitives['row'],
     primitives['mono'],
     primitives['focusRingInset'],
-    css['fRow'],
+    css['fileRow'],
   )
   const pathCls = cx(
     primitives['inlineRow'],
     primitives['minW0'],
     primitives['ellipsis'],
-    css['fPath'],
+    css['filePath'],
   )
   const statsCls = cx(
     primitives['inlineRow'],
     primitives['shrink0'],
     primitives['tabular'],
-    css['grp'],
+    css['barGroup'],
   )
 
   return (
-    <div ref={anchorRef} className={cx(primitives['shrink0'], css['anchor'])}>
-      <div className={cx(primitives['rowWrap'], css['bar'])}>
-        <div className={cx(primitives['inlineRow'], primitives['minW0'], css['grp'])}>
+    <div ref={anchorRef} className={cx(primitives['shrink0'], css['diffBarAnchor'])}>
+      <div className={cx(primitives['rowWrap'], css['diffBar'])}>
+        <div className={cx(primitives['inlineRow'], primitives['minW0'], css['barGroup'])}>
           {isMultiFile ? (
             <button
               ref={toggleBtnRef}
               type="button"
               aria-expanded={fileListOpen}
               aria-controls={popoverId}
-              className={cx(btnCls, css['fBtn'])}
+              className={cx(btnCls, css['filesToggleBtn'])}
               onClick={() =>
                 setPopover((prev) => ({
                   key: resetKey,
@@ -157,32 +183,28 @@ export function StageDiffBar({
               {`${t('stage.diffFiles', { count: diffSummary.files.length })} ${fileListOpen ? '▴' : '▾'}`}
             </button>
           ) : null}
-          <span className={cx(primitives['inlineRow'], primitives['tabular'], css['grp'])}>
-            <span className={css['add']}>
+          <span className={cx(primitives['inlineRow'], primitives['tabular'], css['barGroup'])}>
+            <span className={css['addCount']}>
               {`${partial ? '~' : ''}+${String(diffSummary.additions)}`}
             </span>
-            <span className={css['del']}>{`-${String(diffSummary.deletions)}`}</span>
+            <span className={css['delCount']}>{`-${String(diffSummary.deletions)}`}</span>
             {!compact && totalChanged > 0 ? (
-              <span data-diff-ratio="true" className={css['rat']} aria-hidden="true">
-                <span className={css['ratA']} style={{ width: `${String(addPct)}%` }} />
-                <span className={css['ratD']} style={{ width: `${String(100 - addPct)}%` }} />
+              <span data-diff-ratio="true" className={css['ratioBar']} aria-hidden="true">
+                <span className={css['ratioAdd']} style={{ width: `${String(addPct)}%` }} />
+                <span className={css['ratioDel']} style={{ width: `${String(100 - addPct)}%` }} />
               </span>
             ) : null}
           </span>
-          {hunkLabel !== null && activeHunk !== undefined ? (
+          {badgeText !== null ? (
             <span
-              className={cx(primitives['mono'], primitives['ellipsis'], css['hunk'])}
-              title={
-                activeFile !== undefined
-                  ? `${activeFile.path} · ${activeHunk.header}`
-                  : activeHunk.header
-              }
+              className={cx(primitives['mono'], primitives['ellipsis'], css['hunkBadge'])}
+              title={badgeTitle}
             >
-              {hunkLabel}
+              {badgeText}
             </span>
           ) : null}
         </div>
-        <div className={cx(primitives['inlineRow'], primitives['shrink0'], css['grp'])}>
+        <div className={cx(primitives['inlineRow'], primitives['shrink0'], css['barGroup'])}>
           {hunkCount > 0 ? (
             <>
               <button
@@ -231,7 +253,12 @@ export function StageDiffBar({
         <section
           id={popoverId}
           aria-label={t('stage.diffFileIndex')}
-          className={cx(primitives['col'], css['pop'])}
+          data-compact={compact ? 'true' : undefined}
+          className={cx(
+            primitives['col'],
+            css['filePopover'],
+            compact ? css['filePopoverCompact'] : undefined,
+          )}
         >
           {diffSummary.files.length >= 6 ? (
             <input
@@ -239,21 +266,21 @@ export function StageDiffBar({
               aria-label={filterLabel}
               placeholder={filterLabel}
               value={fileQuery}
-              className={cx(primitives['mono'], primitives['focusRingInset'], css['flt'])}
+              className={cx(primitives['mono'], primitives['focusRingInset'], css['filterInput'])}
               onChange={(event) =>
                 setPopover({ key: resetKey, open: true, query: event.target.value })
               }
             />
           ) : null}
-          <div className={cx(primitives['col'], css['list'])}>
+          <div className={cx(primitives['col'], css['fileList'])}>
             {filteredFiles.length === 0 ? (
-              <output className={css['empty']}>{t('stage.diffFilterEmpty')}</output>
+              <output className={css['emptyFilter']}>{t('stage.diffFilterEmpty')}</output>
             ) : (
               filteredFiles.map(({ file, index }) => (
                 <button
                   key={`${file.path}:${String(file.line)}`}
                   type="button"
-                  data-active={index === activeFileIndex ? 'true' : undefined}
+                  data-active={index === safeFileIdx ? 'true' : undefined}
                   title={file.path}
                   className={rowCls}
                   onClick={() => jumpToFile(index)}
@@ -261,18 +288,18 @@ export function StageDiffBar({
                   <span className={pathCls}>
                     <span
                       data-status={file.status}
-                      className={cx(primitives['shrink0'], css['st'])}
+                      className={cx(primitives['shrink0'], css['statusBadge'])}
                     >
                       {file.status === 'added' ? 'A' : file.status === 'deleted' ? 'D' : 'M'}
                     </span>
                     {!compact && file.dir.length > 0 ? (
-                      <span className={cx(primitives['ellipsis'], css['dir'])}>{file.dir}</span>
+                      <span className={cx(primitives['ellipsis'], css['fileDir'])}>{file.dir}</span>
                     ) : null}
-                    <span className={css['fName']}>{file.name}</span>
+                    <span className={css['fileName']}>{file.name}</span>
                   </span>
                   <span className={statsCls}>
-                    <span className={css['add']}>{`+${String(file.additions)}`}</span>
-                    <span className={css['del']}>{`-${String(file.deletions)}`}</span>
+                    <span className={css['addCount']}>{`+${String(file.additions)}`}</span>
+                    <span className={css['delCount']}>{`-${String(file.deletions)}`}</span>
                   </span>
                 </button>
               ))

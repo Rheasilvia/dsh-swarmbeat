@@ -290,12 +290,14 @@ export async function mountSwarmEntry(deps: {
   readonly autoRehydrate: boolean
   readonly getExecutorModelConfig: () => SwarmExecutorModelConfig
   readonly isInactiveRoot: () => boolean
+  readonly signal?: AbortSignal | undefined
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
   readonly onStateChanged?: (snapshot: SwarmProjectionSnapshot) => void
   readonly formatPolicy?: BoardFormatPolicy
   readonly onMigrationInvalidated?: (dir: string) => void
 }): Promise<SwarmEntry | null> {
+  if (deps.isInactiveRoot() || deps.signal?.aborted) return null
   const currentConfig = readSwarmPluginConfig(deps.pluginConfig)
   const rootDir = resolveSwarmRootDir(currentConfig, deps.rootAgent.id)
   const workspaceRoot = resolveWorkspaceRoot(deps.ctx, deps.rootAgent)
@@ -375,9 +377,9 @@ export async function mountSwarmEntry(deps: {
           }),
         )
       }
-      await adapter.reattachLiveMembers(orchestrator.board.allMembers())
+      await adapter.reattachLiveMembers(orchestrator.board.allMembers(), deps.signal)
     }
-    if (deps.isInactiveRoot()) {
+    if (deps.isInactiveRoot() || deps.signal?.aborted) {
       await tearDown()
       return null
     }

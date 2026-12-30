@@ -53,6 +53,17 @@ export function drainDisposers(list: Array<() => void>): void {
   }
 }
 
+function invokeCleanupSafe(cleanup: () => Promise<void> | void): Promise<void> {
+  try {
+    return Promise.resolve(cleanup()).then(
+      () => undefined,
+      () => undefined,
+    )
+  } catch {
+    return Promise.resolve()
+  }
+}
+
 export class DshSessionRegistry {
   readonly #byMember = new Map<string, SessionId>()
   readonly #bySession = new Map<SessionId, string>()
@@ -105,6 +116,7 @@ export class DshSessionRegistry {
   }
 
   bindMemberSession(memberName: string, sessionId: SessionId): void {
+    if (this.#disposed) return
     const lower = memberName.toLowerCase()
     this.#byMember.set(lower, sessionId)
     this.#bySession.set(sessionId, lower)
@@ -128,15 +140,17 @@ export class DshSessionRegistry {
 
   registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
     if (this.#disposed) {
-      void Promise.resolve()
-        .then(cleanup)
-        .catch(() => undefined)
+      void invokeCleanupSafe(cleanup)
       return
     }
     this.#cleanups.set(memberName.toLowerCase(), cleanup)
   }
 
   registerMemberDisposer(memberName: string, ...disposers: ReadonlyArray<() => void>): void {
+    if (this.#disposed) {
+      drainDisposers([...disposers])
+      return
+    }
     const lower = memberName.toLowerCase()
     const existing = this.#mDisposers.get(lower) ?? []
     existing.push(...disposers)
@@ -144,6 +158,10 @@ export class DshSessionRegistry {
   }
 
   registerDisposer(...disposers: ReadonlyArray<() => void>): void {
+    if (this.#disposed) {
+      drainDisposers([...disposers])
+      return
+    }
     this.#disposers.push(...disposers)
   }
 
@@ -265,9 +283,7 @@ export class DshSessionRegistry {
 
   disposeAll(): void {
     for (const cleanup of this.#drainSync()) {
-      void Promise.resolve()
-        .then(cleanup)
-        .catch(() => undefined)
+      void invokeCleanupSafe(cleanup)
     }
   }
 
@@ -283,7 +299,7 @@ export class DshSessionRegistry {
   ): Promise<void> {
     const cleanups = this.#drainSync(ctx, excludeSessionId, members, onChildUnregistered)
     return Promise.allSettled([
-      ...cleanups.map((cleanup) => Promise.resolve().then(cleanup)),
+      ...cleanups.map((cleanup) => invokeCleanupSafe(cleanup)),
       ...this.#spawning,
       ...extraTasks,
     ]).then(() => undefined)

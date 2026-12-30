@@ -33,10 +33,7 @@ import {
 } from '@client/dsh/bridges/composer'
 import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
 import { withSlotErrorBoundary } from './registry.ts'
-import {
-  createDshStageDocumentRenderers,
-  type SlotSnapshotRegistry,
-} from '@client/dsh/bridges/stage'
+import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type StagePipOverlaySlotProps = PropsRuntime<'conversation.input.overlay'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
@@ -112,7 +109,6 @@ interface BoundStagePipProps {
   readonly useInput?: InputHook | undefined
   readonly inputActions?: InputActions | undefined
   readonly renderFactorySlot?: unknown
-  readonly slots?: SlotSnapshotRegistry | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly syncStore: BoardSyncStore
   readonly liveStore: SwarmLiveStore
@@ -127,7 +123,6 @@ function BoundStagePip({
   useInput,
   inputActions,
   renderFactorySlot,
-  slots,
   t,
   syncStore,
   liveStore,
@@ -143,12 +138,8 @@ function BoundStagePip({
   const prefs = useUiPreferences(uiPrefsStore)
   const runtime = useStageSwarmRuntime(uiPrefsStore, swarmId)
   const documentRenderers = useMemo(
-    () =>
-      createDshStageDocumentRenderers(t, {
-        renderFactorySlot,
-        slots,
-      }),
-    [renderFactorySlot, slots, t],
+    () => createDshStageDocumentRenderers(t, { renderFactorySlot }),
+    [renderFactorySlot, t],
   )
 
   const prevSwarmIdRef = useRef<string | null>(swarmId)
@@ -249,7 +240,6 @@ function BoundStagePip({
 }
 
 export function createStagePipSlot(
-  slots: SlotSnapshotRegistry | undefined,
   syncStore: BoardSyncStore,
   liveStore: SwarmLiveStore,
   uiPrefsStore: UiPreferencesStore,
@@ -268,7 +258,6 @@ export function createStagePipSlot(
         useInput: typeof props.useInput === 'function' ? props.useInput : undefined,
         inputActions: props.inputActions,
         renderFactorySlot: props.renderFactorySlot,
-        slots,
         t: typeof props.t === 'function' ? props.t : fallbackT,
         syncStore,
         liveStore,

@@ -20,7 +20,8 @@ export const { createProvider, createProviderPlugin } = defineProvider((toolkit)
     resolveVerifierConfinement: (ctx, session) =>
       resolveDsh04VerifierConfinement(toolkit, ctx, session),
     registerRequestFailureHook: registerDsh04RequestFailureHook,
-    registerWorkspaceLifecycleHooks: registerDsh04WorkspaceLifecycleHooks,
+    registerWorkspaceLifecycleHooks: (ctx, handlers) =>
+      registerDsh04WorkspaceLifecycleHooks(toolkit, ctx, handlers),
     verifyPreStepBoundary: ({ ctx, agent }) => {
       const result = boundaries.verify(toolkit, ctx, agent.session)
       return result.ok ? { ok: true } : { ok: false, reason: result.reason }

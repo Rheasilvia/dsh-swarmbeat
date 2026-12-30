@@ -1,19 +1,11 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './StageCodeViewer.module.css'
 import { StageDiffBar } from './StageDiffBar.tsx'
-import { classifyDiffLine, isUnifiedDiffPath, parseUnifiedDiff } from './diff.ts'
+import { classifyDiffLines, isUnifiedDiffPath, parseUnifiedDiff } from './diff.ts'
 
 export interface StageCodeScrollNavigation {
   readonly revealLine: (line: number) => void
@@ -28,6 +20,7 @@ export interface StageCodeRendererInput {
   readonly scrollportRef?:
     ((scrollport: HTMLElement | null, navigation?: StageCodeScrollNavigation) => void) | undefined
   readonly onLoadFailure?: (() => void) | undefined
+  readonly fallback?: ReactNode | undefined
 }
 
 export interface StageCodeMetaActions {
@@ -42,17 +35,20 @@ function FallbackCodeView({
   wrap,
   label,
   scrollportRef,
+  onActiveChange,
 }: {
   readonly code: string
   readonly path?: string | undefined
   readonly wrap: boolean
   readonly label: string
   readonly scrollportRef: (el: HTMLElement | null, nav?: StageCodeScrollNavigation) => void
+  readonly onActiveChange?: ((active: boolean) => void) | undefined
 }) {
   const scrollerRef = useRef<HTMLElement | null>(null)
   const [revealedLine, setRevealedLine] = useState<number | null>(null)
   const isDiff = isUnifiedDiffPath(path)
   const lines = useMemo(() => code.split('\n'), [code])
+  const diffKinds = useMemo(() => classifyDiffLines(lines, isDiff), [isDiff, lines])
 
   const revealLine = useCallback((lineNo: number) => {
     setRevealedLine(lineNo)
@@ -66,7 +62,12 @@ function FallbackCodeView({
     if (scrollerRef.current !== null) scrollerRef.current.scrollTop = top
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onActiveChange?.(true)
+    return () => onActiveChange?.(false)
+  }, [onActiveChange])
+
+  useLayoutEffect(() => {
     scrollportRef(scrollerRef.current, { revealLine, restoreScroll })
     return () => scrollportRef(null)
   }, [restoreScroll, revealLine, scrollportRef])
@@ -75,23 +76,25 @@ function FallbackCodeView({
     <section
       ref={scrollerRef}
       aria-label={label}
-      className={cx(primitives['mono'], primitives['focusRingInset'], css['code'])}
+      className={cx(primitives['mono'], primitives['focusRingInset'], css['fallbackCode'])}
     >
       {lines.map((line, index) => {
         const lineNo = index + 1
-        const diffKind = classifyDiffLine(line, isDiff)
+        const diffKind = diffKinds[index] ?? 'plain'
         return (
           <div
             key={lineNo}
             data-line={lineNo}
             data-diff={diffKind !== 'plain' ? diffKind : undefined}
             data-revealed={revealedLine === lineNo ? 'true' : undefined}
-            className={css['ln']}
+            className={css['codeLine']}
           >
-            <span aria-hidden="true" className={cx(primitives['tabular'], css['gut'])}>
+            <span aria-hidden="true" className={cx(primitives['tabular'], css['lineGutter'])}>
               {lineNo}
             </span>
-            <span className={wrap ? css['txtW'] : css['txt']}>{line.length > 0 ? line : ' '}</span>
+            <span className={wrap ? css['lineTextWrap'] : css['lineText']}>
+              {line.length > 0 ? line : ' '}
+            </span>
           </div>
         )
       })}
@@ -115,6 +118,37 @@ export interface StageCodeViewerProps {
   readonly onFallbackChange?: ((fallback: boolean) => void) | undefined
 }
 
+function HostedCodeSlot({
+  renderCode,
+  code,
+  path,
+  wrap,
+  partial,
+  scrollportRef,
+  onLoadFailure,
+  fallback,
+}: {
+  readonly renderCode: (input: StageCodeRendererInput) => ReactNode | null
+  readonly code: string
+  readonly path?: string | undefined
+  readonly wrap: boolean
+  readonly partial: boolean
+  readonly scrollportRef: (el: HTMLElement | null, nav?: StageCodeScrollNavigation) => void
+  readonly onLoadFailure: () => void
+  readonly fallback: ReactNode
+}) {
+  const hosted = renderCode({
+    code,
+    path,
+    wrap,
+    partial,
+    scrollportRef,
+    onLoadFailure,
+    fallback,
+  })
+  return hosted === null || hosted === undefined ? fallback : hosted
+}
+
 export function StageCodeViewer({
   resetKey,
   artifactId,
@@ -131,7 +165,8 @@ export function StageCodeViewer({
   onFallbackChange,
 }: StageCodeViewerProps) {
   const [failedKey, setFailedKey] = useState<string | null>(null)
-  const [scrollNav, setScrollNav] = useState<StageCodeScrollNavigation | undefined>(undefined)
+  const [factoryFallbackMounts, setFactoryFallbackMounts] = useState(0)
+  const scrollNavRef = useRef<StageCodeScrollNavigation | undefined>(undefined)
   const codeRef = useRef(code)
 
   useLayoutEffect(() => {
@@ -141,27 +176,22 @@ export function StageCodeViewer({
   const diffSummary = useMemo(() => parseUnifiedDiff(code, path), [code, path])
   const handleScrollportRef = useCallback(
     (_el: HTMLElement | null, nav?: StageCodeScrollNavigation) => {
-      setScrollNav((prev) => (prev === nav ? prev : nav))
+      scrollNavRef.current = nav
     },
     [],
   )
   const handleLoadFailure = useCallback(() => setFailedKey(resetKey), [resetKey])
+  const handleFactoryFallbackActive = useCallback((active: boolean) => {
+    setFactoryFallbackMounts((count) => Math.max(0, count + (active ? 1 : -1)))
+  }, [])
   const getCopyText = useCallback(() => codeRef.current, [])
-  const handleRevealLine = useCallback((line: number) => scrollNav?.revealLine(line), [scrollNav])
+  const handleRevealLine = useCallback((line: number) => {
+    scrollNavRef.current?.revealLine(line)
+  }, [])
 
-  const hostedNode =
-    failedKey !== resetKey && renderCode !== undefined
-      ? renderCode({
-          code,
-          path,
-          wrap,
-          partial,
-          scrollportRef: handleScrollportRef,
-          onLoadFailure: handleLoadFailure,
-        })
-      : null
-  const usingFallback = hostedNode === null || hostedNode === undefined
   const label = path !== undefined && path.length > 0 ? path : t('stage.codeLabel')
+  const directFallback = renderCode === undefined || failedKey === resetKey
+  const usingFallback = directFallback || factoryFallbackMounts > 0
 
   useLayoutEffect(() => {
     onFallbackChange?.(usingFallback)
@@ -180,7 +210,7 @@ export function StageCodeViewer({
   }, [artifactId, diffSummary, getCopyText, onCodeMetaChange, reportMetaActions, usingFallback])
 
   return (
-    <div className={cx(primitives['col'], primitives['minW0'], css['wrap'])}>
+    <div className={cx(primitives['col'], primitives['minW0'], css['root'])}>
       {diffSummary !== null ? (
         <StageDiffBar
           resetKey={resetKey}
@@ -195,9 +225,10 @@ export function StageCodeViewer({
           t={t}
         />
       ) : null}
-      <div className={cx(primitives['col'], primitives['minW0'], css['host'])}>
-        {usingFallback ? (
+      <div className={cx(primitives['col'], primitives['minW0'], css['viewerHost'])}>
+        {directFallback ? (
           <FallbackCodeView
+            key={resetKey}
             code={code}
             path={path}
             wrap={wrap}
@@ -205,7 +236,26 @@ export function StageCodeViewer({
             scrollportRef={handleScrollportRef}
           />
         ) : (
-          hostedNode
+          <HostedCodeSlot
+            renderCode={renderCode}
+            code={code}
+            path={path}
+            wrap={wrap}
+            partial={partial}
+            scrollportRef={handleScrollportRef}
+            onLoadFailure={handleLoadFailure}
+            fallback={
+              <FallbackCodeView
+                key={resetKey}
+                code={code}
+                path={path}
+                wrap={wrap}
+                label={label}
+                scrollportRef={handleScrollportRef}
+                onActiveChange={handleFactoryFallbackActive}
+              />
+            }
+          />
         )}
       </div>
     </div>

@@ -20,8 +20,6 @@ export interface AllocateMemberWorkspacesInput {
   readonly forkSource: SwarmMemberRecord | null
 }
 
-export { getForkableSourceWorkspaces }
-
 export async function cleanupFailedMemberSpawn(
   board: Board,
   workspaces: WorkspaceManager,

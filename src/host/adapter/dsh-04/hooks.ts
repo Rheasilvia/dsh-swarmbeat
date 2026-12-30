@@ -1,15 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
+  DshProviderToolkit,
   DshRequestFailureHandler,
-  DshWorkspaceActivityItem,
   DshWorkspaceLifecycleHandlers,
 } from '@host/adapter'
 import type {
   Dsh04RequestFinishAction,
   Dsh04RequestFinishPayload,
-  Dsh04SessionActivity,
-  Dsh04SessionActivityRequest,
   Dsh04SessionDeletionRequest,
   Dsh04SessionStopRequest,
 } from './sdk.ts'
@@ -20,14 +18,6 @@ type RequestFinishSubscriber = (
     payload: Dsh04RequestFinishPayload,
     next: () => Promise<Dsh04RequestFinishAction>,
   ) => Promise<Dsh04RequestFinishAction>,
-) => () => void
-
-type SessionActivitySubscriber = (
-  event: 'workspace/session-activity',
-  listener: <T extends Dsh04SessionActivity>(
-    request: Dsh04SessionActivityRequest,
-    next: () => Promise<readonly T[]>,
-  ) => Promise<readonly (T | DshWorkspaceActivityItem)[]>,
 ) => () => void
 
 type SessionStopSubscriber = (
@@ -63,19 +53,11 @@ export function registerDsh04RequestFailureHook(
 }
 
 export function registerDsh04WorkspaceLifecycleHooks(
+  toolkit: DshProviderToolkit,
   ctx: Context,
   handlers: DshWorkspaceLifecycleHandlers,
 ): () => void {
   const disposers = [
-    (ctx.on.bind(ctx) as SessionActivitySubscriber)(
-      'workspace/session-activity',
-      async (request, next) => {
-        const own =
-          typeof request?.sessionId === 'string' ? handlers.reportActivity(request.sessionId) : []
-        const rest = await next()
-        return own.length > 0 ? [...own, ...rest] : rest
-      },
-    ),
     (ctx.on.bind(ctx) as SessionStopSubscriber)('workspace/session-stop', async (request) => {
       if (Array.isArray(request?.sessionIds)) {
         await handlers.onSessionsStopped(request.sessionIds)
@@ -88,7 +70,5 @@ export function registerDsh04WorkspaceLifecycleHooks(
       }
     }),
   ]
-  return () => {
-    for (const dispose of disposers.splice(0)) dispose()
-  }
+  return () => toolkit.drainDisposers(disposers)
 }

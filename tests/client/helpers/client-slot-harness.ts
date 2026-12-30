@@ -2,7 +2,7 @@ import type {
   ConversationNodeDefinition,
   UserTextRule,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ComponentType } from 'react'
+import { createElement, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import * as clientPlugin from '@client'
 import { createClientTranslator, type ClientTestLocale } from './translator.ts'
 
@@ -81,6 +81,13 @@ export interface ClientSlotHarness {
   readonly notifySessionList: () => void
   readonly setLocale: (next: ClientTestLocale) => void
   readonly setFactoryRegistered: (name: string, registered: boolean) => void
+  readonly createRenderFactorySlot: (
+    renderRegistered: (name: string, props: Record<string, unknown>) => ReactNode,
+  ) => (
+    name: string,
+    props: Record<string, unknown>,
+    options?: { readonly fallback?: ReactNode },
+  ) => ReactNode
   readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
   readonly emitConnectionReset: () => void
   readonly disposeConnectionScope: () => void
@@ -96,6 +103,8 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const sessionListeners = new Set<() => void>()
   const localeListeners = new Set<() => void>()
   const factories = new Set<string>(options.registeredFactories ?? [])
+  const factoryListeners = new Map<string, Set<() => void>>()
+  const factoryVersions = new Map<string, number>()
   const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>()
   let registeredActivitySource: RegisteredActivitySource | undefined
   let disposeConnection: () => void = () => {}
@@ -321,8 +330,44 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
       }
     },
     setFactoryRegistered: (name: string, registered: boolean) => {
+      const had = factories.has(name)
       if (registered) factories.add(name)
       else factories.delete(name)
+      if (had === registered) return
+      factoryVersions.set(name, (factoryVersions.get(name) ?? 0) + 1)
+      for (const listener of [...(factoryListeners.get(name) ?? [])]) {
+        listener()
+      }
+    },
+    createRenderFactorySlot: (renderRegistered) => {
+      function TestFactoryOutlet({
+        name,
+        props,
+        fallback,
+      }: {
+        readonly name: string
+        readonly props: Record<string, unknown>
+        readonly fallback?: ReactNode | undefined
+      }) {
+        useSyncExternalStore(
+          (listener) => {
+            let listeners = factoryListeners.get(name)
+            if (listeners === undefined) {
+              listeners = new Set()
+              factoryListeners.set(name, listeners)
+            }
+            listeners.add(listener)
+            return () => {
+              listeners.delete(listener)
+            }
+          },
+          () => factoryVersions.get(name) ?? 0,
+        )
+        if (!factories.has(name)) return fallback ?? null
+        return renderRegistered(name, props)
+      }
+      return (name, props, opts) =>
+        createElement(TestFactoryOutlet, { name, props, fallback: opts?.fallback })
     },
     emitCommandExecuted: (sessionId: string, name: string, result: unknown) => {
       const listeners = eventListeners.get('command/executed')
