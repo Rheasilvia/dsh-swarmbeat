@@ -8,6 +8,7 @@ import type {
   SessionId,
   SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
+import type { DshWorkspaceActivityItem } from '@host/adapter'
 import type { DshWorkingDirectoryHost, DshWorkingDirectoryService } from '@host/compat'
 
 export type Dsh04AgentSetup = (childCtx: Context, childAgent: Agent) => Promise<void> | void
@@ -102,4 +103,31 @@ export interface DshSessionDataService {
     meta?: SessionHeaderMeta,
     options?: DshSessionDataCreateOptions,
   ) => Promise<DshWritableSessionData>
+}
+
+export interface Dsh04SessionActivityRequest {
+  readonly sessionId: SessionId
+}
+
+export interface Dsh04SessionActivityItem {
+  readonly id: string
+  readonly label?: string
+}
+
+export interface Dsh04SessionActivity {
+  readonly kind: string
+  readonly items?: readonly Dsh04SessionActivityItem[]
+}
+
+export type Dsh04SessionActivityListener = <T extends Dsh04SessionActivity>(
+  request: Dsh04SessionActivityRequest,
+  next: () => Promise<readonly T[]>,
+) => Promise<readonly (T | DshWorkspaceActivityItem)[]>
+
+export interface Dsh04SessionStopRequest {
+  readonly sessionIds: readonly SessionId[]
+}
+
+export interface Dsh04SessionDeletionRequest {
+  readonly sessionIds: readonly SessionId[]
 }

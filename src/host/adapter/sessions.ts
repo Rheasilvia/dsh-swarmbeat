@@ -63,6 +63,8 @@ export class DshSessionRegistry {
   readonly #cleanups = new Map<string, () => Promise<void> | void>()
   readonly #mDisposers = new Map<string, Array<() => void>>()
   readonly #disposers: Array<() => void> = []
+  readonly #spawning = new Set<Promise<unknown>>()
+  #disposed = false
 
   allocateSubagentName(swarmName: string): string {
     const normalized = normalizeDshSubagentName(swarmName, this.#alloc)
@@ -125,6 +127,12 @@ export class DshSessionRegistry {
   }
 
   registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
+    if (this.#disposed) {
+      void Promise.resolve()
+        .then(cleanup)
+        .catch(() => undefined)
+      return
+    }
     this.#cleanups.set(memberName.toLowerCase(), cleanup)
   }
 
@@ -137,6 +145,12 @@ export class DshSessionRegistry {
 
   registerDisposer(...disposers: ReadonlyArray<() => void>): void {
     this.#disposers.push(...disposers)
+  }
+
+  trackSpawn<T>(task: Promise<T>): Promise<T> {
+    this.#spawning.add(task)
+    void task.finally(() => this.#spawning.delete(task)).catch(() => undefined)
+    return task
   }
 
   resolveAgentByName(ctx: Context, memberName: string | null | undefined): Agent | null {
@@ -200,10 +214,38 @@ export class DshSessionRegistry {
     for (const sessionId of sessionIds) options?.onChildUnregistered?.(sessionId)
   }
 
-  disposeAll(): void {
+  #drainSync(
+    ctx?: Context,
+    excludeSessionId?: SessionId,
+    members?: readonly {
+      readonly dsh_session_id?: string | undefined
+      readonly conversation_id?: string | null | undefined
+    }[],
+    onChildUnregistered?: (sessionId: string) => void,
+  ): Array<() => Promise<void> | void> {
+    this.#disposed = true
+    const childIds = new Set<SessionId>()
+    for (const id of [...this.#bySession.keys(), ...this.#pending.keys()]) {
+      if (id !== excludeSessionId) childIds.add(id)
+    }
+    for (const member of members ?? []) {
+      const id = member.dsh_session_id ?? member.conversation_id
+      if (id && id !== excludeSessionId) childIds.add(id as SessionId)
+    }
+    const agents = ctx !== undefined ? lookupOptionalService(ctx, 'agents') : undefined
+    for (const sessionId of childIds) {
+      const live = agents?.get(sessionId)
+      if (live !== undefined) {
+        this.#composed.delete(live)
+        try {
+          live.cancel({ kind: 'user' })
+        } catch {
+          continue
+        }
+      }
+    }
     for (const disposers of this.#mDisposers.values()) drainDisposers(disposers)
-    for (const cleanup of this.#cleanups.values())
-      void Promise.resolve(cleanup()).catch(() => undefined)
+    const cleanups = [...this.#cleanups.values()]
     drainDisposers(this.#disposers)
     for (const col of [
       this.#mDisposers,
@@ -217,5 +259,33 @@ export class DshSessionRegistry {
       col.clear()
     }
     this.#composed = new WeakSet<Agent>()
+    for (const sessionId of childIds) onChildUnregistered?.(sessionId)
+    return cleanups
+  }
+
+  disposeAll(): void {
+    for (const cleanup of this.#drainSync()) {
+      void Promise.resolve()
+        .then(cleanup)
+        .catch(() => undefined)
+    }
+  }
+
+  disposeAllAsync(
+    ctx: Context,
+    excludeSessionId: SessionId,
+    members?: readonly {
+      readonly dsh_session_id?: string | undefined
+      readonly conversation_id?: string | null | undefined
+    }[],
+    onChildUnregistered?: (sessionId: string) => void,
+    extraTasks: readonly Promise<unknown>[] = [],
+  ): Promise<void> {
+    const cleanups = this.#drainSync(ctx, excludeSessionId, members, onChildUnregistered)
+    return Promise.allSettled([
+      ...cleanups.map((cleanup) => Promise.resolve().then(cleanup)),
+      ...this.#spawning,
+      ...extraTasks,
+    ]).then(() => undefined)
   }
 }
