@@ -3,12 +3,17 @@ import { Dsh04BoundaryRegistry } from './boundary.ts'
 import { registerDsh04RequestFailureHook } from './hooks.ts'
 import { resumeDsh04MemberSession } from './resume.ts'
 import { createDsh04MemberSession } from './spawn.ts'
-import { bindDsh04MemberWorkspaces, resolveDsh04VerifierConfinement } from './workspace.ts'
+import {
+  bindDsh04MemberWorkspaces,
+  checkDsh04WorkspacePreflight,
+  resolveDsh04VerifierConfinement,
+} from './workspace.ts'
 
 export const { createProvider, createProviderPlugin } = defineProvider((toolkit) => {
   const boundaries = new Dsh04BoundaryRegistry()
   return {
     line: '0.4',
+    checkWorkspacePreflight: (input) => checkDsh04WorkspacePreflight(toolkit, input),
     createMemberSession: (input) => createDsh04MemberSession(toolkit, boundaries, input),
     resumeMemberSession: (input) => resumeDsh04MemberSession(toolkit, boundaries, input),
     bindMemberWorkspaces: (input) => bindDsh04MemberWorkspaces(toolkit, boundaries, input),

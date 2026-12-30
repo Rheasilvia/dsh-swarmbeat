@@ -8,6 +8,7 @@ import {
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter, SwarmMemberPrompt, SwarmPromptTarget } from '../adapter.ts'
 import {
+  checkWorkspaceModesPreflight,
   createAddFailure,
   preflightAddWorkers,
   validateBoardPreflight,
@@ -85,6 +86,7 @@ export class WorkerSpawner {
         args,
         this.#chOn,
         executorConfig,
+        o.getDefaultWorkspaceMode(),
       )
       if (!prepared.ok) return prepared
       if (o.isClosingOrFinished()) {
@@ -103,6 +105,15 @@ export class WorkerSpawner {
         this.#chOn,
       )
       if (!confirmed.ok) return confirmed
+      const workspaceFailure = checkWorkspaceModesPreflight(
+        o.adapter,
+        confirmed.adder.name,
+        args,
+        o.getDefaultWorkspaceMode(),
+        confirmed.identities,
+        confirmed.forkSource,
+      )
+      if (workspaceFailure !== null) return workspaceFailure
       const plan: ValidatedAddPlan = {
         references: {
           ...(args.thread_id !== undefined ? { thread_id: args.thread_id } : {}),

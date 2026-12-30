@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -32,9 +33,10 @@ import type {
   DshWorkingDirectoryHost,
 } from '@host/adapter/dsh-04'
 import { createDsh03RuntimeProvider, createDsh04RuntimeProvider } from '@fixtures/dsh-runtime'
-import type { CreateMemberSpec } from '@host/swarm'
+import { SwarmOrchestrator, type CreateMemberSpec } from '@host/swarm'
 import { WorkspaceManager } from '@host/workspace'
-import type { SwarmMemberRecord, WorkspaceDescriptor } from '@shared'
+import type { SwarmMemberRecord, SwarmWorkspaceMode, WorkspaceDescriptor } from '@shared'
+import { runCleanGit } from './swarm/scripted/git.ts'
 
 function createRepoScratchDir(prefix: string): string {
   const scratchParent = resolve(process.cwd(), '.scratch')
@@ -321,8 +323,14 @@ function createIsolation04Harness(options: {
       },
       snapshotEvents: () => Object.freeze([...events]),
       eventAt: (seq: SessionSeq) => events[Number(seq)],
-      append: (type: string, data: unknown) => {
-        const ev = { type, seq: events.length, time: Date.now(), data } as unknown as SessionEvent
+      append: (type: string, data: unknown, appendOptions?: { readonly surfaceOp?: unknown }) => {
+        const ev = {
+          type,
+          seq: events.length,
+          time: Date.now(),
+          data,
+          ...(appendOptions?.surfaceOp !== undefined ? { surfaceOp: appendOptions.surfaceOp } : {}),
+        } as unknown as SessionEvent
         events.push(ev)
         if (type === 'sandbox/mode') {
           const mode = (data as { readonly mode?: string }).mode
@@ -1602,6 +1610,278 @@ describe('DSH 0.4 isolation boundaries, deleted-worktree guards, load-order immu
         /assigned workspace .* unavailable|refusing fallback/i,
       )
     } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('rejects branch/share add, batch add, helper add, and isolated fork during DSH 0.4 multi-dir preflight before touching Git or private dirs while keeping inherit and fail-closed confinement intact', async () => {
+    const base = createRepoScratchDir('dsh04-multidir-preflight-')
+    dirs.push(base)
+    const repo = join(base, 'repo')
+    const sibling = join(base, 'sibling')
+    const boardDir = join(base, 'board')
+    mkdirSync(repo, { recursive: true })
+    mkdirSync(sibling, { recursive: true })
+
+    runCleanGit(['init'], repo)
+    runCleanGit(['config', 'user.email', 'test@example.com'], repo)
+    runCleanGit(['config', 'user.name', 'Test User'], repo)
+    writeFileSync(join(repo, 'tracked.txt'), 'v1\n', 'utf8')
+    runCleanGit(['add', 'tracked.txt'], repo)
+    runCleanGit(['commit', '-m', 'init'], repo)
+
+    const harness = createIsolation04Harness({ repoDir: repo })
+    harness.ctx.provide('llm', {
+      listProviders: () => ['mock'],
+      listModels: () => [],
+      resolveCallConfig: async () => ({}),
+    })
+    const appendClosedTurn = (session: Session) => {
+      const appender = session as unknown as {
+        append: (type: string, data: unknown, opts?: { readonly surfaceOp?: unknown }) => unknown
+      }
+      for (const event of makeClosedTurnEvents(false)) {
+        appender.append(
+          event.type,
+          event.data,
+          event.surfaceOp !== undefined ? { surfaceOp: event.surfaceOp } : undefined,
+        )
+      }
+    }
+    appendClosedTurn(harness.rootAgent.session)
+
+    let envResources: Array<{ readonly kind: 'dir'; readonly path: string }> = [
+      { kind: 'dir', path: repo },
+      { kind: 'dir', path: sibling },
+    ]
+    const envId = 'env-multidir'
+    harness.ctx.provide('workspaceRegistry', {
+      environments: {
+        get: (id: string) => (id === envId ? { id: envId, resources: envResources } : undefined),
+      },
+      resolveBySession: (sessionId: SessionId) =>
+        sessionId === harness.rootAgent.id ? { defaultEnvironmentId: envId } : undefined,
+    })
+
+    let defaultMode: SwarmWorkspaceMode = 'inherit'
+    const provider = createDsh04RuntimeProvider()
+    const adapter = new DshAgentAdapter(harness.ctx, harness.rootAgent, { provider })
+    const orchestrator = new SwarmOrchestrator({
+      dir: boardDir,
+      swarmId: 'multidir-preflight',
+      workspaceRoot: repo,
+      adapter,
+      getDefaultWorkspaceMode: () => defaultMode,
+      channels: true,
+    })
+    adapter.bindRuntime({
+      workspaceAuthority: {
+        workspaces: orchestrator.workspaces,
+        members: () => orchestrator.board.allMembers(),
+      },
+      isFinished: () => orchestrator.board.finished,
+      resolveMember: (name) => orchestrator.board.member(name),
+      resolveMemberBySessionId: (id) =>
+        orchestrator.board
+          .allMembers()
+          .find((m) => m.dsh_session_id === id || m.conversation_id === id) ?? null,
+      assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
+      recordLastTurnEnd: (name, turnEnd) => orchestrator.recordLastTurnEnd(name, turnEnd),
+      onTurnStart: (name) => orchestrator.onTurnStart(name),
+      onTurnStopping: async () => undefined,
+      onTurnError: async () => undefined,
+      onTurnAborted: () => undefined,
+      onPreStep: (name, context) => orchestrator.onPreStep(name, context),
+      executeTool: async () => {
+        throw new Error('unused')
+      },
+    })
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+
+    const listPrivateDirs = (): string[] => {
+      const parent = join(boardDir, 'workspaces')
+      return existsSync(parent) ? readdirSync(parent) : []
+    }
+    const listWorktrees = (): string[] =>
+      runCleanGit(['worktree', 'list', '--porcelain'], repo)
+        .split('\n')
+        .filter((line) => line.startsWith('worktree '))
+
+    try {
+      const initialWorktrees = listWorktrees()
+      expect(initialWorktrees).toHaveLength(1)
+      expect(listPrivateDirs()).toEqual([])
+
+      const branchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'branch-worker',
+        workspace: 'branch',
+        brief: 'edit in branch',
+      })
+      expect(branchRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect((branchRes as { readonly reason: string }).reason).toMatch(
+        /2 directories[\s\S]*inherit[\s\S]*single-directory/i,
+      )
+      expect(listWorktrees()).toEqual(initialWorktrees)
+      expect(listPrivateDirs()).toEqual([])
+      expect(orchestrator.board.member('branch-worker')).toBeNull()
+      expect(orchestrator.board.head).toBe(0)
+      expect(harness.agentCreateCalls).toBe(0)
+
+      const shareRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'share-worker',
+        workspace: 'share',
+        paths: ['.'],
+        brief: 'edit in share',
+      })
+      expect(shareRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listPrivateDirs()).toEqual([])
+      expect(orchestrator.board.member('share-worker')).toBeNull()
+
+      const batchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch-worker',
+        n: 2,
+        workspace: 'branch',
+        brief: 'batch branch',
+      })
+      expect(batchRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listWorktrees()).toEqual(initialWorktrees)
+      expect(listPrivateDirs()).toEqual([])
+
+      const explicitForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'fork-branch',
+        fork: 'coordinator',
+        workspace: 'branch',
+        brief: 'fork into branch',
+      })
+      expect(explicitForkRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listWorktrees()).toEqual(initialWorktrees)
+      expect(listPrivateDirs()).toEqual([])
+      expect(harness.sessionDataCreateCalls).toBe(0)
+
+      const inheritRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'inherit-worker',
+        workspace: 'inherit',
+        brief: 'work on disjoint paths',
+      })
+      expect(inheritRes).toMatchObject({ ok: true })
+      expect(orchestrator.board.member('inherit-worker')?.workspace?.kind).toBe('inherit')
+
+      const helperBranchRes = await orchestrator.executeTool('inherit-worker', 'swarm', {
+        action: 'add',
+        name: 'helper-branch',
+        workspace: 'branch',
+        brief: 'helper in branch',
+      })
+      expect(helperBranchRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listWorktrees()).toEqual(initialWorktrees)
+      expect(listPrivateDirs()).toEqual([])
+
+      defaultMode = 'branch'
+      const defaultBranchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'default-branch-worker',
+        brief: 'uses default workspace mode',
+      })
+      expect(defaultBranchRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listWorktrees()).toEqual(initialWorktrees)
+
+      const verifierRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'qa-verifier',
+        role: 'verifier',
+        brief: 'verify read-only',
+      })
+      expect(verifierRes).toMatchObject({ ok: true })
+      expect(orchestrator.board.member('qa-verifier')?.workspace?.kind).toBe('inherit')
+
+      defaultMode = 'inherit'
+      const inheritForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'fork-inherit',
+        fork: 'coordinator',
+        workspace: 'inherit',
+        brief: 'fork into inherit',
+      })
+      expect(inheritForkRes).toMatchObject({ ok: true })
+
+      envResources = [{ kind: 'dir', path: repo }]
+      const singleDirBranchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'iso-source',
+        workspace: 'branch',
+        brief: 'work in branch while single-dir',
+      })
+      expect(singleDirBranchRes).toMatchObject({ ok: true })
+      expect(listWorktrees()).toHaveLength(2)
+      expect(listPrivateDirs()).toHaveLength(1)
+
+      const isoSourceMember = orchestrator.board.member('iso-source')!
+      const isoSourceAgent = harness.agents.get(isoSourceMember.dsh_session_id!)!
+      orchestrator.onTurnStart('iso-source')
+      appendClosedTurn(isoSourceAgent.session)
+      orchestrator.onTurnEnd('iso-source', 1, false)
+
+      envResources = [
+        { kind: 'dir', path: repo },
+        { kind: 'dir', path: sibling },
+      ]
+      const worktreesBeforeCloneFork = listWorktrees()
+      const dirsBeforeCloneFork = listPrivateDirs()
+
+      const implicitCloneForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'iso-clone-fork',
+        fork: 'iso-source',
+        brief: 'fork cloning branch root',
+      })
+      expect(implicitCloneForkRes).toMatchObject({
+        ok: false,
+        code: 'multi_dir_workspace_unsupported',
+      })
+      expect(listWorktrees()).toEqual(worktreesBeforeCloneFork)
+      expect(listPrivateDirs()).toEqual(dirsBeforeCloneFork)
+
+      const explicitInheritFromIsoFork = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'iso-to-inherit-fork',
+        fork: 'iso-source',
+        workspace: 'inherit',
+        brief: 'fork into inherit instead of cloning branch',
+      })
+      expect(explicitInheritFromIsoFork).toMatchObject({ ok: true })
+      expect(listWorktrees()).toEqual(worktreesBeforeCloneFork)
+
+      harness.installSessionEnvironment([repo, sibling])
+      const postPreflightStep = await harness.runPreStep(isoSourceAgent, 1)
+      expect(postPreflightStep.kind).toBe('reject')
+      expect((postPreflightStep as { readonly reason?: string }).reason).toMatch(
+        /additionalWritableRoot|outside assigned/i,
+      )
+    } finally {
+      orchestrator.close()
       adapter.dispose()
     }
   })

@@ -142,6 +142,7 @@ export const SWARM_ADD_ERROR_CODES = [
   'source_unavailable',
   'no_ended_turn',
   'fork_boundary_unsupported',
+  'multi_dir_workspace_unsupported',
   'partial_failure',
 ] as const
 

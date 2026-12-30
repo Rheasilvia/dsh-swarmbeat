@@ -1314,4 +1314,111 @@ describe('DSH 0.4 member creation, forks, ownership, cancellation, and local Exe
     expect(existsSync(repo)).toBe(true)
     await createdLocal.cleanup()
   })
+
+  it('rejects isolated branch/share preflight in a multi-directory environment while allowing inherit, single-dir, and missing workspaceRegistry', () => {
+    const provider = createDsh04RuntimeProvider()
+    expect(typeof provider.checkWorkspacePreflight).toBe('function')
+
+    const root = createMinimal04Agent('root-04-multidir', '/repo/a')
+    const helper = createMinimal04Agent('helper-04-multidir', '/repo/a')
+
+    const missingCtx = new Context()
+    expect(() =>
+      provider.checkWorkspacePreflight!({
+        ctx: missingCtx,
+        rootAgent: root.agent,
+        parentAgent: root.agent,
+        workspaceMode: 'branch',
+      }),
+    ).not.toThrow()
+
+    const createRegistryCtx = (
+      resources: readonly { readonly kind: string; readonly path?: string }[],
+      accountedSessionId: SessionId | null = root.agent.id,
+    ) => {
+      const ctx = new Context()
+      const envId = 'env-default'
+      ctx.provide('workspaceRegistry', {
+        environments: {
+          get: (id: string) => (id === envId ? { id: envId, resources } : undefined),
+        },
+        resolveBySession: (sessionId: SessionId) =>
+          accountedSessionId !== null && sessionId === accountedSessionId
+            ? { defaultEnvironmentId: envId }
+            : undefined,
+      })
+      return ctx
+    }
+
+    const singleDirCtx = createRegistryCtx([
+      { kind: 'dir', path: '/repo/a' },
+      { kind: 'other', path: '/ignored' },
+    ])
+    for (const workspaceMode of ['branch', 'share', 'inherit'] as const) {
+      expect(() =>
+        provider.checkWorkspacePreflight!({
+          ctx: singleDirCtx,
+          rootAgent: root.agent,
+          parentAgent: root.agent,
+          workspaceMode,
+        }),
+      ).not.toThrow()
+    }
+
+    const unattachedCtx = createRegistryCtx(
+      [
+        { kind: 'dir', path: '/repo/a' },
+        { kind: 'dir', path: '/repo/b' },
+      ],
+      null,
+    )
+    expect(() =>
+      provider.checkWorkspacePreflight!({
+        ctx: unattachedCtx,
+        rootAgent: root.agent,
+        parentAgent: root.agent,
+        workspaceMode: 'branch',
+      }),
+    ).not.toThrow()
+
+    const multiDirCtx = createRegistryCtx([
+      { kind: 'dir', path: '/repo/a' },
+      { kind: 'dir', path: '/repo/b' },
+      { kind: 'dir', path: '/repo/c' },
+    ])
+
+    expect(() =>
+      provider.checkWorkspacePreflight!({
+        ctx: multiDirCtx,
+        rootAgent: root.agent,
+        parentAgent: root.agent,
+        workspaceMode: 'inherit',
+      }),
+    ).not.toThrow()
+
+    for (const [parentAgent, workspaceMode] of [
+      [root.agent, 'branch'],
+      [root.agent, 'share'],
+      [helper.agent, 'branch'],
+      [helper.agent, 'share'],
+    ] as const) {
+      let caught: unknown
+      try {
+        provider.checkWorkspacePreflight!({
+          ctx: multiDirCtx,
+          rootAgent: root.agent,
+          parentAgent,
+          workspaceMode,
+        })
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(SwarmAddCodedError)
+      const coded = caught as SwarmAddCodedError
+      expect(coded.code).toBe('multi_dir_workspace_unsupported')
+      expect(coded.message).toMatch(/3 directories/i)
+      expect(coded.message).toMatch(/inherit/i)
+      expect(coded.message).toMatch(/single-directory/i)
+    }
+  })
 })
