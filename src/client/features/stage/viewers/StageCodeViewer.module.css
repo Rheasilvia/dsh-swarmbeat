@@ -1,0 +1,281 @@
+.root,
+.filePopover,
+.diffBar {
+  gap: 6px;
+}
+
+.root,
+.viewerHost,
+.fallbackCode {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.diffBarAnchor {
+  position: relative;
+}
+
+.diffBar,
+.viewerHost {
+  border: 0.5px solid var(--swarm-border-1);
+}
+
+.diffBar,
+.actionBtn,
+.filterInput,
+.fileRow {
+  border-radius: var(--swarm-radius-sm);
+}
+
+.diffBar,
+.hunkBadge,
+.actionBtn,
+.fileRow {
+  font-size: 11px;
+}
+
+.diffBar,
+.filterInput,
+.statusBadge {
+  background: var(--swarm-surface-1);
+}
+
+.diffBar {
+  min-height: 28px;
+  justify-content: space-between;
+  padding: 2px 8px;
+}
+
+.barGroup {
+  gap: 5px;
+}
+
+.addCount,
+.delCount,
+.hunkBadge,
+.filesToggleBtn,
+.fileName,
+.codeLine[data-diff='meta'],
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'] {
+  font-weight: 600;
+}
+
+.addCount,
+.statusBadge[data-status='added'] {
+  color: var(--swarm-success-label);
+}
+
+.delCount,
+.statusBadge[data-status='deleted'] {
+  color: var(--swarm-error-label);
+}
+
+.ratioBar,
+.hunkBadge {
+  border-radius: 999px;
+}
+
+.ratioBar {
+  display: inline-flex;
+  width: 36px;
+  height: 5px;
+  overflow: hidden;
+  background: var(--swarm-track-bg);
+}
+
+.ratioAdd {
+  background: var(--swarm-success);
+}
+
+.ratioDel {
+  background: var(--swarm-error);
+}
+
+.hunkBadge,
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.fileRow[data-active='true'],
+.codeLine[data-diff='hunk'] {
+  background: var(--swarm-accent-bg);
+}
+
+.hunkBadge,
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.codeLine[data-diff='hunk'] {
+  color: var(--swarm-accent-label);
+}
+
+.hunkBadge {
+  max-width: 196px;
+  padding: 1px 6px;
+}
+
+.actionBtn,
+.filterInput,
+.filePopover {
+  border: 0.5px solid var(--swarm-border-2);
+}
+
+.actionBtn,
+.viewerHost {
+  background: var(--swarm-surface-2);
+}
+
+.actionBtn {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 1px 6px;
+  color: var(--swarm-label-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.actionBtn:hover,
+.fileRow:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.actionBtn[aria-pressed='true'],
+.actionBtn[aria-expanded='true'],
+.fileRow[data-active='true'] {
+  border-color: var(--swarm-accent);
+}
+
+.filesToggleBtn,
+.fileName,
+.filterInput,
+.fileRow[data-active='true'] {
+  color: var(--swarm-label-1);
+}
+
+.filePopover,
+.viewerHost {
+  border-radius: var(--swarm-radius-md);
+}
+
+.filePopover {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 20;
+  padding: 8px;
+  background: var(--swarm-surface-menu);
+  box-shadow: var(--swarm-elevation-panel);
+  backdrop-filter: var(--swarm-menu-backdrop);
+}
+
+.filePopoverCompact {
+  gap: 4px;
+  padding: 5px;
+}
+
+.filterInput,
+.emptyFilter,
+.fallbackCode {
+  font-size: 11.5px;
+}
+
+.filterInput {
+  height: 26px;
+  padding: 0 8px;
+}
+
+.filePopoverCompact .filterInput {
+  height: 24px;
+}
+
+.fileList {
+  gap: 2px;
+  max-height: 212px;
+  overflow-y: auto;
+}
+
+.filePopoverCompact .fileList {
+  max-height: 82px;
+}
+
+.fileRow {
+  min-height: 24px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--swarm-label-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.filePath {
+  align-items: baseline;
+}
+
+.statusBadge {
+  margin-right: 5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.statusBadge,
+.fileDir,
+.emptyFilter,
+.lineGutter,
+.codeLine[data-diff='meta'] {
+  color: var(--swarm-label-3);
+}
+
+.statusBadge[data-status='added'],
+.codeLine[data-diff='add'] {
+  background: var(--swarm-success-bg);
+}
+
+.statusBadge[data-status='deleted'],
+.codeLine[data-diff='del'] {
+  background: var(--swarm-error-bg);
+}
+
+.emptyFilter {
+  padding: 8px;
+  text-align: center;
+}
+
+.viewerHost {
+  overflow: hidden;
+}
+
+.fallbackCode {
+  overflow: auto;
+  padding: 6px 0;
+  background: var(--swarm-code-bg);
+  line-height: 1.5;
+}
+
+.codeLine {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  padding: 0 10px 0 0;
+}
+
+.codeLine[data-revealed='true'] {
+  box-shadow: inset 2px 0 0 var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+}
+
+.lineGutter {
+  padding: 0 8px 0 6px;
+  text-align: right;
+  user-select: none;
+}
+
+.lineText {
+  white-space: pre;
+}
+
+.lineTextWrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

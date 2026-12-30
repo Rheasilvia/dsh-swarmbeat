@@ -667,4 +667,56 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(dialog.textContent).not.toContain('/beat')
     await expectNoA11yViolations(rendered.container)
   })
+
+  it('previews code and multi-file diff artifacts in Playground Stage via shared renderCode seam and Variant D1 controls', async () => {
+    const user = userEvent.setup()
+    const storage = createMemoryStorageAdapter()
+    const pgStore = createPlaygroundPreferencesStore({
+      storage,
+      defaults: { locale: 'en', scenario: 'default', boardTab: 'stage' },
+    })
+    const uiStore = createUiPreferencesStore({ storage })
+    uiStore.setSwarmStageHost(SWARM_SCENARIO_FIXTURES.default.snapshot.swarmId, 'board-tab')
+
+    const rendered = render(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="default"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Rail' }))
+    const rail = screen.getByRole('complementary', { name: 'Stage Browser' })
+    await user.click(within(rail).getByRole('button', { name: 'Code' }))
+
+    await user.click(within(rail).getByRole('button', { name: /Stage Code Patch/ }))
+    const filesToggle = await screen.findByRole('button', { name: /2 files/ })
+    await user.click(filesToggle)
+    const popover = screen.getByRole('region', { name: 'Changed files' })
+    expect(
+      within(popover).getByRole('button', { name: /StageCodeViewer\.tsx/ }),
+    ).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(within(popover).getByRole('button', { name: /StageCodeViewer\.tsx/ }))
+    expect(screen.queryByRole('region', { name: 'Changed files' })).toBeNull()
+
+    const adapterDirBtn = within(rail).getByRole('button', { name: /host\/adapter/ })
+    if (adapterDirBtn.getAttribute('aria-expanded') === 'false') {
+      await user.click(adapterDirBtn)
+    }
+    await user.click(within(rail).getByRole('button', { name: /Lifecycle Hooks/ }))
+    expect(
+      await screen.findByRole('region', { name: 'src/host/adapter/hooks.ts' }),
+    ).toBeInTheDocument()
+    const wrapBtn = screen.getByRole('button', { name: 'Wrap' })
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'false')
+    await user.click(wrapBtn)
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'true')
+
+    pgStore.dispose()
+    uiStore.dispose()
+  })
 })

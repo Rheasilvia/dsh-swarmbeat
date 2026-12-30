@@ -18,6 +18,7 @@ import type {
 
 export interface TurnIndexService extends TurnIndexPort {
   recordConfirmedState(rootAgent: Agent, snapshot: SwarmProjectionSnapshot): void
+  deleteRootSession(rootSessionId: string, signal?: AbortSignal): Promise<void>
   dispose(): void
 }
 
@@ -255,6 +256,15 @@ export function createTurnIndexService(
         warnOnce(errorMessage(error))
         return { turns: {} }
       }
+    },
+
+    async deleteRootSession(rootSessionId: string, signal?: AbortSignal): Promise<void> {
+      if (disposed || !isSafeSwarmId(rootSessionId)) return
+      const inflight = pendingWrites.get(rootSessionId)
+      if (inflight !== undefined) await inflight.catch(() => undefined)
+      lastWritten.delete(rootSessionId)
+      if (disposed) return
+      await repository.deleteRootSession(rootSessionId, signal)
     },
 
     dispose() {

@@ -74,14 +74,14 @@ export class DelegatedBoundary {
   }
 
   #expectedSandbox(seedEvents: readonly SessionEvent[]): SandboxModeValue | undefined {
-    if (this.#state.forceReadOnlySandbox && this.#state.services.sandboxPolicy !== undefined) {
-      return 'read-only'
-    }
-    if (this.#state.explicitSandboxMode !== undefined) return this.#state.explicitSandboxMode
+    const { toolkit, services, forceReadOnlySandbox, explicitSandboxMode, effectiveSandboxMode } =
+      this.#state
+    if (forceReadOnlySandbox && services.sandboxPolicy !== undefined) return 'read-only'
+    if (explicitSandboxMode !== undefined) return explicitSandboxMode
     if (!hasSeedEventType(seedEvents, 'sandbox/mode')) return undefined
-    if (this.#state.effectiveSandboxMode !== undefined) return this.#state.effectiveSandboxMode
+    if (effectiveSandboxMode !== undefined) return effectiveSandboxMode
     failBoundary(
-      this.#state.toolkit,
+      toolkit,
       'cannot fork seeded session containing sandbox/mode without caller override or effective deployment mode',
     )
   }
@@ -256,15 +256,13 @@ export function captureDelegatedBoundary(
     )
   }
 
+  const lookup = <K extends keyof DelegatedServices>(name: K): DelegatedServices[K] =>
+    toolkit.lookupOptionalService(delegatingParent.ctx, name, hostCtx)
   const services: DelegatedServices = {
-    permissionPresets: toolkit.lookupOptionalService(
-      delegatingParent.ctx,
-      'permissionPresets',
-      hostCtx,
-    ),
-    sandboxPolicy: toolkit.lookupOptionalService(delegatingParent.ctx, 'sandboxPolicy', hostCtx),
-    approval: toolkit.lookupOptionalService(delegatingParent.ctx, 'approval', hostCtx),
-    agentPresets: toolkit.lookupOptionalService(delegatingParent.ctx, 'agentPresets', hostCtx),
+    permissionPresets: lookup('permissionPresets'),
+    sandboxPolicy: lookup('sandboxPolicy'),
+    approval: lookup('approval'),
+    agentPresets: lookup('agentPresets'),
   }
   const callerPermissionPreset =
     typeof services.permissionPresets?.current === 'function'

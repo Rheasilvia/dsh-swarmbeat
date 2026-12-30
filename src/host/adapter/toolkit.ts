@@ -1,4 +1,9 @@
-import { isNarratorMember, isVerifierMember, memberWorkspacesOf } from '@shared'
+import {
+  isNarratorMember,
+  isVerifierMember,
+  memberWorkspacesOf,
+  type SwarmAddErrorCode,
+} from '@shared'
 import {
   lookupOptionalService,
   readAgentWorkingDirectory,
@@ -12,6 +17,11 @@ import { assertValidMemberSeed } from './fork/seed.ts'
 import { DSH_RUNTIME_PROVIDER_SERVICE, type DshProviderToolkit } from './provider.ts'
 import { drainDisposers } from './sessions.ts'
 import { applyDshModelSelection, toDshSelection } from './spawn/catalog.ts'
+
+const codedError =
+  (code: SwarmAddErrorCode) =>
+  (message: string, cause?: unknown): Error =>
+    new SwarmAddCodedError(code, message, cause === undefined ? undefined : { cause })
 
 export function createDshProviderToolkit(): DshProviderToolkit {
   return {
@@ -28,14 +38,9 @@ export function createDshProviderToolkit(): DshProviderToolkit {
     isVerifierMember,
     memberWorkspacesOf,
     drainDisposers,
-    createForkBoundaryError: (message, cause) =>
-      cause === undefined
-        ? new SwarmAddCodedError('fork_boundary_unsupported', message)
-        : new SwarmAddCodedError('fork_boundary_unsupported', message, { cause }),
-    createInvalidRequestError: (message, cause) =>
-      cause === undefined
-        ? new SwarmAddCodedError('invalid_request', message)
-        : new SwarmAddCodedError('invalid_request', message, { cause }),
+    createForkBoundaryError: codedError('fork_boundary_unsupported'),
+    createInvalidRequestError: codedError('invalid_request'),
+    createMultiDirWorkspaceError: codedError('multi_dir_workspace_unsupported'),
     assertValidMemberSeed: (seed) => assertValidMemberSeed(seed),
     applyDshModelSelection,
     toDshSelection,

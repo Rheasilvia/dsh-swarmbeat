@@ -10,6 +10,7 @@ import type {
   SwarmModelEffortOption,
   SwarmProjectionSnapshot,
   SwarmPublicRole,
+  SwarmWorkspaceMode,
   WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@host/agent'
@@ -139,11 +140,17 @@ export interface PreparedModelSwitch {
   notify(): void
 }
 
+export interface SwarmWorkspacePreflightInput {
+  readonly addedBy: string
+  readonly workspaceMode: SwarmWorkspaceMode
+}
+
 export interface SwarmAgentAdapter {
   readonly tracksHandoffAdmission?: boolean
   memberTurn?(member: SwarmMemberRecord): number | null
   interruptMember?(member: SwarmMemberRecord, pause: MemberManualPause): Promise<boolean>
   isMemberStopped?(member: SwarmMemberRecord, pause?: MemberManualPause): Promise<boolean> | boolean
+  checkWorkspacePreflight?(input: SwarmWorkspacePreflightInput): void
   createCoordinator?(spec: CreateCoordinatorSpec): CreatedMemberBinding
   createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> | CreatedMemberBinding
   captureForkCursor?(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor>

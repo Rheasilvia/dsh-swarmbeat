@@ -182,6 +182,18 @@ export class StallController {
     this.recordProgress()
   }
 
+  hasActiveMonitor(): boolean {
+    const executor = this.#executor()
+    return (
+      !this.#deps.isClosed() &&
+      !this.#deps.board.finished &&
+      this.#mode() === 'active' &&
+      this.#timer !== undefined &&
+      executor !== null &&
+      available(executor)
+    )
+  }
+
   endTurn(name: string): void {
     if (this.#tick?.executor.name === name && !this.#tick.alertSeq) this.#tick = undefined
   }

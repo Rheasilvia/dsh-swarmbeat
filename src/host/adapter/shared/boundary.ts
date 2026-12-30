@@ -70,69 +70,58 @@ export function installWorkingDirectoryAccessGuard(
   readBoundary: () => IsolatedBoundaryView,
 ): () => void {
   if (typeof ctx.on !== 'function') return () => undefined
+  const { isSamePath } = toolkit
+  const { inspectPhysicalDirectory, isSameOrWithinAny, inspectAssignedWorkspace } =
+    toolkit.isolation
+  const guardError = (scope: string, detail: string): Error =>
+    new Error(`SwarmBeat ${scope} guard: ${detail}`)
   return ctx.on(
     'working-directory/access',
     async (request: WorkingDirectoryAccessRequest, next) => {
-      if (request.agent.session !== agent.session && request.agent.id !== agent.id) {
-        return next()
-      }
-      const boundary = readBoundary()
+      if (request.agent.session !== agent.session && request.agent.id !== agent.id) return next()
+      const { memberName, isolated, assignedWorkspaces } = readBoundary()
       if (request.host != null) {
-        throw new Error(
-          `SwarmBeat local execution guard: refusing remote execution host ${JSON.stringify(request.host.id)} for @${boundary.memberName}`,
+        throw guardError(
+          'local execution',
+          `refusing remote execution host ${JSON.stringify(request.host.id)} for @${memberName}`,
         )
       }
-      if (!boundary.isolated) {
-        return next()
-      }
-      const wd = toolkit.lookupOptionalService(ctx, 'workingDirectory')
-      const current = wd?.get?.(agent.session) ?? ''
+      if (!isolated) return next()
+      const current =
+        toolkit.lookupOptionalService(ctx, 'workingDirectory')?.get?.(agent.session) ?? ''
       if (request.path === null) {
-        const currentCheck = toolkit.isolation.inspectPhysicalDirectory(
-          current,
-          'assigned isolated workspace',
-        )
-        if (
-          !currentCheck.ok ||
-          !toolkit.isolation.isSameOrWithinAny(
-            boundary.assignedWorkspaces,
-            currentCheck.physicalPath,
-          )
-        ) {
-          throw new Error(
-            `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(current)} is unavailable for @${boundary.memberName}; refusing fallback to ${JSON.stringify(agent.session.header.cwd ?? 'default directory')}`,
+        const currentCheck = inspectPhysicalDirectory(current, 'assigned isolated workspace')
+        if (!currentCheck.ok || !isSameOrWithinAny(assignedWorkspaces, currentCheck.physicalPath)) {
+          throw guardError(
+            'isolation',
+            `assigned workspace ${JSON.stringify(current)} is unavailable for @${memberName}; refusing fallback to ${JSON.stringify(agent.session.header.cwd ?? 'default directory')}`,
           )
         }
       }
-      for (const ws of boundary.assignedWorkspaces) {
-        const wsCheck = toolkit.isolation.inspectAssignedWorkspace(ws.declaredPath, ws.gitWorktree)
+      for (const ws of assignedWorkspaces) {
+        const wsCheck = inspectAssignedWorkspace(ws.declaredPath, ws.gitWorktree)
         if (
           !wsCheck.ok ||
           wsCheck.identity !== ws.identity ||
-          !toolkit.isSamePath(wsCheck.physicalPath, ws.physicalPath)
+          !isSamePath(wsCheck.physicalPath, ws.physicalPath)
         ) {
-          throw new Error(
-            `SwarmBeat isolation guard: assigned workspace ${JSON.stringify(ws.declaredPath)} is unavailable or changed for @${boundary.memberName}`,
+          throw guardError(
+            'isolation',
+            `assigned workspace ${JSON.stringify(ws.declaredPath)} is unavailable or changed for @${memberName}`,
           )
         }
       }
       if (request.path === null) return next()
-      const candidate =
-        request.path.length === 0
-          ? ''
-          : isAbsolute(request.path)
-            ? request.path
-            : resolve(current.length > 0 ? current : '.', request.path)
-      const targetCheck = toolkit.isolation.inspectPhysicalDirectory(
-        candidate,
-        'requested working directory',
-      )
-      if (
-        !targetCheck.ok ||
-        !toolkit.isolation.isSameOrWithinAny(boundary.assignedWorkspaces, targetCheck.physicalPath)
-      ) {
-        throw new Error(
-          `SwarmBeat isolation guard: refusing working directory move to ${JSON.stringify(request.path)} outside assigned workspaces for @${boundary.memberName}`,
+      const candidate = request.path
+        ? isAbsolute(request.path)
+          ? request.path
+          : resolve(current || '.', request.path)
+        : ''
+      const targetCheck = inspectPhysicalDirectory(candidate, 'requested working directory')
+      if (!targetCheck.ok || !isSameOrWithinAny(assignedWorkspaces, targetCheck.physicalPath)) {
+        throw guardError(
+          'isolation',
+          `refusing working directory move to ${JSON.stringify(request.path)} outside assigned workspaces for @${memberName}`,
         )
       }
       return next()

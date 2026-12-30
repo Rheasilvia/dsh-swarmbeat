@@ -796,4 +796,244 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       '',
     )
   })
+
+  it('filters code and diff artifacts under the bilingual Code group and previews bounded ranges in Board Stage and compact PiP', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const artifacts: StageArtifactView[] = [
+      makeArtifact({
+        id: 'code-ts',
+        target: 'src/server.ts',
+        title: 'server.ts',
+        kind: 'code',
+        explicit: true,
+        seq: 1,
+        updatedAt: '2026-12-18T10:01:00.000Z',
+      }),
+      makeArtifact({
+        id: 'code-diff',
+        target: 'patches/fix.diff',
+        title: 'fix.diff',
+        kind: 'code',
+        explicit: true,
+        seq: 2,
+        updatedAt: '2026-12-18T10:02:00.000Z',
+      }),
+      makeArtifact({
+        id: 'code-empty',
+        target: 'patches/empty.patch',
+        title: 'empty.patch',
+        kind: 'code',
+        explicit: true,
+        seq: 3,
+        updatedAt: '2026-12-18T10:03:00.000Z',
+      }),
+      makeArtifact({
+        id: 'doc-md',
+        target: 'docs/spec.md',
+        title: 'Spec Doc',
+        kind: 'markdown',
+        explicit: true,
+        seq: 4,
+        updatedAt: '2026-12-18T10:04:00.000Z',
+      }),
+      makeArtifact({
+        id: 'web-html',
+        target: 'preview/app.html',
+        title: 'App Preview',
+        kind: 'html',
+        explicit: true,
+        seq: 5,
+        updatedAt: '2026-12-18T10:05:00.000Z',
+      }),
+    ]
+
+    const seenRanges: string[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const headers = new Headers(init?.headers)
+      const range = headers.get('range')
+      if (range !== null) seenRanges.push(range)
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('artifactId=code-ts')) {
+        return new Response('export const add = (a: number, b: number) => a + b\n', {
+          status: 206,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Range': 'bytes 0-524287/900000',
+          },
+        })
+      }
+      if (url.includes('artifactId=code-diff')) {
+        return new Response('--- a/src/server.ts\n+++ b/src/server.ts\n@@ -1 +1 @@\n-old\n+new\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        })
+      }
+      if (url.includes('artifactId=code-empty')) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': 'bytes */0' },
+        })
+      }
+      if (url.includes('artifactId=doc-md')) {
+        return new Response('# Spec\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+        })
+      }
+      if (url.includes('artifactId=web-html')) {
+        return new Response('<html><body>ok</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const syncState = createStaticBoardSyncState({
+      snapshot: base.snapshot,
+      messages: base.messages,
+      stage: { swarmId: base.snapshot.swarmId, head: 5, artifacts },
+    })
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={syncState}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Rail' }))
+    const rail = screen.getByRole('complementary', { name: 'Stage Browser' })
+
+    const codeFilterBtn = within(rail).getByRole('button', { name: 'Code' })
+    await user.click(codeFilterBtn)
+    expect(codeFilterBtn).toHaveAttribute('aria-pressed', 'true')
+
+    const srcFolderBtn = within(rail).getByRole('button', { name: /^src\d+$/ })
+    if (srcFolderBtn.getAttribute('aria-expanded') === 'false') {
+      await user.click(srcFolderBtn)
+    }
+    const patchesFolderBtn = within(rail).getByRole('button', { name: /^patches\d+$/ })
+    if (patchesFolderBtn.getAttribute('aria-expanded') === 'false') {
+      await user.click(patchesFolderBtn)
+    }
+    expect(getArtifactButtons(rail).map((el) => el.dataset['artifactId'])).toEqual([
+      'code-empty',
+      'code-diff',
+      'code-ts',
+    ])
+
+    await user.click(within(rail).getByRole('button', { name: 'Docs' }))
+    expect(getArtifactButtons(rail).map((el) => el.dataset['artifactId'])).toEqual(['doc-md'])
+
+    await user.click(within(rail).getByRole('button', { name: 'Code' }))
+    const tsRow = getArtifactButtons(rail).find((el) => el.dataset['artifactId'] === 'code-ts')!
+    const diffRow = getArtifactButtons(rail).find((el) => el.dataset['artifactId'] === 'code-diff')!
+    const tsIconMarkup = tsRow.querySelector('svg')?.innerHTML ?? ''
+    const diffIconMarkup = diffRow.querySelector('svg')?.innerHTML ?? ''
+    expect(tsIconMarkup.length).toBeGreaterThan(0)
+    expect(diffIconMarkup.length).toBeGreaterThan(0)
+    expect(tsIconMarkup).not.toBe(diffIconMarkup)
+
+    await user.click(tsRow)
+    const tsPanel = screen.getByRole('region', { name: 'server.ts' })
+    expect(
+      await within(tsPanel).findByText(/export const add = \(a: number, b: number\) => a \+ b/),
+    ).toBeInTheDocument()
+    expect(within(tsPanel).queryByRole('table')).toBeNull()
+    expect(within(tsPanel).getByText(/File is large/)).toBeInTheDocument()
+    expect(seenRanges).toContain('bytes=0-524287')
+    expect(screen.getByText('Artifact · code')).toBeInTheDocument()
+
+    const emptyRow = getArtifactButtons(rail).find(
+      (el) => el.dataset['artifactId'] === 'code-empty',
+    )!
+    await user.click(emptyRow)
+    const emptyPanel = screen.getByRole('region', { name: 'empty.patch' })
+    await waitFor(() => {
+      expect(within(emptyPanel).queryByRole('alert')).toBeNull()
+      expect(within(emptyPanel).queryByText(/Loading/)).toBeNull()
+    })
+
+    await user.click(within(rail).getByRole('button', { name: 'All' }))
+    const previewFolder = within(rail).getByRole('button', { name: /^preview\d+$/ })
+    if (previewFolder.getAttribute('aria-expanded') === 'false') {
+      await user.click(previewFolder)
+    }
+    const htmlRow = getArtifactButtons(rail).find((el) => el.dataset['artifactId'] === 'web-html')!
+    const htmlIconMarkup = htmlRow.querySelector('svg')?.innerHTML ?? ''
+    expect(tsIconMarkup).not.toBe(htmlIconMarkup)
+    expect(diffIconMarkup).not.toBe(htmlIconMarkup)
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={syncState}
+        initialTab="stage"
+        t={createClientTranslator('zh')}
+        fetchImpl={fetchMock}
+      />,
+    )
+    const zhRail = screen.getByRole('complementary', { name: '产物浏览器' })
+    const zhCodeBtn = within(zhRail).getByRole('button', { name: '代码' })
+    await user.click(zhCodeBtn)
+    expect(zhCodeBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(getArtifactButtons(zhRail).map((el) => el.dataset['artifactId'])).toEqual([
+      'code-empty',
+      'code-diff',
+      'code-ts',
+    ])
+    await expectNoA11yViolations(container)
+
+    cleanup()
+
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.updateStageRuntime(base.snapshot.swarmId, (cur) => ({ ...cur, open: true }))
+    try {
+      const pip = render(
+        <SwarmStagePipWindow
+          syncState={syncState}
+          prefsStore={prefsStore}
+          t={createClientTranslator('en')}
+          fetchImpl={fetchMock}
+        />,
+      )
+      await user.click(screen.getByRole('button', { name: 'Quick switch staged artifact' }))
+      const switcher = screen.getByRole('dialog', { name: 'Quick switch staged artifact' })
+      await user.click(within(switcher).getByRole('button', { name: 'Code' }))
+      expect(getArtifactButtons(switcher).map((el) => el.dataset['artifactId'])).toEqual([
+        'code-empty',
+        'code-diff',
+        'code-ts',
+      ])
+      const pipDiffBtn = getArtifactButtons(switcher).find(
+        (el) => el.dataset['artifactId'] === 'code-diff',
+      )!
+      await user.click(pipDiffBtn)
+      expect(await screen.findByText(/--- a\/src\/server\.ts/)).toBeInTheDocument()
+      await expectNoA11yViolations(pip.container)
+
+      pip.rerender(
+        <SwarmStagePipWindow
+          syncState={syncState}
+          prefsStore={prefsStore}
+          t={createClientTranslator('zh')}
+          fetchImpl={fetchMock}
+        />,
+      )
+      await user.click(screen.getByRole('button', { name: '快速切换舞台产物' }))
+      const zhSwitcher = screen.getByRole('dialog', { name: '快速切换舞台产物' })
+      await user.click(within(zhSwitcher).getByRole('button', { name: '代码' }))
+      expect(getArtifactButtons(zhSwitcher).map((el) => el.dataset['artifactId'])).toEqual([
+        'code-empty',
+        'code-diff',
+        'code-ts',
+      ])
+    } finally {
+      prefsStore.dispose()
+    }
+  })
 })

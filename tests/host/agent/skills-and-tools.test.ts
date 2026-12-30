@@ -752,6 +752,9 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(readSince?.description).toMatch(/highest read seq/i)
     expect(waitSince?.description).toMatch(/highest/i)
     expect(workerTools.stage_artifact?.description).toMatch(/hot-reload/i)
+    expect(workerTools.stage_artifact?.description).toMatch(/source code/i)
+    expect(workerTools.stage_artifact?.description).toContain('.diff')
+    expect(workerTools.stage_artifact?.description).toContain('.patch')
 
     for (const variant of ['base', 'coordination', 'sizing'] as const) {
       const coordPrompt = assembleSystemPrompt({

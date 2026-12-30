@@ -12,7 +12,12 @@ import { cx } from '@client/components/cx'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { StageBrowserRail } from '@client/features/stage/chrome/StageBrowserRail'
-import type { StageDocumentRenderers } from '@client/features/stage/viewers/StageDocumentViewer'
+import type {
+  StageCodeMetaActions,
+  StageCodeRendererInput,
+  StageCodeScrollNavigation,
+  StageDocumentRenderers,
+} from '@client/features/stage/viewers/StageDocumentViewer'
 import { StageMediaSlot } from '@client/features/stage/viewers/StageMediaSlot'
 import { StageMetaBar } from '@client/features/stage/chrome/StageMetaBar'
 import { StageSiblingStrip } from '@client/features/stage/chrome/StageSiblingStrip'
@@ -43,7 +48,7 @@ export interface SwarmStagePaneModel {
   readonly setStageBrowserOpen?: (open: boolean) => void
 }
 
-export type { StageDocumentRenderers }
+export type { StageCodeRendererInput, StageCodeScrollNavigation, StageDocumentRenderers }
 
 export interface SwarmStagePaneProps {
   readonly t: Translate<SwarmLocaleKey>
@@ -84,6 +89,9 @@ export function SwarmStagePane({
       count: 0,
     },
   )
+  const [codeWrap, setCodeWrap] = useState(false)
+  const [codeMeta, setCodeMeta] = useState<StageCodeMetaActions | null>(null)
+  const toggleCodeWrap = useCallback(() => setCodeWrap((prev) => !prev), [])
 
   if (filterState.swarmId !== snapshot.swarmId) {
     setFilterState({ swarmId: snapshot.swarmId, value: INITIAL_STAGE_BROWSER_FILTER })
@@ -185,6 +193,7 @@ export function SwarmStagePane({
       ? normalizeStageLoopbackUrl(active.target)
       : null
   const refreshNonce = refreshState.id === active.id ? refreshState.count : 0
+  const activeCodeMeta = codeMeta !== null && codeMeta.artifactId === active.id ? codeMeta : null
 
   const metaBar = (
     <StageMetaBar
@@ -196,6 +205,10 @@ export function SwarmStagePane({
       knownSeqs={knownSeqs}
       t={t}
       jumpSeq={jumpSeq}
+      showCodeWrap={activeCodeMeta?.showWrap === true}
+      codeWrap={codeWrap}
+      onToggleCodeWrap={toggleCodeWrap}
+      fallbackCopyText={activeCodeMeta?.getCopyText ?? null}
       onRefresh={() =>
         setRefreshState((cur) => ({
           id: active.id,
@@ -214,6 +227,9 @@ export function SwarmStagePane({
       playingArtifactId={stageSelection.playingArtifactId}
       safeLoopbackUrl={safeUrl}
       compact={compact}
+      codeWrap={codeWrap}
+      onToggleCodeWrap={toggleCodeWrap}
+      onCodeMetaChange={setCodeMeta}
       t={t}
       refreshNonce={refreshNonce}
       {...(fetchImpl !== undefined ? { fetchImpl } : {})}

@@ -82,6 +82,19 @@ export interface SwarmExecutorModelConfig {
   readonly effort: string
 }
 
+export function formatExecutorRootKey(sessionId: string, createdAt: number): string {
+  return JSON.stringify([sessionId, createdAt])
+}
+
+export function parseExecutorRootSessionId(key: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(key)
+    return Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : null
+  } catch {
+    return null
+  }
+}
+
 export interface SwarmModelEffortOption {
   readonly id: string
   readonly name: string

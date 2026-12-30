@@ -22,24 +22,33 @@ export function recordTurnBoundary(agent: Agent, event: Boundary): void {
   boundaries.set(agent, event)
 }
 
-export function restoreTurnBoundary(agent: Agent): Promise<void> {
-  if (boundaries.has(agent)) return Promise.resolve()
-  const existing = pendingBoundaries.get(agent)
-  if (existing !== undefined) return existing
-  const pending = (async () => {
-    try {
-      const events = await agent.session.readEvents(agent.session.inheritedEventCount)
-      if (boundaries.has(agent)) return
-      const boundary = events.findLast((e) => e.type === 'turn/start' || e.type === 'turn/end')
-      if (boundary) recordTurnBoundary(agent, boundary)
-    } catch {
-      return
-    } finally {
-      pendingBoundaries.delete(agent)
+export function restoreTurnBoundary(agent: Agent, signal?: AbortSignal): Promise<void> {
+  if (boundaries.has(agent) || signal?.aborted) return Promise.resolve()
+  let pending = pendingBoundaries.get(agent)
+  if (pending === undefined) {
+    pending = (async () => {
+      try {
+        const events = await agent.session.readEvents(agent.session.inheritedEventCount)
+        if (boundaries.has(agent)) return
+        const boundary = events.findLast((e) => e.type === 'turn/start' || e.type === 'turn/end')
+        if (boundary) recordTurnBoundary(agent, boundary)
+      } catch {
+        return
+      } finally {
+        pendingBoundaries.delete(agent)
+      }
+    })()
+    pendingBoundaries.set(agent, pending)
+  }
+  if (signal === undefined) return pending
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener('abort', done)
+      resolve()
     }
-  })()
-  pendingBoundaries.set(agent, pending)
-  return pending
+    signal.addEventListener('abort', done, { once: true })
+    void pending.then(done)
+  })
 }
 
 function jobsStopped(primaryCtx: Context, sessionId: SessionId, fallbackCtx?: Context): boolean {

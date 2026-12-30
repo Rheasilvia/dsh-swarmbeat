@@ -1,5 +1,10 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {
+  PropsLocale,
+  PropsRenderFactories,
+  PropsRuntime,
+  Translate,
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { StageArtifactView, SwarmMemberView } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
@@ -21,7 +26,8 @@ import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } f
 import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  Partial<PropsRenderFactories>
 
 export interface RegisterSidebarSlotsOptions {
   readonly ctx: ClientContext
@@ -43,7 +49,12 @@ function createSwarmSidebarBoardContainer(
   openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void,
 ) {
   return withSlotErrorBoundary(
-    function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTabSlotProps) {
+    function SwarmSidebarBoardContainer({
+      sessionId,
+      useTabInfo,
+      t,
+      renderFactorySlot,
+    }: SwarmSidebarTabSlotProps) {
       const info = useTabInfo()
       const tab = readSidebarTabView(info.tab)
       const swarmId =
@@ -54,7 +65,10 @@ function createSwarmSidebarBoardContainer(
       const [overviewActive, setOverviewActive] = useState(false)
       useLayoutEffect(() => liveStore.trackBoardOpen(swarmId, sessionId), [swarmId, sessionId])
       const syncState = useBoardSync(syncStore, swarmId)
-      const documentRenderers = useMemo(() => createDshStageDocumentRenderers(t), [t])
+      const documentRenderers = useMemo(
+        () => createDshStageDocumentRenderers(t, { renderFactorySlot }),
+        [renderFactorySlot, t],
+      )
 
       const memberSessionIds = useMemo(() => {
         if (syncState.status !== 'ready') return [] as readonly string[]

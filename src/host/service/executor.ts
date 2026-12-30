@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmExecutorModelConfig } from '@shared'
+import { formatExecutorRootKey, type SwarmExecutorModelConfig } from '@shared'
 import { validateDshExecutorChoice } from '@host/adapter'
 import { lookupOptionalService } from '@host/compat'
 import type {
@@ -14,13 +14,14 @@ import type {
 
 export interface SessionExecutorService extends SessionExecutorPort {
   readonly lookup: (agent: Agent) => SessionExecutorSnapshot
-  readonly prepareRoot: (agent: Agent) => Promise<void>
+  readonly prepareRoot: (agent: Agent, signal?: AbortSignal) => Promise<void>
+  readonly deleteRootSession: (rootSessionId: string, signal?: AbortSignal) => Promise<void>
   readonly dispose: () => void
 }
 
 const EMPTY: SwarmExecutorModelConfig = { provider: '', model: '', effort: '' }
 const isText = (v: unknown): v is string => typeof v === 'string' && (v === '' || v.trim() !== '')
-const keyOf = (a: Agent) => JSON.stringify([a.id, a.session.header.createdAt])
+const keyOf = (a: Agent) => formatExecutorRootKey(a.id, a.session.header.createdAt)
 
 export function createSessionExecutorService(
   ctx: Context,
@@ -33,6 +34,7 @@ export function createSessionExecutorService(
       storeState: () => 'unavailable_capability',
       lookup: (a) => ({ rev: 0, createdAt: a.session.header.createdAt, ...EMPTY }),
       prepareRoot: async () => undefined,
+      deleteRootSession: async () => undefined,
       getForSession: async () => ({ ok: false, status: 503 }),
       saveForSession: async () => ({ ok: false, status: 503 }),
       dispose: () => undefined,
@@ -46,6 +48,7 @@ export function createSessionExecutorService(
   const pending = new WeakMap<Session, string | null>()
   const needsFlush = new WeakSet<Session>()
   const completing = new WeakMap<Session, Promise<void>>()
+  const completingById = new Map<string, Promise<void>>()
   const serviceAbort = new AbortController()
 
   const combineSignal = (signal?: AbortSignal): AbortSignal =>
@@ -91,8 +94,10 @@ export function createSessionExecutorService(
       }
     })().finally(() => {
       if (completing.get(session) === task) completing.delete(session)
+      if (completingById.get(agent.id) === task) completingById.delete(agent.id)
     })
     completing.set(session, task)
+    completingById.set(agent.id, task)
     return task
   }
 
@@ -140,12 +145,14 @@ export function createSessionExecutorService(
     return { createdAt: agent.session.header.createdAt, ...repository.readRootSync(keyOf(agent)) }
   }
 
-  const prepareRoot = async (agent: Agent): Promise<void> => {
+  const prepareRoot = async (agent: Agent, signal?: AbortSignal): Promise<void> => {
     attachListeners()
-    if (!isAvailable()) return
+    if (!isAvailable() || signal?.aborted) return
     const inFlight = completing.get(agent.session)
     if (inFlight !== undefined || needsFlush.has(agent.session)) {
-      await (inFlight ?? complete(agent)).catch(() => undefined)
+      await awaitWithSignal(inFlight ?? complete(agent), combineSignal(signal)).catch(
+        () => undefined,
+      )
     }
   }
 
@@ -239,10 +246,18 @@ export function createSessionExecutorService(
     },
     lookup,
     prepareRoot,
+    deleteRootSession: async (rootSessionId, signal) => {
+      if (disposed || !isAvailable()) return
+      const inFlight = completingById.get(rootSessionId)
+      if (inFlight !== undefined) await inFlight.catch(() => undefined)
+      if (disposed || !isAvailable()) return
+      await repository.deleteRootSession(rootSessionId, combineSignal(signal))
+    },
     getForSession: (sessionId, signal) => runAction(sessionId, signal),
     saveForSession: (input, signal) => runAction(input.sessionId, signal, input),
     dispose: () => {
       disposed = true
+      completingById.clear()
       serviceAbort.abort(new Error('SwarmBeat session executor scope disposed'))
       offSession?.()
       offAgent?.()

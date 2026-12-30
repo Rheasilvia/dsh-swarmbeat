@@ -223,6 +223,7 @@ export class SwarmOrchestrator {
   openBoard = () => this.#openCmd
   isClosed = () => this.#closed
   isFinishing = () => this.#life.isFinishing()
+  hasActiveMonitor = () => this.#stall.hasActiveMonitor()
 
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
     return buildMemberPromptAssembly({

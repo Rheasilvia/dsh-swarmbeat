@@ -1,6 +1,16 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { DshRequestFailureHandler } from '@host/adapter'
-import type { Dsh04RequestFinishAction, Dsh04RequestFinishPayload } from './sdk.ts'
+import type {
+  DshProviderToolkit,
+  DshRequestFailureHandler,
+  DshWorkspaceLifecycleHandlers,
+} from '@host/adapter'
+import type {
+  Dsh04RequestFinishAction,
+  Dsh04RequestFinishPayload,
+  Dsh04SessionDeletionRequest,
+  Dsh04SessionStopRequest,
+} from './sdk.ts'
 
 type RequestFinishSubscriber = (
   event: 'agent/request-finish',
@@ -8,6 +18,16 @@ type RequestFinishSubscriber = (
     payload: Dsh04RequestFinishPayload,
     next: () => Promise<Dsh04RequestFinishAction>,
   ) => Promise<Dsh04RequestFinishAction>,
+) => () => void
+
+type SessionStopSubscriber = (
+  event: 'workspace/session-stop',
+  listener: (request: Dsh04SessionStopRequest) => Promise<void> | void,
+) => () => void
+
+type SessionDeletedSubscriber = (
+  event: 'workspace/session-deleted',
+  listener: (request: Dsh04SessionDeletionRequest) => Promise<void> | void,
 ) => () => void
 
 export function registerDsh04RequestFailureHook(
@@ -30,4 +50,25 @@ export function registerDsh04RequestFailureHook(
     }
     return next()
   })
+}
+
+export function registerDsh04WorkspaceLifecycleHooks(
+  toolkit: DshProviderToolkit,
+  ctx: Context,
+  handlers: DshWorkspaceLifecycleHandlers,
+): () => void {
+  const disposers = [
+    (ctx.on.bind(ctx) as SessionStopSubscriber)('workspace/session-stop', async (request) => {
+      if (Array.isArray(request?.sessionIds)) {
+        await handlers.onSessionsStopped(request.sessionIds)
+      }
+    }),
+    (ctx.on.bind(ctx) as SessionDeletedSubscriber)('workspace/session-deleted', async (request) => {
+      if (Array.isArray(request?.sessionIds)) {
+        const ids = request.sessionIds.filter((id): id is string => typeof id === 'string')
+        if (ids.length > 0) await handlers.onSessionsDeleted?.(ids)
+      }
+    }),
+  ]
+  return () => toolkit.drainDisposers(disposers)
 }

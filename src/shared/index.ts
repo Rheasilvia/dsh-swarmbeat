@@ -206,7 +206,9 @@ export {
   type WorkstreamView,
 } from './schemas/view.ts'
 export {
+  formatExecutorRootKey,
   MemberManualPauseSchema,
+  parseExecutorRootSessionId,
   StageArtifactKindSchema,
   StageArtifactViewSchema,
   SwarmCatalogModelSchema,

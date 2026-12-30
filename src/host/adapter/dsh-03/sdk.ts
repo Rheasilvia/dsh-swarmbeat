@@ -5,7 +5,7 @@ import type {
   SessionId,
   SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
-import type { DshResumedMemberSession } from '@host/adapter'
+import type { DshResumedMemberSession, DshWorkspaceActivityItem } from '@host/adapter'
 
 export interface Dsh03CreateAgentOptions {
   readonly sessionId: SessionId
@@ -34,3 +34,26 @@ export interface Dsh03RequestErrorPayload {
 }
 
 export type Dsh03RequestErrorAction = { readonly kind: 'retry' } | undefined
+
+export interface Dsh03SessionActivityRequest {
+  readonly sessionId: SessionId
+}
+
+export interface Dsh03SessionActivityItem {
+  readonly id: string
+  readonly label?: string
+}
+
+export interface Dsh03SessionActivity {
+  readonly kind: string
+  readonly items?: readonly Dsh03SessionActivityItem[]
+}
+
+export type Dsh03SessionActivityListener = <T extends Dsh03SessionActivity>(
+  request: Dsh03SessionActivityRequest,
+  next: () => Promise<readonly T[]>,
+) => Promise<readonly (T | DshWorkspaceActivityItem)[]>
+
+export interface Dsh03SessionStopRequest {
+  readonly sessionId: SessionId
+}

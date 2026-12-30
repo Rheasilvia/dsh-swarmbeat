@@ -723,6 +723,152 @@ describe('host stage & runtime hardening', () => {
     expect(symlinkBoardDirResp.status).toBe(403)
   })
 
+  it('serves code and diff artifacts as nosniff text/plain including dotfiles and bounded 512KB ranges while enforcing containment', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-code-http-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(ws, '.swarm-data')
+    mkdirSync(join(ws, 'src'), { recursive: true })
+    mkdirSync(join(ws, 'app', 'sub'), { recursive: true })
+    tempDirs.push(root)
+
+    const outsideSecret = join(root, 'outside.ts')
+    writeFileSync(outsideSecret, 'export const secret = 1\n', 'utf8')
+    const largeSource = 'x'.repeat(600 * 1024)
+    writeFileSync(join(ws, 'src', 'app.ts'), 'export const answer = 42\n', 'utf8')
+    writeFileSync(join(ws, 'src', 'script.js'), 'console.log("hi")\n', 'utf8')
+    writeFileSync(join(ws, 'src', 'style.css'), 'body { margin: 0; }\n', 'utf8')
+    writeFileSync(join(ws, '.env'), 'PORT=8080\n', 'utf8')
+    writeFileSync(join(ws, '.dockerfile'), 'FROM node:24-alpine\n', 'utf8')
+    writeFileSync(join(ws, 'src', 'fix.diff'), '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n', 'utf8')
+    writeFileSync(join(ws, 'src', 'empty.patch'), '', 'utf8')
+    writeFileSync(join(ws, 'src', 'large.ts'), largeSource, 'utf8')
+    writeFileSync(join(ws, 'src', 'plain.txt'), 'not code\n', 'utf8')
+    writeFileSync(join(ws, 'app', 'index.html'), '<h1>App</h1>', 'utf8')
+    writeFileSync(join(ws, 'app', 'sub', 'main.js'), 'export default 1\n', 'utf8')
+    writeFileSync(join(ws, 'app', 'sub', 'app.ts'), 'export const x = 1\n', 'utf8')
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const swarmId = 'root-code-http'
+    const rootSession = mock.createMockAgent(swarmId)
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-code-http' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify code stage http route',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarm = ctx.agySwarm.getSwarm(swarmId)!
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coder',
+      brief: 'stage code artifacts',
+      workspace: 'inherit',
+    })
+    const stageOne = async (path: string) =>
+      (await swarm.executeTool('coder', 'stage_artifact', { path })) as {
+        readonly artifactId: string
+      }
+
+    const tsArt = await stageOne('src/app.ts')
+    const jsArt = await stageOne('src/script.js')
+    const cssArt = await stageOne('src/style.css')
+    const envArt = await stageOne('.env')
+    const dockerArt = await stageOne('.dockerfile')
+    const diffArt = await stageOne('src/fix.diff')
+    const emptyPatchArt = await stageOne('src/empty.patch')
+    const largeTsArt = await stageOne('src/large.ts')
+    const htmlArt = await stageOne('app/index.html')
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+    const fetchArtifact = (artifactId: string, init?: RequestInit, extraQuery = '') =>
+      contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=${swarmId}&artifactId=${artifactId}${extraQuery}`,
+          init,
+        ),
+      )
+
+    for (const [label, artifactId, expectedBody] of [
+      ['ts', tsArt.artifactId, 'export const answer = 42\n'],
+      ['js', jsArt.artifactId, 'console.log("hi")\n'],
+      ['css', cssArt.artifactId, 'body { margin: 0; }\n'],
+      ['env', envArt.artifactId, 'PORT=8080\n'],
+      ['dockerfile', dockerArt.artifactId, 'FROM node:24-alpine\n'],
+      ['diff', diffArt.artifactId, '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n'],
+    ] as const) {
+      const resp = await fetchArtifact(artifactId)
+      expect(resp.status, label).toBe(200)
+      expect(resp.headers.get('Content-Type'), label).toBe('text/plain; charset=utf-8')
+      expect(resp.headers.get('X-Content-Type-Options'), label).toBe('nosniff')
+      expect(await resp.text(), label).toBe(expectedBody)
+    }
+
+    const boundedRange = await fetchArtifact(largeTsArt.artifactId, {
+      headers: { Range: 'bytes=0-524287' },
+    })
+    expect(boundedRange.status).toBe(206)
+    expect(boundedRange.headers.get('Content-Type')).toBe('text/plain; charset=utf-8')
+    expect(boundedRange.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(boundedRange.headers.get('Content-Range')).toBe(`bytes 0-524287/${String(600 * 1024)}`)
+    expect((await boundedRange.text()).length).toBe(524288)
+
+    const emptyRange = await fetchArtifact(emptyPatchArt.artifactId, {
+      headers: { Range: 'bytes=0-524287' },
+    })
+    expect(emptyRange.status).toBe(416)
+    expect(emptyRange.headers.get('Content-Range')).toBe('bytes */0')
+
+    const codeSubresourceReject = await fetchArtifact(
+      tsArt.artifactId,
+      undefined,
+      '&asset=script.js',
+    )
+    expect(codeSubresourceReject.status).toBe(403)
+
+    const htmlJsAsset = await fetchArtifact(htmlArt.artifactId, undefined, '&asset=sub/main.js')
+    expect(htmlJsAsset.status).toBe(200)
+    expect(htmlJsAsset.headers.get('Content-Type')).toBe('text/javascript; charset=utf-8')
+
+    const htmlTsAssetReject = await fetchArtifact(
+      htmlArt.artifactId,
+      undefined,
+      '&asset=sub/app.ts',
+    )
+    expect(htmlTsAssetReject.status).toBe(403)
+
+    const mismatchedCode = swarm.board.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:src/plain.txt',
+      target: 'src/plain.txt',
+      kind: 'code',
+    }).artifact
+    expect((await fetchArtifact(mismatchedCode.id)).status).toBe(403)
+
+    symlinkSync(outsideSecret, join(ws, 'src', 'escaped.ts'))
+    const escapedCode = swarm.board.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:src/escaped.ts',
+      target: 'src/escaped.ts',
+      kind: 'code',
+    }).artifact
+    expect((await fetchArtifact(escapedCode.id)).status).toBe(403)
+  })
+
   it('validates strict swarmIds, caches cold boards by mtime/size up to 4 LRU entries, fails closed without root, and emits initial cold SSE stage', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-cold-'))
     const ws = join(root, 'ws')

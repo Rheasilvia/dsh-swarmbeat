@@ -1,6 +1,11 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { DshRequestFailureHandler } from '@host/adapter'
-import type { Dsh03RequestErrorAction, Dsh03RequestErrorPayload } from './sdk.ts'
+import type { DshRequestFailureHandler, DshWorkspaceLifecycleHandlers } from '@host/adapter'
+import type {
+  Dsh03RequestErrorAction,
+  Dsh03RequestErrorPayload,
+  Dsh03SessionStopRequest,
+} from './sdk.ts'
 
 type RequestErrorSubscriber = (
   event: 'agent/request-error',
@@ -8,6 +13,11 @@ type RequestErrorSubscriber = (
     payload: Dsh03RequestErrorPayload,
     next: () => Promise<Dsh03RequestErrorAction>,
   ) => Promise<Dsh03RequestErrorAction>,
+) => () => void
+
+type SessionStopSubscriber = (
+  event: 'workspace/session-stop',
+  listener: (request: Dsh03SessionStopRequest) => Promise<void> | void,
 ) => () => void
 
 export function registerDsh03RequestFailureHook(
@@ -22,5 +32,16 @@ export function registerDsh03RequestFailureHook(
     })
     if (outcome === 'handled') return undefined
     return next()
+  })
+}
+
+export function registerDsh03WorkspaceLifecycleHooks(
+  ctx: Context,
+  handlers: DshWorkspaceLifecycleHandlers,
+): () => void {
+  return (ctx.on.bind(ctx) as SessionStopSubscriber)('workspace/session-stop', async (request) => {
+    if (typeof request?.sessionId === 'string') {
+      await handlers.onSessionsStopped([request.sessionId])
+    }
   })
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { StageArtifactView } from '@shared'
+import { isUnifiedDiffPath } from '@client/features/stage/viewers/diff'
 
 export function StageKindIcon({
   kind,
@@ -57,6 +58,15 @@ export function StageKindIcon({
     )
   } else if (kind === 'audio') {
     pathNode = <path d="M3 10V6m3 6V4m3 7V5m3 5V6m2 3V7" />
+  } else if (kind === 'code') {
+    pathNode = isUnifiedDiffPath(target) ? (
+      <>
+        <rect x="2.5" y="2" width="11" height="12" rx="1.5" />
+        <path d="M8 4.8v3.4M6.3 6.5h3.4M6.3 11.2h3.4" />
+      </>
+    ) : (
+      <path d="M5.2 4.5 2 8l3.2 3.5M10.8 4.5 14 8l-3.2 3.5M9.2 3.5 6.8 12.5" />
+    )
   } else if (kind === 'video') {
     pathNode = (
       <>
