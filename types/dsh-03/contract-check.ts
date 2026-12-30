@@ -1,9 +1,12 @@
 import type { Events } from '@deepseek-ai/cordis'
 import type { AgentRegistry, CreateAgentOptions, RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { SlotFactoryMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-workspace'
+import type { SlotSnapshotRegistry } from '@client/dsh/bridges/stage'
 import type { HostProviderModule, WorkingDirectoryAccessRequest } from '@host/adapter'
 import type { DshSandboxPolicyService, DshWorkingDirectoryService } from '@host/compat'
 import type * as dsh03ProviderModule from '@host/adapter/dsh-03'
@@ -43,4 +46,6 @@ export type Dsh03SdkContractAssertions = readonly [
   Assert<IsAssignable<Dsh03SessionActivityListener, Events['workspace/session-activity']>>,
   Assert<IsAssignable<Parameters<Events['workspace/session-stop']>[0], Dsh03SessionStopRequest>>,
   Assert<'workspace/session-deleted' extends keyof Events ? false : true>,
+  Assert<IsAssignable<SlotRegistry, SlotSnapshotRegistry>>,
+  Assert<'code.viewer' extends keyof SlotFactoryMap ? false : true>,
 ]

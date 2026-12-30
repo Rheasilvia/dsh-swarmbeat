@@ -67,6 +67,7 @@ export interface ApplyClientPluginOptions {
   readonly omitOn?: boolean
   readonly locale?: ClientTestLocale
   readonly runtimeVersion?: string | null
+  readonly registeredFactories?: readonly string[]
 }
 
 export interface ClientSlotHarness {
@@ -79,6 +80,7 @@ export interface ClientSlotHarness {
   readonly getLocaleSubscriberCount: () => number
   readonly notifySessionList: () => void
   readonly setLocale: (next: ClientTestLocale) => void
+  readonly setFactoryRegistered: (name: string, registered: boolean) => void
   readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
   readonly emitConnectionReset: () => void
   readonly disposeConnectionScope: () => void
@@ -93,6 +95,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const effectDisposers: Array<() => void> = []
   const sessionListeners = new Set<() => void>()
   const localeListeners = new Set<() => void>()
+  const factories = new Set<string>(options.registeredFactories ?? [])
   const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>()
   let registeredActivitySource: RegisteredActivitySource | undefined
   let disposeConnection: () => void = () => {}
@@ -123,6 +126,13 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
           registeredSlots.splice(index, 1)
         }
       }
+    },
+    snapshot: (root?: string) => {
+      if (root?.startsWith('factory:') === true) {
+        const name = root.slice('factory:'.length)
+        return factories.has(name) ? [{ key: root }] : []
+      }
+      return [...factories].map((name) => ({ key: `factory:${name}` }))
     },
   }
 
@@ -309,6 +319,10 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
       for (const listener of [...localeListeners]) {
         listener()
       }
+    },
+    setFactoryRegistered: (name: string, registered: boolean) => {
+      if (registered) factories.add(name)
+      else factories.delete(name)
     },
     emitCommandExecuted: (sessionId: string, name: string, result: unknown) => {
       const listeners = eventListeners.get('command/executed')

@@ -16,6 +16,7 @@ import {
   SwarmTurnProcessView,
   SwarmTurnTailWaiting,
   SwarmTurnTriggerView,
+  type StageDocumentRenderers,
   type SwarmLocaleKey,
 } from '@client/ui'
 import type { CombinedPlaygroundLocaleKey } from './locales.ts'
@@ -34,6 +35,7 @@ export interface SwarmPlaygroundChatColumnProps {
   readonly stageMinimized: boolean
   readonly selectedStageArtifactId: string | null
   readonly stageFetch: typeof fetch
+  readonly documentRenderers: StageDocumentRenderers
   readonly wakePayload: string
   readonly previewWaitingSince: number
   readonly turnProcessOpen: boolean
@@ -57,6 +59,7 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
   stageMinimized,
   selectedStageArtifactId,
   stageFetch,
+  documentRenderers,
   wakePayload,
   previewWaitingSince,
   turnProcessOpen,
@@ -142,6 +145,7 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
             prefsStore={uiPrefsStore}
             t={t}
             fetchImpl={stageFetch}
+            documentRenderers={documentRenderers}
             onDockToBoardTab={onDockStageToBoard}
           />
         </div>

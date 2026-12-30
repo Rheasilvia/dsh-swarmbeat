@@ -21,6 +21,44 @@ import { resolveAtelierMockAsset } from './atelier-assets.ts'
 import { buildAtelierStageSnapshot } from './atelier-stage.ts'
 import type { PlaygroundOverviewPresetMode, PlaygroundSyncPresetMode } from './preferences.ts'
 
+const SAMPLE_HOOKS_TS = [
+  "import type { Context } from '@deepseek-ai/cordis'",
+  '',
+  'export interface SessionLifecycleHandlers {',
+  '  readonly reportActivity: (sessionId: string) => readonly string[]',
+  '  readonly onSessionsStopped: (sessionIds: readonly string[]) => Promise<void>',
+  '}',
+  '',
+  'export function registerLifecycleHooks(ctx: Context, handlers: SessionLifecycleHandlers) {',
+  "  return ctx.on('workspace/session-stop', async ({ sessionIds }: { sessionIds: string[] }) => {",
+  '    await handlers.onSessionsStopped(sessionIds)',
+  '  })',
+  '}',
+].join('\n')
+
+const SAMPLE_STAGE_DIFF = [
+  'diff --git a/src/client/dsh/bridges/stage.ts b/src/client/dsh/bridges/stage.ts',
+  'index 2c1a910..91f38ab 100644',
+  '--- a/src/client/dsh/bridges/stage.ts',
+  '+++ b/src/client/dsh/bridges/stage.ts',
+  '@@ -10,4 +10,9 @@ export function createDshStageDocumentRenderers(',
+  '   t: Translate<SwarmLocaleKey>,',
+  '+  options?: DshStageDocumentRenderersOptions,',
+  ' ): StageDocumentRenderers {',
+  '+  const renderCode = resolveCodeViewerFactory(options)',
+  '   return { renderMarkdown, renderJson, renderCode }',
+  ' }',
+  'diff --git a/src/client/features/stage/viewers/StageCodeViewer.tsx b/src/client/features/stage/viewers/StageCodeViewer.tsx',
+  'new file mode 100644',
+  '--- /dev/null',
+  '+++ b/src/client/features/stage/viewers/StageCodeViewer.tsx',
+  '@@ -0,0 +1,5 @@',
+  '+export function StageCodeViewer(props: StageCodeViewerProps) {',
+  '+  const diff = parseUnifiedDiff(props.code, props.path)',
+  '+  return renderVariantD1(diff, props)',
+  '+}',
+].join('\n')
+
 const PREVIEW_WAITING_ELAPSED_MS = 12_000
 
 export const PREVIEW_TURN_PROCESS_NODE = {
@@ -136,6 +174,34 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
       workspaceReleased: false,
     },
     {
+      id: `art-${fixture.id}-hooks`,
+      dedupeKey: `branch:@${firstWorker}::src/host/adapter/hooks.ts`,
+      member: firstWorker,
+      workspaceMode: 'branch',
+      target: 'src/host/adapter/hooks.ts',
+      title: 'Lifecycle Hooks',
+      kind: 'code',
+      explicit: true,
+      revision: 1,
+      seq: firstSeq,
+      updatedAt: '2026-12-10T12:02:00.000Z',
+      workspaceReleased: false,
+    },
+    {
+      id: `art-${fixture.id}-patch`,
+      dedupeKey: `branch:@${secondWorker}::patches/stage-code-viewer.diff`,
+      member: secondWorker,
+      workspaceMode: 'branch',
+      target: 'patches/stage-code-viewer.diff',
+      title: 'Stage Code Patch',
+      kind: 'code',
+      explicit: true,
+      revision: 2,
+      seq: lastSeq,
+      updatedAt: '2026-12-10T12:03:00.000Z',
+      workspaceReleased: false,
+    },
+    {
       id: `art-${fixture.id}-canvas`,
       dedupeKey: `share:@${secondWorker}::dist/${fixture.id}-canvas.html`,
       member: secondWorker,
@@ -229,6 +295,22 @@ export function createPlaygroundStageFetch(): typeof fetch {
     const artifactId = parsed.searchParams.get('artifactId') ?? ''
     if (artifactId.endsWith('-missing')) {
       return Promise.resolve(new Response('not found', { status: 404 }))
+    }
+    if (artifactId.endsWith('-hooks')) {
+      return Promise.resolve(
+        new Response(SAMPLE_HOOKS_TS, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      )
+    }
+    if (artifactId.endsWith('-patch')) {
+      return Promise.resolve(
+        new Response(SAMPLE_STAGE_DIFF, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      )
     }
     const atelierAsset = resolveAtelierMockAsset(artifactId)
     if (atelierAsset !== null) {
