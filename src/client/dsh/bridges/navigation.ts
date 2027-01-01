@@ -6,6 +6,7 @@ import { activateStageHost } from '@client/features/stage/selection'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import {
+  isRecord,
   readSessionList,
   readWorkerParent,
   sessionProjections,
@@ -21,7 +22,7 @@ import {
 export interface SwarmNavigation {
   readonly openBoard: (swarmId: string) => void
   readonly openBoardStage: (swarmId: string, artifactId?: string) => void
-  readonly openWorkerChat: (member: SwarmMemberView) => void
+  readonly openWorkerChat: (member: SwarmMemberView, parent?: string) => void
   readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
   readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
@@ -55,9 +56,11 @@ export function createSwarmNavigation(
     })
   })
 
-  const workerAddress = (sessionId: string): string =>
-    workerChatResourceUri(sessionId) +
-    readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
+  const workerAddress = (sessionId: string, parent?: string): string => {
+    const projections = sessionProjections(list?.getSnapshot())
+    const scope = parent && isRecord(projections) ? { [parent]: projections[parent] } : projections
+    return workerChatResourceUri(sessionId) + readWorkerParent(scope, sessionId)
+  }
 
   const openBoard = (swarmId: string): void => {
     onBoardOpen?.(swarmId)
@@ -74,9 +77,9 @@ export function createSwarmNavigation(
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
   }
 
-  const openWorkerChat = (member: SwarmMemberView): void => {
+  const openWorkerChat = (member: SwarmMemberView, parent?: string): void => {
     if (canOpenWorkerChat(member)) {
-      sidebarOpener?.(workerAddress(member.dsh_session_id))
+      sidebarOpener?.(workerAddress(member.dsh_session_id, parent))
     }
   }
 

@@ -14,6 +14,7 @@ import {
   BoardStorageError,
   nowIso,
   PersistedTaskWithPendingSchema,
+  selectTaskEvents,
   type BoardEventsLog,
 } from '@host/persistence'
 
@@ -29,12 +30,6 @@ export function parsePersistedTaskSnapshot(raw: unknown): PersistedTaskSnapshot 
   const parsed = PersistedTaskWithPendingSchema.safeParse(raw)
   return parsed.success ? (parsed.data as PersistedTaskSnapshot) : null
 }
-
-const TASK_EVENT_TYPES = new Set(
-  'goal_updated thread_created thread_updated task_created task_updated task_assigned task_reviewer_assigned task_moved task_reopened task_acceptance_invalidated task_submitted task_verdict'.split(
-    ' ',
-  ),
-)
 
 function requireNonEmptyTitle(raw: string, label: string): string {
   const trimmed = raw.trim()
@@ -116,7 +111,7 @@ export function validateTaskSnapshotAgainstEvents(
     readonly getCheckpoint?: (nextTasks: TaskBoardSnapshot) => Readonly<Record<string, unknown>>
   } = {},
 ): TaskBoardSnapshot {
-  const taskEvents = events.all().filter((ev) => TASK_EVENT_TYPES.has(ev.type))
+  const taskEvents = selectTaskEvents(events.all())
   const latestSeq = taskEvents[taskEvents.length - 1]?.event_seq ?? 0
   if (!loaded.found) {
     if (latestSeq > 0) {

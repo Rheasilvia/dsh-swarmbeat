@@ -38,12 +38,9 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 </details>
 
 <details>
-<summary><strong>v0.3.0: Host-tracked tasks, explicit roles, delivery receipts, and redesigned Plan C board UI (5 views)</strong></summary>
+<summary><strong>v0.3.0 · Tasks, roles and delivery receipts</strong></summary>
 
-- **Overview & governance** ([ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)): Host-tracked tasks (`GET /api/agy-swarm/tasks`) with multi-segment progress bar, auto-collapsed 100%-done Thread accordions, **Posts (N)** jump-to-Board handoff, collapsed **Narrator commentary** disclosure, and a compact header **Stall alert** capsule for 3-mode monitoring (`off` / `passive` / single-target `active`).
-- **Board & delivery**: inline Thread pills, active Thread focus bar with **Exit**, row-2 member direction switcher (`From / To / All`) scoped to post-time `addressed_members`, and expandable per-recipient **Receipts** drawer (`GET /api/agy-swarm/messages/delivery`).
-- **Graph & replay**: **Mentions** Thread-grouped sectors with Verifier badges and dimmed retired nodes; **Hive** Thread hexes with inspector **Filter thread**; single merged replay transport bar (`#N/M` + **Return to Live**) backed by paginated checkpointed history (`GET /api/agy-swarm/history`).
-- **Members, Stage & reliability**: localized 5-role badges with **Active / Retired / Terminated** groups (`swarm{action:"retire"}`, fixing idle/detached stop confirmation in DSH Desktop `0.3.0-rc.5`), unverified confinement warnings, generation-bound single terminal verdicts, `request_id` idempotency, single-writer lease, torn-log quarantine, and damaged-metadata HTTP `503` preservation.
+Track tasks by thread in **Overview**, inspect each recipient's receipt in **Board** and replay handoffs in **Graph**. **Members** shows roles and retirement status. [See the release notes](docs/releases.md#v030)
 
 <p align="center">
   <a href="docs/images/releases/v0.3.0/plan-c-showcase.webp"><img src="docs/images/releases/v0.3.0/plan-c-showcase.webp" width="100%" alt="SwarmBeat v0.3.0 dark-theme DSH Desktop showcase: Overview Threads, Board Receipts, Hive replay, Mentions sectors, and Members roles"></a>
@@ -61,35 +58,10 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 </details>
 
 <details>
-<summary><strong>v0.2.3: Resilient multiplexed board stream and non-blocking Host I/O</strong></summary>
+<summary><strong>Earlier versions · v0.2.x and v0.1.x</strong></summary>
 
-Full notes live in [Release history (`v0.2.3`)](docs/releases.md#v023).
-
-</details>
-
-<details>
-<summary><strong>v0.2.2: Authoritative live-only Stage sync and post-finish Swarm isolation</strong></summary>
-
-Full notes live in [Release history (`v0.2.2`)](docs/releases.md#v022).
-
-</details>
-
-<details>
-<summary><strong>v0.2.1: Bounded Overview Reel, 3-layer Stage Browser, and discovery hardening (5 views)</strong></summary>
-
-Full notes and screenshots live in [Release history (`v0.2.1`)](docs/releases.md#v021).
-
-</details>
-
-<details>
-<summary><strong>Earlier versions (v0.2.0 and v0.1.x): Live Stage, Board, Hive, Mentions, Overview, Settings, and Neon Synth Studio (8 views)</strong></summary>
-
-- [v0.2.0](docs/releases.md#v020): Live Stage floating PiP and **Stage** tab with read-only viewers for HTML/Canvas, 3D (`three`), Mermaid, Markdown (`MarkdownText`), CSV/TSV, JSON, PDF, and media; **Cite** draft appending; and `Tab`-fillable coordinator/narrator prompt suggestions.
-- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9): collapsible Overview milestones, a single-row Swarm summary in the Session Panel, staggered dual-ring Graph layout, workspace cleanup fixes, and DSH `0.3.0-rc.4` support.
-- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8): mouse-wheel zoom and pan on the Graph canvas, larger bee role avatars, and the six-view `dsh-market` gallery.
-- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7): per-agent token usage and cache hit rate in Overview, a viewport-clamped settings popover, and the Neon Synth Studio demo.
-- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6): `/swarmit` as the primary command (`/beat` deprecated), in-chat `/swarmit settings` saved to `cordis.patch.yml`, multi-channel boards (`@#channel`), wake calibration, and restart recovery.
-- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) to [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5): shared append-only board, Hive and Mentions timeline replay, Members chat drilldown, `share` and `branch` workspaces, explicit `fork`, and cold-resume fixes.
+- [v0.2.3](docs/releases.md#v023) improved board streaming, [v0.2.2](docs/releases.md#v022) isolated finished sessions and [v0.2.1](docs/releases.md#v021) refined the gallery and browser. Live Stage and picture-in-picture arrived in [v0.2.0](docs/releases.md#v020).
+- [v0.1.x](docs/releases.md#v019) introduced the shared board, graph, usage tracking and in-chat settings. The gallery shows early views and the Neon Synth Studio example.
 
 <p align="center">
   <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="SwarmBeat Board view capturing the Neon Synth Studio handoff posts #18 and #19"></a>
@@ -241,6 +213,10 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 2. Click **Open Swarm Board** or the `/swarmit` badge. Track milestones in **Overview**, read numbered briefs in **Board**, preview live outputs in **Stage**, step through handoffs and select **Jump to** in **Graph**, and inspect individual sessions in **Members**.
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/swarmit` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
+While a swarm is running, send `/tell doc-worker Check the build command` in the root chat. Replace `doc-worker` with the name of a worker or verifier. The command addresses just that member on the **shared board**. It starts no coordinator turn. A reply addressed to the coordinator can wake it.
+
+The receipt shows your text and the board number. The check mark confirms posting. The member's chat opens in the sidebar on success. Click the name in an earlier receipt to reopen the conversation without sending again.
+
 <details>
 <summary><strong>How the coordinator delegates and routes wakes</strong></summary>
 
@@ -251,6 +227,7 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 - Use `to: []` for a board note. It wakes subscribers to all activity (`mentions_only: false`). The Monitor always waits for addressed posts or a host Tick. The coordinator closes a round with `{ to: [], text: "[done] Verified" }`. Workers address completion reports to their recipient.
 - `to: ["@dev"]` selects only dev. `to: ["group:dev"]` selects numbered workers such as dev-1 and dev-2. `@all` addresses everyone. With `channels` enabled, `@#review` addresses subscribers and `@#main` is rejected. Broadcasts use the roster at posting time, exclude later joiners and never restore `stopped` members.
 - The coordinator can request a stopped member directly. A valid single-target monitor alert or a direct request from a current collaborator may also restore one. Collaborators are direct parents or children added this round, or the owner and reviewer of an open task. Manual pauses still apply. Restart preserves the round. Reopening starts a new one.
+- After restart, a coordinator responding to a board wake can revive a stopped verifier through `post_message` only for a current submission awaiting that verifier's independent review. Submit evidence before requesting review. Specify `task_id` if several submissions qualify. A rejected request needs a retry after submission. You can still address the verifier directly with `/tell`.
 - Calling `swarm_wait` before replying defers parking until turn end. Read addressed posts in full before parking. Fetch truncated messages by sequence with `read_board`.
 
 </details>
@@ -296,7 +273,9 @@ Fresh workers use `defaultWorkspaceMode` unless you set `workspace`. When a `for
 
 Use `paths` only for fresh `share` copies. All workers in a batch use the same selection. Copies recursively exclude administrative directories, dependencies, plugin data and known sensitive defaults. Check reported exclusions before claiming complete coverage. Missing required or unsafe inputs fail creation. Private roots use disk space and still require DSH access controls.
 
-Review and integrate changes, including deletions and permissions, before `retire`. A `kill` ends participation immediately. Cleanup requires stopped execution, verified ownership, completed handoff and no active references. Review any retained files at the reported locations and check the reasons.
+Ask the coordinator to `stop` a named worker or verifier to take it offline. Wake it with `/tell`. A manual `interrupt` requires `resume`.
+
+Permanent removal reserves the name. Send `confirm retire @name` alone for an idle member with no open work, or `confirm kill @name` alone to force termination. Integrate edits, deletions and permissions first. Cleanup requires stopped execution, verified ownership, completed handoff and no active references. Check reported paths and reasons for retained files.
 
 Board format 3 applies on the first writable mount. Read-only browsing and a DSH-only upgrade leave the format unchanged. Keep older plugins from writing upgraded boards.
 

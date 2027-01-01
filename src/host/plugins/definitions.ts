@@ -8,7 +8,6 @@ import {
 import {
   getPublicRoleCapabilities,
   getRoleCapabilities,
-  isCoordinatorMember,
   MEMBER_MANUAL_PAUSE_STATES,
   resolvePublicRole,
   SWARM_ACTION_NAMES,
@@ -176,28 +175,21 @@ export function buildSwarmToolsForMember(
 ): MemberToolSet {
   const role =
     options.role ?? (memberName.toLowerCase() === 'coordinator' ? 'coordinator' : undefined)
-  const member = {
-    name: memberName,
-    ...(role !== undefined ? { role } : {}),
-    ...(options.duty !== undefined ? { duty: options.duty } : {}),
-    ...(options.public_role !== undefined ? { public_role: options.public_role } : {}),
-  }
+  const member = { ...options, name: memberName, ...(role && { role }) }
   const capabilities = getRoleCapabilities(member)
   const publicCaps = getPublicRoleCapabilities(member)
   const publicRole = resolvePublicRole(member)
-  const isCoordinator = isCoordinatorMember(member)
+  const isCoordinator = publicRole === 'coordinator'
   const channelsEnabled = options.channels !== false
   const canStage = capabilities.canStageArtifact
   const canSuggest = capabilities.canSuggestPrompt
-  const restricted =
-    publicRole === 'verifier' || publicRole === 'monitor' || publicRole === 'narrator'
   const actionNames = SWARM_ACTION_NAMES.filter(
     (a) =>
       a !== 'task' &&
       (channelsEnabled || a !== 'channel') &&
-      (isCoordinator || !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(a)) &&
-      (publicCaps.canAddHelpers || (a !== 'add' && a !== 'kill')) &&
-      (!restricted || a !== 'channel'),
+      (isCoordinator ||
+        ['status', 'models', 'model'].includes(a) ||
+        (publicCaps.canAddHelpers && ['add', 'kill', 'channel'].includes(a))),
   )
 
   const makeTool = (
@@ -247,7 +239,7 @@ export function buildSwarmToolsForMember(
     ),
   )
 
-  const waitSchema = projectSwarmWaitToolSchema(channelsEnabled, canSuggest)
+  const waitSchema = projectSwarmWaitToolSchema(channelsEnabled, canSuggest, publicRole)
   const swarmWait = defineTool({
     name: SWARM_WAIT_TOOL,
     description: waitSchema.description,

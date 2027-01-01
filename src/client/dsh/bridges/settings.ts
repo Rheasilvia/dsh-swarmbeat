@@ -2,6 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import {
   SWARM_PRIMARY_COMMAND,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+  SWARM_TELL_COMMAND,
   SwarmModelsApiResponseSchema,
   type SwarmExecutorModelConfig,
   type SwarmSessionExecutorSnapshot,
@@ -21,6 +22,7 @@ import {
   type SwarmSettingsFormStatus,
   type SwarmSettingsMutationOp,
 } from '@client/features/session/settings/draft'
+import { isBlankSession, notifyScopedComposer } from './composer.ts'
 import { createAbortSlot, createExecutorClient, fetchJson } from './executor.ts'
 import { disposeOptionalHandle, isRecord, readOptionalService } from './projection.ts'
 
@@ -86,6 +88,7 @@ function parseDshFormSnapshot(raw: unknown): SwarmSettingsFormSnapshot {
 export function createSwarmSettingsController(
   ctx: ClientContext,
   onActivationExecuted?: (sessionId: string) => void,
+  onTellSent?: (sessionId: string, text: string) => void,
 ): SwarmSettingsController {
   const listeners = new Set<() => void>()
   let activeForm: DshConfigFormHandle | null = null
@@ -161,16 +164,15 @@ export function createSwarmSettingsController(
       : null
 
   const offCmd = onEvent?.('command/executed', (sessionId, name, result) => {
-    if (
-      disposed ||
-      typeof sessionId !== 'string' ||
-      !sessionId ||
-      name !== SWARM_PRIMARY_COMMAND ||
-      !isRecord(result) ||
-      result['kind'] !== 'success'
-    ) {
+    if (disposed || typeof sessionId !== 'string' || !sessionId || !isRecord(result)) return
+    if (name === SWARM_TELL_COMMAND && typeof result['text'] === 'string') {
+      if (result['kind'] === 'success') onTellSent?.(sessionId, result['text'])
+      if (result['kind'] === 'error' && isBlankSession(ctx, sessionId)) {
+        notifyScopedComposer(ctx, sessionId, 'error', result['text'])
+      }
       return
     }
+    if (name !== SWARM_PRIMARY_COMMAND || result['kind'] !== 'success') return
     if (result['text'] !== SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE) {
       onActivationExecuted?.(sessionId)
       return

@@ -319,7 +319,7 @@ async function runCoreForkScenarios(
         toolCallTurn('swarm', { action: 'kill', name: 'cold-fork' }, 'call-kill-cold-fork'),
       )
       host.llm.enqueue(root.id, textTurn('Cleaned up cold-fork slot.'))
-      await host.runTurn(root, 'Kill cold-fork to free slot.')
+      await host.runTurn(root, 'confirm kill @cold-fork')
       await waitUntil(
         () => host.agents.get(coldForkMember.conversation_id) === undefined,
         'cold-fork killed',
@@ -593,7 +593,7 @@ async function runCoreForkScenarios(
         ),
       )
       host.llm.enqueue(root.id, textTurn('Killed self-fork and closed round 1.'))
-      await host.runTurn(root, 'Kill self-fork and close round 1 to stop peer-fork on disk.')
+      await host.runTurn(root, 'confirm kill @self-fork')
 
       await waitUntil(
         () => host.agents.get(selfForkMember.conversation_id) === undefined,

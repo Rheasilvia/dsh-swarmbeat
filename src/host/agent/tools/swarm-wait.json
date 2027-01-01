@@ -2,7 +2,10 @@
   "name": "swarm_wait",
   "description": "Park after reading all addressed posts. Never poll or loop read_board.",
   "variants": {
-    "mentionsOnlyWithoutChannels": "Addressed only. Set false for all posts."
+    "mentionsOnlyWithoutChannels": "Addressed only (default). Use false only on explicit request to watch all posts, including those directed to others.",
+    "verifier": "For standby and review, omit or set true.",
+    "monitor": "Always addressed only, even if false. Monitoring ticks are separate.",
+    "narrator": "Default false for all visible posts. Set true for addressed only."
   },
   "parameters": {
     "since": {
@@ -12,7 +15,7 @@
     },
     "mentions_only": {
       "type": "boolean",
-      "description": "Addressed only. Set false for all visible posts."
+      "description": "Addressed only (default). Use false only on explicit request to watch all visible posts, including those directed to others."
     },
     "suggest_prompt": {
       "type": "string",

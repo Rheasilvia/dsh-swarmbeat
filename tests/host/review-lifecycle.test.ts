@@ -72,6 +72,7 @@ async function setup(reviewer: string | null = 'inspector') {
   }
   const retire = () => {
     board.transitionMember('inspector', { type: 'park', since: board.head, mentionsOnly: true })
+    swarm.acceptUserInput('user-retire', 'confirm retire @inspector')
     return swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'inspector' })
   }
   return {

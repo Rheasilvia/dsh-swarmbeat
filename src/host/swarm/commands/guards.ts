@@ -26,14 +26,14 @@ export function buildCoordinatorIdleParkNote(board: Board, blocking = false): st
   }
   if (blocking) {
     const idle = liveWorkers.map((m) => `@${m.name}`).join(', ')
-    return `0 running task workers${idle ? ` (idle: ${idle})` : ''}; address a worker via post_message or add one, or post unaddressed [done].`
+    return `0 running task workers${idle ? ` (idle: ${idle})` : ''}. If waiting for the user, end your turn. For new work address a worker via post_message or add one. To close the swarm post unaddressed [done].`
   }
   const narrators = members.filter((member) => !member.killed && isNarratorMember(member))
   const detail =
     narrators.length > 0
       ? `read-only ${narrators.map((m) => `@${m.name}`).join(', ')} cannot call post_message and will never wake you`
       : 'nobody in the swarm will wake you automatically'
-  return `Parked with 0 running task workers; ${detail}. Post unaddressed [done] if finished, address or add a worker for more work, or end your turn if waiting for the user.`
+  return `Parked with 0 running task workers. ${detail}. To stay active, end your turn if waiting for the user. For more work address or add a worker. Post unaddressed [done] only to close the swarm.`
 }
 
 export function collectReadOnlyMentionWarning(

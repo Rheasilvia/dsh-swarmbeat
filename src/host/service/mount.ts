@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
-  buildRestartRecoveryNotice,
   isMemberWakeBlocked,
   type SwarmExecutorModelConfig,
   type SwarmProjectionSnapshot,
@@ -354,29 +353,13 @@ export async function mountSwarmEntry(deps: {
         currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
       )
     } else {
-      const coordinator = orchestrator.ensureCoordinator({
+      orchestrator.ensureCoordinator({
         model: currentSelection?.model ?? 'default',
         conversationId: deps.rootAgent.id,
         dshSessionId: deps.rootAgent.id,
         isRunning: hasExistingCoordinator && deps.rootAgent.status === 'running',
       })
-      const recovery = orchestrator.board.mountRecovery
-      if (recovery.recovered) {
-        orchestrator.queueRecoveryNotice(
-          'coordinator',
-          buildRestartRecoveryNotice({
-            head: orchestrator.board.head,
-            lastReadSeq: coordinator.last_read_seq,
-            interrupted: recovery.interrupted,
-            waiting: recovery.waiting,
-            paused: recovery.paused,
-            manual: recovery.manual,
-            live: recovery.live,
-            hasStoppedWorkers: recovery.hasStoppedWorkers,
-            boardToolsUnlocked: coordinator.boardToolsUnlocked,
-          }),
-        )
-      }
+      orchestrator.queueHostRestartRecoveryNotice()
       await adapter.reattachLiveMembers(orchestrator.board.allMembers(), deps.signal)
     }
     if (deps.isInactiveRoot() || deps.signal?.aborted) {

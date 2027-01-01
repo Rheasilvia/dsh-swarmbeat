@@ -38,12 +38,9 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 </details>
 
 <details>
-<summary><strong>v0.3.0：宿主权威任务、显式角色治理、投递回执与全新看板交互（5 张）</strong></summary>
+<summary><strong>v0.3.0 · 任务、角色与投递回执</strong></summary>
 
-- **概览与治理**（[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：宿主权威任务（`GET /api/agy-swarm/tasks`）配备分段进度条、默认折叠的已完成议题手风琴、「看讨论 (N)」直达消息板聚焦、默认折叠的「叙述者解读」，以及用于三模式停滞监控（`off` / `passive` / 单一目标 `active`）的紧凑页眉「停滞提示」胶囊。
-- **消息板与投递回执**：内联议题胶囊、带「退出聚焦」的议题聚焦条、按发帖时 `addressed_members` 判定的同行方向切换（`发出的 / 收到的 / 往来`），以及可展开的逐收件人「回执」抽屉（`GET /api/agy-swarm/messages/delivery`）。
-- **关系图与回放**：「提及」按议题分组扇区、审阅员角标与弱化已退场节点；「蜂巢」议题六边形与检查器「按议题筛选」；融合历史回看（`#N/M` 与「返回实时」）的单行传输栏，接入分页检查点历史接口（`GET /api/agy-swarm/history`）。
-- **成员、舞台与可靠性**：五种公开角色标签与「活跃 / 已退场 / 已终止」分组（`swarm{action:"retire"}`，修复 DSH Desktop `0.3.0-rc.5` 下空闲/离线成员退场停机确认缺陷）、隔离未验证警示、绑定生成 ID 的单次终局裁决、`request_id` 幂等、单写租约、断写日志隔离与损坏元数据 HTTP `503` 保全。
+「概览」按主题展示任务进度，「消息板」可查每位收件人的回执。「关系图」可回放协作过程，「成员」显示角色与退场状态。[查看本版记录](docs/releases.zh.md#v030)
 
 <p align="center">
   <a href="docs/images/releases/v0.3.0/plan-c-showcase.webp"><img src="docs/images/releases/v0.3.0/plan-c-showcase.webp" width="100%" alt="SwarmBeat v0.3.0 DSH Desktop 深色实拍演示：概览议题、消息板回执、蜂巢回放、提及扇区与成员角色"></a>
@@ -61,35 +58,10 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 </details>
 
 <details>
-<summary><strong>v0.2.3：高韧性多路复用消息板流与非阻塞宿主 I/O</strong></summary>
+<summary><strong>历史版本 · v0.2.x 与 v0.1.x</strong></summary>
 
-完整说明见[版本记录（`v0.2.3`）](docs/releases.zh.md#v023)。
-
-</details>
-
-<details>
-<summary><strong>v0.2.2：权威实时舞台同步与协作结束隔离</strong></summary>
-
-完整说明见[版本记录（`v0.2.2`）](docs/releases.zh.md#v022)。
-
-</details>
-
-<details>
-<summary><strong>v0.2.1：紧凑概览画廊、三层舞台浏览器与自动发现加固（5 张）</strong></summary>
-
-完整说明与截图见[版本记录（`v0.2.1`）](docs/releases.zh.md#v021)。
-
-</details>
-
-<details>
-<summary><strong>历史版本（v0.2.0 与 v0.1.x）：实时舞台、消息板、蜂巢、提及、概览、设置与 Neon Synth Studio（8 张）</strong></summary>
-
-- [v0.2.0](docs/releases.zh.md#v020)：实时舞台画中画与看板「舞台」页（HTML/Canvas、3D `three`、Mermaid、Markdown `MarkdownText`、CSV/TSV、JSON、PDF 与音视频只读查看器）、「引用到输入框」草稿追加，以及按 `Tab` 填入的协调者/叙述者追问建议。
-- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)：概览页支持折叠里程碑、会话侧栏合并为单行汇总、关系图改用双环错落排布、加固工作区清理，并适配 DSH `0.3.0-rc.4`。
-- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)：关系图支持滚轮缩放和平移，放大蜜蜂角色头像，补充 `dsh-market` 六视图画廊。
-- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)：概览页展示各成员 Token 用量和缓存命中率，配置浮层随窗口高度自适应，新增 Neon Synth Studio 协作示例。
-- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)：主命令改为 `/swarmit`（废弃 `/beat`），新增对话内 `/swarmit settings` 写回 `cordis.patch.yml`，支持多频道消息板（`@#channel`）、唤醒校准和重启恢复。
-- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) 至 [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)：共享只读消息板、蜂巢与提及回放、成员会话跳转、`share` 和 `branch` 工作区、显式 `fork` 以及冷恢复修复。
+- [v0.2.3](docs/releases.zh.md#v023) 改进看板推送，[v0.2.2](docs/releases.zh.md#v022) 加强协作结束隔离，[v0.2.1](docs/releases.zh.md#v021) 改进画廊和文件浏览。实时舞台与画中画始于 [v0.2.0](docs/releases.zh.md#v020)。
+- [v0.1.x](docs/releases.zh.md#v019) 引入共享看板、关系图、成员用量统计和对话内设置。下方是早期界面与 Neon Synth Studio 示例。
 
 <p align="center">
   <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="Neon Synth Studio 主对话和右侧看板上的交接消息"></a>
@@ -241,6 +213,10 @@ printf '%s\n' "$ARCHIVE"
 2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「概览」查看里程碑，在「消息板」读带序号的任务简报，在「舞台」实时预览产物，在「关系图」回退一步并点击「跳转至」定位原消息，在「成员」打开各工作者会话。
 3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/swarmit` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
 
+协作进行中，可在根会话发送 `/tell doc-worker 唤醒等待`。将 `doc-worker` 换成实际的工作者或验证者名称。消息写入**共享看板**，只投递给指定成员。命令本身不会启动协调者的新回合。成员向协调者汇报时，仍可唤醒协调者。
+
+主对话的回执保留正文和看板序号，勾号表示已发帖。发送成功后，右侧栏会打开该成员的对话。点击历史回执中的成员名可以重新查看，不会再次发送。
+
 <details>
 <summary><strong>协调者如何分派任务和唤醒成员</strong></summary>
 
@@ -251,6 +227,7 @@ printf '%s\n' "$ARCHIVE"
 - `to: []` 发布看板动态，可唤醒订阅全部可见动态的成员（`mentions_only: false`）。Monitor 始终等待发给它的消息或宿主 Tick。协调者用 `{ to: [], text: "[done] 已核验" }` 结束本轮。工作者汇报完成时应明确填写收件人。
 - `to: ["@dev"]` 只指定 dev，`to: ["group:dev"]` 指定 dev-1、dev-2 等编号成员。`@all` 面向全体，启用 `channels` 时还可用 `@#review` 指定订阅者（`@#main` 会被拒绝）。广播范围在发帖时确定，后加入者不会补收，广播也不会恢复 `stopped` 成员。
 - 协调者可直接点名恢复已停止成员。有效的单人监控告警、本轮直接上下级之间或未结任务的负责人和审阅者之间的单人请求也可能触发恢复。手动暂停仍有效。宿主重启延续当前轮次，显式重开则进入新一轮。
+- 宿主重启后，协调者在收到看板唤醒的回合里，只有存在指派给该验证者的有效独立待审提交，才能通过 `post_message` 恢复已停止的验证者。请先提交证据再请求复核。有多项待审时需指定 `task_id`。如果请求被拒，提交成功后需要重试。你仍可用 `/tell` 直接点名验证者。
 - 回复用户前调用 `swarm_wait` 会推迟到回合结束再停泊。成员需先读完发给自己的消息，截断的内容可用 `read_board` 按序号取回。
 
 </details>
@@ -296,7 +273,9 @@ printf '%s\n' "$ARCHIVE"
 
 `paths` 只用于新建 `share` 副本，同一批次的成员共用这份清单。副本会递归排除版本管理目录、依赖、插件数据和默认识别的敏感文件。请查看排除说明，确认输入齐全。必需输入缺失或路径不安全会导致创建失败。副本和工作树占用磁盘，仍需设置 DSH 访问权限。
 
-使用 `retire` 前，请核对并合入修改，包括删除和权限变更。`kill` 会立即终止参与。只有确认执行已停止、目录归属明确、交接完成且没有活动引用后，才会清理私有目录。请按返回的位置和原因检查保留的文件。
+在根会话请协调者停止指定的工作者或验证者（`stop`），之后可用 `/tell` 唤醒。手动暂停（`interrupt`）需用 `resume` 恢复。
+
+永久移除会保留成员名。请先核对并合入修改，包括删除和权限变更。让空闲且无未结任务的成员退场，单独发送 `confirm retire @name`。强制终止则单独发送 `confirm kill @name`。只有确认执行已停止、目录归属明确、交接完成且没有活动引用后，才会清理私有目录。请按返回的位置和原因检查保留的文件。
 
 消息板首次以可写方式挂载时升级到格式 3。只读浏览和单独升级 DSH 不会转换格式。请勿用旧版插件写入升级后的消息板。
 

@@ -1,3 +1,21 @@
+.delivery {
+  gap: 6px;
+}
+
+.message {
+  align-self: flex-end;
+  box-sizing: border-box;
+  max-width: min(var(--dsh-chat-bubble-max-width, 525px), 82%);
+  border-radius: var(--swarm-radius-panel);
+  padding: 10px 16px;
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-label-1);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .compactTime {
   font-size: 11px;
   color: var(--swarm-label-caption);

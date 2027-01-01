@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import type { Board } from '@host/board'
 import { assessHandoff, type WorkspaceLocation } from '@host/workspace'
 import {
@@ -8,17 +7,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-
-export const SwarmRetireArgsSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .transform((value) => value.replace(/^@/u, '').toLowerCase()),
-  reason: z.string().trim().max(500).optional(),
-})
-
-export type SwarmRetireArgs = z.infer<typeof SwarmRetireArgsSchema>
+import type { MemberRemoval } from './control.ts'
 
 export interface SwarmRetireToolOutcome {
   readonly ok: true
@@ -43,12 +32,13 @@ export class MemberRetireCoordinator {
       readonly board: Board
       readonly workspaces: WorkspaceLocation
       readonly adapter: SwarmAgentAdapter
+      readonly confirm: (targets: readonly SwarmMemberRecord[]) => void
       readonly isClosed: () => boolean
       readonly onMemberRemoved: (name: string) => void
       readonly onRetired: () => void
     },
     actor: SwarmMemberRecord,
-    input: SwarmRetireArgs,
+    input: MemberRemoval,
   ): Promise<Omit<SwarmRetireToolOutcome, 'open_board'>> {
     if (!isCoordinatorMember(actor)) {
       throw new Error('only the coordinator can retire swarm members')
@@ -140,6 +130,7 @@ export class MemberRetireCoordinator {
           `member @${target.name} still has pending independent reviews: ${obligations.pendingReviews.join(', ')}`,
         )
       }
+      deps.confirm([latest])
       const retiredAt = new Date().toISOString()
       const retiredSeq = deps.board.head
       deps.board.transitionMember(target.name, {

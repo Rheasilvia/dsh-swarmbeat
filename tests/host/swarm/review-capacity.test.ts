@@ -220,6 +220,7 @@ it('recovers a full roster by one-way handoff, releases demand on acceptance and
   ) => swarm.executeTool(actor, 'swarm_task', { action, task_id, ...props })
   const retire = (name: string) => {
     board.transitionMember(name, { type: 'park', since: board.head, mentionsOnly: true })
+    swarm.acceptUserInput('user-retire', 'confirm retire @' + name)
     return swarm.executeTool('coordinator', 'swarm', { action: 'retire', name })
   }
   await add('alice', 'worker')

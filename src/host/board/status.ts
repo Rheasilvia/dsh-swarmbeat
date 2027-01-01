@@ -27,36 +27,27 @@ export interface SwarmStatusRenderInput {
 }
 
 export interface StatusRenderOptions {
+  readonly stoppedHint?: string | undefined
   readonly swarmId?: string
   readonly head?: number
   readonly channels?: readonly string[]
   readonly channelsEnabled?: boolean
 }
 
-function collectNonMainChannels(
-  members: readonly StatusMemberRow[],
-  explicitChannels?: readonly string[],
-): readonly string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  const source =
-    explicitChannels !== undefined
-      ? explicitChannels
-      : members.flatMap((member) => member.channels ?? [])
-  for (const ch of source) {
-    if (ch.length === 0 || ch === 'main' || ch === '*' || seen.has(ch)) continue
-    seen.add(ch)
-    out.push(ch)
-  }
-  return out
+function formatMemberState(row: StatusMemberRow): string {
+  const hold = row.pauseState ? `, manual ${row.pauseState}` : row.paused ? ', paused' : ''
+  return row.state + hold + (row.phase === 'failed' ? ', last turn failed' : '')
 }
 
 function resolveStatusChannels(
   status: SwarmStatusRenderInput | SwarmStatusSnapshot,
   options: StatusRenderOptions,
 ): readonly string[] {
-  const statusChannels = 'channels' in status ? status.channels : undefined
-  return collectNonMainChannels(status.members, options.channels ?? statusChannels)
+  const channels =
+    options.channels ??
+    ('channels' in status ? status.channels : undefined) ??
+    status.members.flatMap((member) => member.channels ?? [])
+  return [...new Set(channels)].filter((ch) => ch.length > 0 && ch !== 'main' && ch !== '*')
 }
 
 export function formatSwarmStatusMarkdown(
@@ -64,30 +55,24 @@ export function formatSwarmStatusMarkdown(
   options: StatusRenderOptions = {},
 ): string {
   const rows = status.members
-  const waiting = rows.filter((row) => row.state === 'waiting').length
-  const stopped = rows.filter((row) => row.state === 'stopped').length
+  const ready = rows.filter((row) => !row.paused && !row.pauseState)
+  const waiting = ready.filter((row) => row.state === 'waiting').length
+  const stopped = ready.filter((row) => row.state === 'stopped').length
   const swarmId = options.swarmId ?? ('swarmId' in status ? (status.swarmId ?? '') : '')
-  const titleOrId = status.title && status.title.length > 0 ? status.title : swarmId
+  const titleOrId = status.title || swarmId
   const header = `swarm status (${titleOrId})`
-  const stoppedSuffix =
-    stopped > 0 ? `, ${String(stopped)} stopped (a post naming one revives it)` : ''
+  const hint = options.stoppedHint ?? 'wake via post_message to:["@name"]'
+  const stoppedSuffix = stopped > 0 ? `, ${String(stopped)} stopped (${hint})` : ''
   const counts = `${String(rows.length)} agent(s), ${String(waiting)} waiting${stoppedSuffix}`
   const lines = [header, counts]
   for (const row of rows) {
     const lastPost = row.last_post || '—'
-    const stateText =
-      row.pauseState !== undefined
-        ? `${row.state}, manual ${row.pauseState}`
-        : row.paused === true
-          ? `${row.state}, paused`
-          : row.state
-    const phase = row.phase === 'failed' ? ', last turn failed' : ''
     const { thread_id, task_id } = row
     const refs =
       thread_id !== undefined || task_id !== undefined
         ? `, add refs ${JSON.stringify({ thread_id, task_id })}`
         : ''
-    lines.push(`- **@${row.name}** (${stateText}${phase}), last seen ${lastPost}${refs}`)
+    lines.push(`- **@${row.name}** (${formatMemberState(row)}), last seen ${lastPost}${refs}`)
   }
   if (options.channelsEnabled !== false) {
     const channels = ['#main', ...resolveStatusChannels(status, options).map((ch) => `#${ch}`)]
@@ -102,13 +87,9 @@ export function formatMonitorStatusMarkdown(
   options: StatusRenderOptions = {},
 ): string {
   const rows = status.members
-  const head = options.head ?? ('head' in status && status.head !== undefined ? status.head : 0)
-  const tailFromSeq =
-    'tail_from_seq' in status && status.tail_from_seq !== undefined
-      ? Number(status.tail_from_seq)
-      : 0
-  const killedCount =
-    'killedCount' in status && status.killedCount !== undefined ? Number(status.killedCount) : 0
+  const head = options.head ?? status.head ?? 0
+  const tailFromSeq = Number(status.tail_from_seq ?? 0)
+  const killedCount = Number(status.killedCount ?? 0)
   const lines = [`swarm status (board #${String(head)})`, `head: #${String(head)}`]
   if (tailFromSeq > 0) {
     lines.push(`tail_from_seq: #${String(tailFromSeq)}`)
@@ -140,8 +121,8 @@ export function formatMonitorStatusMarkdown(
     const readSeq = Number(row.read) || 0
     const cells = [
       `@${row.name}`,
-      row.phase === 'failed' ? row.state + ', last turn failed' : row.state,
-      row.parked_on || '—',
+      formatMemberState(row),
+      row.pauseState ? 'explicit resume required' : row.parked_on || '—',
       `#${String(readSeq)}`,
       row.last_post || '—',
     ]

@@ -364,6 +364,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     const webglWs = orch.board.member('webgl')!.workspace!.path
     writeFileSync(join(webglWs, 'pending-before-kill.png'), 'bytes', 'utf8')
+    orch.acceptUserInput('user-kill', 'confirm kill @webgl')
     await orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'webgl' })
 
     await sleep(90)

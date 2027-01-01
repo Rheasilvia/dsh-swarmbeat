@@ -1246,6 +1246,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
   it('lets a coordinator end the turn after replacing a killed worker unless a real mention is unread', async () => {
     const { swarm, add } = await startSwarm()
     expect(await add('alpha')).toMatchObject({ ok: true })
+    swarm.acceptUserInput('user-kill', 'confirm kill @alpha')
     expect(
       await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
     ).toMatchObject({ ok: true })
@@ -1308,6 +1309,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     const prefix = source.agent.session.snapshotEvents()
     ctx.on('agent/created', async () => {
       if (swarm.board.member('alpha')?.killed) return
+      swarm.acceptUserInput('user-kill', 'confirm kill @alpha')
       expect(
         await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
       ).toMatchObject({ ok: true })
@@ -1353,6 +1355,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       const latest = source.session.snapshotEvents()
       hooks.failNextSessionFlush = true
       if (action === 'kill') {
+        swarm.acceptUserInput('user-kill', 'confirm kill @alpha')
         expect(
           await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
         ).toMatchObject({ ok: true })
@@ -2028,6 +2031,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(harness.durableLogs.has(alphaId)).toBe(false)
     expect(harness.durableLogs.has(betaId)).toBe(false)
 
+    ctx.agySwarm.getSwarm('root-persisted')!.acceptUserInput('user-kill', 'confirm kill @alpha')
     await coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)
     expect(harness.getSessionsFlushCalls()).toBeGreaterThanOrEqual(1)
     expect(harness.getPersistenceFlushCalls()).toBeGreaterThanOrEqual(1)
@@ -2552,6 +2556,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
     await noPersSwarm.execute({ action: 'add', name: 'gone', brief: 'to be killed' }, noPersExec)
+    ctxNoPers.agySwarm.getSwarm('root-no-pers')!.acceptUserInput('user-kill', 'confirm kill @gone')
     await noPersSwarm.execute({ action: 'kill', name: 'gone' }, noPersExec)
     const noPersOrch = ctxNoPers.agySwarm.getSwarm('root-no-pers')!
     const noPersHeadBefore = noPersOrch.board.head
@@ -4049,6 +4054,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         source: { kind: 'user' },
       }),
     )
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @stopped-src')
     await coordSwarm.execute({ action: 'kill', name: 'stopped-src' }, rootExec)
     const inactiveForkRes = (await coordSwarm.execute(
       {

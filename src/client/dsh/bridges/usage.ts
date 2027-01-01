@@ -174,6 +174,28 @@ export function extractInheritedSeedCutFromEntries(
   return minOwnSeq
 }
 
+const NO_EVENTS: readonly unknown[] = []
+
+export function useSessionEvents<T>(
+  sessions: SessionsHolder,
+  sessionId: string | undefined,
+  select: (entries: readonly unknown[], inherited: number) => T,
+): T {
+  const handle = useSyncExternalStore(sessions.subscribe, sessions.get)
+  const source = sessionId ? handle?.getEventSource?.(sessionId) : null
+  const subscribe = useCallback(
+    (notify: () => void) => source?.subscribe(notify) ?? NOOP_UNSUBSCRIBE,
+    [source],
+  )
+  const getSnapshot = () => {
+    const window = source?.getSnapshot()
+    const entries =
+      isRecord(window) && Array.isArray(window['entries']) ? window['entries'] : NO_EVENTS
+    return select(entries, sessionId ? (handle?.readInheritedEventCount?.(sessionId) ?? 0) : 0)
+  }
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
 function readSessionMinOwnSeqFromService(
   service: Record<string, unknown>,
   sessionId: string,

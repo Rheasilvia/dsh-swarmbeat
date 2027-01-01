@@ -98,6 +98,7 @@ export function wireDshAgentLifecycle(
         pendingRead = undefined
       }
       if (event.type === 'turn/start') {
+        registry.endedTurns.delete(agent.id)
         awaitingInitialTurnStart = false
         quotaHandledTurn = null
         resetText()
@@ -158,6 +159,7 @@ export function wireDshAgentLifecycle(
           return
         }
         runtime.recordLastTurnEnd(memberName, Number(event.seq))
+        registry.endedTurns.set(agent.id, turn)
         const alreadyHandled = quotaHandledTurn === turn
         quotaHandledTurn = null
         if (reason.kind === 'error') {

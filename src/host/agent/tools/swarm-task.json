@@ -4,11 +4,12 @@
   "variants": {
     "coordinator": "create before add (formal review_policy=independent). assign author (omit brief after add). Verifier has no review authority until assign_reviewer. Owners mark done. get before update to avoid stale revisions. update for state, move for thread_id only.",
     "listFilter": "List filter only.",
-    "worker": "Get first. Only owners update. Mark ordinary work done before reporting. For independent review post results then submit with task_id, expected_revision, evidence:[{seq}] or [{artifact_id,revision}]. Send submission_id to reviewer. Republish needs new review.",
+    "worker": "Get first. Only owners update state or progress. A task reference is not ownership. If owner is null, get again before update or submit. Assignment changes revision. Mark ordinary work done before reporting. For independent review post results then submit with task_id, expected_revision, evidence:[{seq}] or [{artifact_id,revision}]. Send submission_id to reviewer or via @coordinator as instructed. Republish needs new review.",
     "verifier": "Read-only review: call get first, inspect final files, then verdict (req: task_id, submission_id, decision, expected_revision, assignment_version, reason) only as assigned reviewer while confinement is verified (never submit; ask owner to submit; send returns to @coordinator).",
     "monitor": "Read-only task inspection (get/list).",
     "narrator": "Read-only task inspection (get/list).",
-    "verifierEvidence": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}])."
+    "verifierEvidence": "Optional verdict proof refs matching submission ([{seq}] or [{artifact_id, revision}]).",
+    "verifierRevision": "Required for verdict. Use task.revision from get immediately before the verdict."
   },
   "parameters": {
     "action": {
@@ -26,7 +27,7 @@
     },
     "owner": {
       "type": "string",
-      "description": "Worker owner or filter."
+      "description": "Worker owner or list filter. A Verifier cannot own a task. Use assign_reviewer with reviewer_id for independent review. If already assigned, request the review via post_message."
     },
     "state": {
       "type": "string",
@@ -68,15 +69,15 @@
     },
     "expected_revision": {
       "type": "integer",
-      "description": "Expected rev."
+      "description": "Current task.revision from get immediately before the change."
     },
     "summary": {
       "type": "string",
-      "description": "Summary."
+      "description": "Submit only. Summarize independent review work here, not in update."
     },
     "evidence": {
       "type": "array",
-      "description": "Submit proof refs: post results first and pass [{seq}], or staged [{artifact_id, revision}] from stage_artifact.",
+      "description": "Submit proof refs, not for update. Post results first and pass [{seq}], or staged [{artifact_id, revision}] from stage_artifact.",
       "items": {
         "type": "object",
         "additionalProperties": true,

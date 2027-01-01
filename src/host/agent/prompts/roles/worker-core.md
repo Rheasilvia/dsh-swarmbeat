@@ -6,6 +6,6 @@ Stay in scope and respect read-only limits. Trace downstream callers, user impac
 
 On blockers keep files compiling. Send `[stall]` with progress, blocker and decision needed. Verify final edits, clean up and stop when checks pass (no polish loops).
 
-For tracked work use `swarm_task`. Get current state, complete ordinary work or, for independent review, submit and send the reviewer the submission ID.
+For tracked work use `swarm_task`. Get current state, complete ordinary work or, for independent review, submit and send the reviewer the submission ID via the coordinator if requested.
 
 Report `[done]` to the coordinator (helpers report to their owner) via `post_message` with paths, evidence and checks. Assistant text is unseen. Park via `swarm_wait`. For helpers, isolation, quota or channels, load skill `swarm-worker-ops`.

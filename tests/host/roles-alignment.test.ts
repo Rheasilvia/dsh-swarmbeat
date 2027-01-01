@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -611,6 +611,47 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     expect(verifiedFake.guards.length).toBeGreaterThanOrEqual(1)
     expect(verifiedFake.guards[0]?.({ tool: 'write' })).toBeTruthy()
     expect(verifiedComposer.lastConfinementOf?.('api-reviewer')).toBe('verified')
+
+    for (const name of ['bash', 'pwsh', 'cua_run_code', 'run_code']) {
+      for (const mode of ['workspace-write', 'danger-full-access']) {
+        const call = { name, arguments: { sandbox_permissions: mode } }
+        expect(verifiedFake.guards[0]?.(call)).toMatch(/read-only.*worker/i)
+        expect(author.guards[0]?.(call)).toBeUndefined()
+        expect(lead.guards[0]?.(call)).toBeUndefined()
+      }
+    }
+
+    const outside = mkdtempSync(join(tmpdir(), 'swarmbeat-sibling-'))
+    tempDirs.push(outside)
+    symlinkSync(outside, join(root, 'linked'), 'junction')
+    for (const invocation of [
+      { name: 'read', arguments: { file_path: join(outside, 'stage.json') } },
+      { name: 'read', arguments: { file_path: 'linked/report.md' } },
+      { name: 'glob', arguments: { path: '..', pattern: '**/*' } },
+      { name: 'glob', arguments: { pattern: '../**/*.md' } },
+      { name: 'grep', arguments: { path: outside, pattern: 'evidence' } },
+      { name: 'grep', arguments: { path: 'linked', pattern: 'evidence' } },
+      { name: 'bash', arguments: { workdir: outside, command: 'ls .dsh/sessions' } },
+      { name: 'pwsh', arguments: { workdir: '..', command: 'Get-ChildItem' } },
+      { name: 'bash', arguments: { workdir: root, command: 'ls -la ..; ls -la ../..' } },
+      { name: 'bash', arguments: { command: "cat '../sibling/README.md'" } },
+      { name: 'bash', arguments: { command: 'printf "%s" "$(cat ../other/README.md)"' } },
+      { name: 'pwsh', arguments: { command: 'Get-Content ..\\sibling\\README.md' } },
+    ]) {
+      expect(verifiedFake.guards[0]?.(invocation)).toMatch(/workspace.*evidence/i)
+      expect(author.guards[0]?.(invocation)).toBeUndefined()
+      expect(lead.guards[0]?.(invocation)).toBeUndefined()
+    }
+    for (const invocation of [
+      { name: 'read', arguments: { file_path: join(root, 'README.md') } },
+      { name: 'read', arguments: { file_path: 'src/index.ts' } },
+      { name: 'glob', arguments: { path: root, pattern: '**/*.md' } },
+      { name: 'grep', arguments: { pattern: '../outside' } },
+      { name: 'bash', arguments: { workdir: root, command: 'git diff' } },
+      { name: 'bash', arguments: { workdir: join(root, 'src'), command: 'cat ../README.md' } },
+      { name: 'bash', arguments: { command: 'git diff main..HEAD' } },
+    ])
+      expect(verifiedFake.guards[0]?.(invocation)).toBeUndefined()
 
     for (const { guards } of [lead, author, verifiedFake]) {
       const guard = guards[0]

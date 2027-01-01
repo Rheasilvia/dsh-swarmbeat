@@ -530,6 +530,66 @@ it.each([
   },
 )
 
+it('binds a released waiting member to its actual turn end and rechecks the job owner before stop', async () => {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const { agentsMap } = makeCreatedHarness(ctx, tmpdir())
+  const member = makeMember({ name: 'writer', dsh_session_id: 'child', status: 'waiting' })
+  const { agent } = makeAgent('child', tmpdir(), 'root')
+  const cancel = vi.spyOn(agent, 'cancel')
+  type Listener = (session: Session, event: unknown) => void
+  const listeners: Listener[] = []
+  Object.assign(agent.ctx, {
+    on: (key: string, listener: Listener) => {
+      if (key === 'session/event') listeners.push(listener)
+      return () => {}
+    },
+  })
+  const emit = (type: 'turn/start' | 'turn/end', turn: number) => {
+    for (const listener of listeners)
+      listener(agent.session, {
+        type,
+        seq: SessionSeq(83),
+        data: { turn, reason: { kind: 'completed' } },
+      })
+  }
+  agentsMap.set(agent.id, agent)
+  const adapter = mountedAdapter(
+    ctx,
+    makeAgent('root', tmpdir()).agent,
+    new Map([[member.name, member]]),
+    false,
+  )
+  await adapter.reattachLiveMembers([member])
+  const pause = { id: 'stop', state: 'stopping', session: agent.id, turn: 6, brief: '' } as const
+  const interrupt = () => adapter.interruptMember(member, pause)
+  agentsMap.delete(agent.id)
+  expect(adapter.memberTurn(member)).toBeNull()
+  expect(await interrupt()).toBe(false)
+  agentsMap.set(agent.id, agent)
+  emit('turn/start', 6)
+  emit('turn/end', 6)
+  agentsMap.delete(agent.id)
+  expect(adapter.memberTurn(member)).toBe(6)
+  expect(adapter.memberTurn({ ...member, status: 'working' })).toBeNull()
+  expect(adapter.memberTurn({ ...member, dsh_session_id: 'another' })).toBeNull()
+  expect(await interrupt()).toBe(false)
+  expect(await adapter.isMemberStopped(member, { ...pause, state: 'unconfirmed' })).toBe(false)
+  let owner = 'child'
+  ctx.provide('jobs', { list: () => [{ owner, status: 'running' }] })
+  expect(await interrupt()).toBe(false)
+  owner = 'other'
+  expect(await adapter.interruptMember(member, { ...pause, session: 'other' })).toBe(false)
+  expect(await adapter.interruptMember(member, { ...pause, turn: 5 })).toBe(false)
+  expect(await interrupt()).toBe(true)
+  agentsMap.set(agent.id, agent)
+  emit('turn/start', 7)
+  agentsMap.delete(agent.id)
+  expect(adapter.memberTurn(member)).toBeNull()
+  expect(await interrupt()).toBe(false)
+  expect(cancel).not.toHaveBeenCalled()
+})
+
 describe('release checks for killed members', () => {
   it('requires a known session, no live agent and stopped jobs before releasing files', async () => {
     const ctx = new Context()

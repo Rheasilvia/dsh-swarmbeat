@@ -1,9 +1,12 @@
-import type { Board } from '@host/board'
+import type { AppendPostInput, Board } from '@host/board'
 import {
   getPublicRoleCapabilities,
   isMemberStarting,
+  isVerifierMember,
   PUBLIC_ROLE_CAPABILITIES,
+  type PostRoute,
   type ResolvedAddIdentity,
+  type SwarmMemberRecord,
   type TaskRecord,
 } from '@shared'
 
@@ -32,19 +35,43 @@ export function reviewAction(
   board: Board,
   task: TaskRecord,
   isRetiring?: (name: string) => boolean,
+  actor?: SwarmMemberRecord,
 ): string | undefined {
-  if (task.review_policy !== 'independent') return undefined
+  if (task.review_policy !== 'independent') {
+    if (!task.owner && actor && getPublicRoleCapabilities(actor).canOwnTask)
+      return 'Unassigned. This revision expires on assignment. Follow your brief. Get again before update and use the new revision only if you own the task. Do not poll.'
+    return undefined
+  }
   const status = board.tasks.reviewStatus(task)
   if (status === 'accepted') return undefined
+  if (
+    actor?.role === 'worker' &&
+    (!task.owner || !task.reviewer_id) &&
+    board.member('coordinator')?.boardToolsUnlocked === false
+  ) {
+    return 'Initial assignment may still be in progress. A reference does not assign work. On standby, park without polling or flagging missing assignments. Otherwise follow the brief and get fresh ownership and revision before changes.'
+  }
   const owner = task.owner && board.member(task.owner)
   if (!owner || owner.killed || owner.retired) {
     return 'Coordinator must assign a live Worker to submit evidence.'
   }
   const issue = reviewerIssue(board, task.reviewer_id, task.owner, isRetiring)
   if (issue) return issue
+  if (actor && isVerifierMember(actor)) {
+    if (actor.name !== task.reviewer_id)
+      return 'Another reviewer is assigned. Do not issue a verdict.'
+    if (status !== 'pending') return 'Wait for a new submission before formal review. Do not poll.'
+    if (actor.confinement !== 'verified')
+      return 'Unverified confinement. Do not accept. Alert @coordinator.'
+    return `Verify submission_id=${task.active_submission_id} in memory. No temporary copies or disk builds. Request missing proof from a Worker. Issue a verdict with current revision and assignment_version.`
+  }
   if (status === 'pending') {
+    if (actor?.name === task.owner)
+      return `Send submission_id=${task.active_submission_id} to @${task.reviewer_id} or via @coordinator as instructed.`
     return `@${task.reviewer_id} must verify evidence and issue a verdict on submission_id=${task.active_submission_id} with current revision and assignment_version.`
   }
+  if (actor?.name === task.owner)
+    return 'Follow your brief. When ready, get the current revision, submit evidence and send submission_id to the reviewer or via @coordinator as instructed.'
   return `@${owner.name} must submit current evidence (for files use artifact_id and revision), then notify @${task.reviewer_id}.`
 }
 
@@ -66,6 +93,51 @@ export function currentRoundTaskIds(board: Board, tasks: readonly TaskRecord[]):
       .map((e) => e.object_id),
   )
   return new Set(tasks.filter((t) => touched.has(t.id)).map((t) => t.id))
+}
+
+function pendingVerifierReviews(board: Board, name: string): readonly TaskRecord[] {
+  const pending = board.tasks
+    .hasOpenObligationsForMember(name)
+    .pendingReviews.map((id) => board.tasks.requireTask(id))
+  const current = currentRoundTaskIds(board, pending)
+  return pending.filter((task) => current.has(task.id))
+}
+
+export function stoppedVerifierHint(board: Board): string | undefined {
+  const stopped = board
+    .liveWorkers()
+    .filter(
+      (member) => member.status === 'stopped' && !member.manual_pause && isVerifierMember(member),
+    )
+  if (!stopped.length) return undefined
+  const pending = stopped.flatMap(({ name }) => {
+    const count = pendingVerifierReviews(board, name).length
+    return count ? [`@${name} (${String(count)})`] : []
+  })
+  return `Board wake. Never repeat past standby requests. Leave stopped verifiers offline unless assigned a pending review this round. Pending now: ${pending.join(', ') || 'none'}.`
+}
+
+export function assertVerifierRevival(
+  board: Board,
+  route: PostRoute,
+  links: Pick<AppendPostInput, 'task_id' | 'thread_id'>,
+): void {
+  for (const target of route.targets) {
+    if (target.suppressed || target.authority !== 'coordinator') continue
+    const member = board.member(target.member)
+    if (member?.status !== 'stopped' || !isVerifierMember(member)) continue
+    const matches = pendingVerifierReviews(board, member.name).filter(
+      (task) => links.task_id == null || task.id === links.task_id,
+    )
+    if (matches.length > 1) {
+      throw new Error(`Multiple pending reviews for @${member.name}. Specify task_id.`)
+    }
+    if (!matches.length || (links.thread_id != null && matches[0]?.thread_id !== links.thread_id)) {
+      throw new Error(
+        `No matching pending review for stopped verifier @${member.name}. Use an active independent submission or leave the verifier offline.`,
+      )
+    }
+  }
 }
 
 function independentTasks(board: Board) {

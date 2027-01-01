@@ -35,7 +35,6 @@ export class Desktop {
   page?: Page
   readonly errors: string[] = []
   readonly routes = new Set<string>()
-  readonly frames: string[] = []
   readonly streamOpens: StreamOpenRecord[] = []
   readonly streamFrames: StreamFrameRecord[] = []
   readonly cdpEventStreams: CdpEventStreamRecord[] = []
@@ -72,12 +71,6 @@ export class Desktop {
         return
       }
       this.streamFrames.push(record)
-      if (record.event === 'snapshot' && record.head !== undefined) {
-        this.frames.push('snapshot #' + record.head)
-      }
-      if (record.event === 'message' && record.seq !== undefined) {
-        this.frames.push('message #' + record.seq)
-      }
     })
     const captureScript = buildStreamCaptureInitScript(STREAM_CAPTURE_BINDING)
     await page.addInitScript(captureScript)

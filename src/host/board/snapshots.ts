@@ -265,15 +265,21 @@ export function writeOverviewViewToDisk(viewFile: string, view: SwarmOverviewVie
   writeJsonAtomic(viewFile, validated)
 }
 
+export interface BoardStatusOptions {
+  readonly channels?: boolean
+  readonly stoppedHint?: string | undefined
+}
+
 export function formatBoardStatus(
   view: BoardReadView,
   status: SwarmStatusSnapshot,
-  channelsEnabled: boolean,
+  options: BoardStatusOptions,
 ): string {
   return formatSwarmStatusMarkdown(status, {
     swarmId: view.swarmId,
     channels: [...view.channelsMap.keys()],
-    channelsEnabled,
+    channelsEnabled: options.channels !== false,
+    stoppedHint: options.stoppedHint,
   })
 }
 

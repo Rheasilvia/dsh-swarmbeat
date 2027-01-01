@@ -10,6 +10,7 @@ import {
   type MemberConfinementState,
   type MemberManualPause,
   type MemberTaskReference,
+  type PostRoute,
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
   type SwarmMemberDuty,
@@ -175,6 +176,8 @@ export interface AppendPostInput {
   readonly directed_brief?: true
   readonly deferBroadcast?: boolean
   readonly closesRound?: boolean
+  readonly skipSelfRead?: boolean
+  readonly validateRoute?: (route: PostRoute) => void
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
 }

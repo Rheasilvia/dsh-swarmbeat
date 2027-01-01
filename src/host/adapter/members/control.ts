@@ -8,8 +8,6 @@ import { findLatestRealTurnEndIndex } from '../fork/validation.ts'
 import type { DshAdapterRuntime } from '../runtime.ts'
 import type { DshSessionRegistry } from '../sessions.ts'
 
-type Resolve = (member: SwarmMemberRecord) => Agent | null
-
 interface Boundary {
   readonly type: 'turn/start' | 'turn/end'
   readonly data: { readonly turn: number }
@@ -51,16 +49,24 @@ export function restoreTurnBoundary(agent: Agent, signal?: AbortSignal): Promise
   })
 }
 
-function jobsStopped(primaryCtx: Context, sessionId: SessionId, fallbackCtx?: Context): boolean {
-  const jobs = lookupOptionalService(primaryCtx, 'jobs', fallbackCtx)
-  if (jobs === undefined || typeof jobs.list !== 'function') return false
-  return jobs
-    .list(sessionId)
-    .every(
-      (job) =>
-        (job.owner !== undefined && job.owner !== sessionId) ||
-        ['completed', 'failed', 'killed'].includes(job.status),
-    )
+function jobsStopped(
+  primaryCtx: Context,
+  sessionId: SessionId,
+  fallbackCtx?: Context,
+): boolean | undefined {
+  try {
+    const jobs = lookupOptionalService(primaryCtx, 'jobs', fallbackCtx)
+    if (typeof jobs?.list !== 'function') return undefined
+    return jobs
+      .list(sessionId)
+      .every(
+        (job) =>
+          (job.owner !== undefined && job.owner !== sessionId) ||
+          ['completed', 'failed', 'killed'].includes(job.status),
+      )
+  } catch {
+    return false
+  }
 }
 
 export function confirmReleasedSession(ctx: Context, session: string | null): boolean {
@@ -68,14 +74,21 @@ export function confirmReleasedSession(ctx: Context, session: string | null): bo
   try {
     const agents = lookupOptionalService(ctx, 'agents')
     if (!agents || agents.get(session as SessionId) !== undefined) return false
-    return jobsStopped(ctx, session as SessionId)
+    return jobsStopped(ctx, session as SessionId) === true
   } catch {
     return false
   }
 }
 
-export function currentMemberTurn(agent: Agent | null): number | null {
-  if (!agent) return null
+export function currentMemberTurn(
+  ctx: Context,
+  registry: DshSessionRegistry,
+  member: SwarmMemberRecord,
+): number | null {
+  const session = registry.sessionIdOf(member.name)
+  if (!session || session !== (member.dsh_session_id ?? member.conversation_id)) return null
+  const agent = registry.resolveAgentByName(ctx, member.name)
+  if (!agent) return member.status === 'waiting' ? (registry.endedTurns.get(session) ?? null) : null
   const event = boundaries.get(agent)
   if (agent.status === 'running') return event?.type === 'turn/start' ? event.data.turn : null
   return agent.status === 'idle' && event?.type === 'turn/end' ? event.data.turn : null
@@ -88,19 +101,12 @@ export async function confirmMemberStopped(
   sessionId?: string | null,
 ): Promise<boolean> {
   if (!agent) {
-    if (pause !== undefined) {
-      if (pause.state === 'paused') return true
-      if (pause.state !== 'unconfirmed') return false
-    }
-    const targetId = pause !== undefined ? pause.session : sessionId
-    if (!targetId) return true
-    const jobs = lookupOptionalService(ctx, 'jobs')
-    if (jobs === undefined || typeof jobs.list !== 'function') return true
-    try {
-      return jobsStopped(ctx, targetId as SessionId)
-    } catch {
-      return false
-    }
+    if (pause)
+      return (
+        pause.state === 'paused' ||
+        (pause.state === 'unconfirmed' && confirmReleasedSession(ctx, pause.session))
+      )
+    return !sessionId || jobsStopped(ctx, sessionId as SessionId) !== false
   }
   if (!boundaries.has(agent)) await restoreTurnBoundary(agent)
   if (agent.status !== 'idle' || (pause !== undefined && agent.id !== pause.session)) return false
@@ -110,23 +116,25 @@ export async function confirmMemberStopped(
   } else if (event !== undefined && event.type !== 'turn/end') {
     return false
   }
-  try {
-    return jobsStopped(agent.ctx, agent.id, ctx)
-  } catch {
-    return false
-  }
+  return jobsStopped(agent.ctx, agent.id, ctx) === true
 }
 
 export async function interruptMemberTurn(
   ctx: Context,
-  resolve: Resolve,
+  registry: DshSessionRegistry,
   member: SwarmMemberRecord,
   pause: MemberManualPause,
   timeoutMs = 5000,
 ): Promise<boolean> {
-  const agent = resolve(member)
+  const resolve = () => registry.resolveAgentByName(ctx, member.name)
+  const agent = resolve()
   if (agent !== null && !boundaries.has(agent)) await restoreTurnBoundary(agent)
-  if (!agent || agent.id !== pause.session || currentMemberTurn(agent) !== pause.turn) return false
+  const matches = () =>
+    currentMemberTurn(ctx, registry, member) === pause.turn &&
+    registry.sessionIdOf(member.name) === pause.session
+  if (!matches()) return false
+  if (!agent) return confirmReleasedSession(ctx, pause.session)
+  if (resolve() !== agent || agent.id !== pause.session) return false
   if (agent.status === 'running') agent.cancel({ kind: 'user' })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -136,7 +144,11 @@ export async function interruptMemberTurn(
         timer = setTimeout(() => done(false), timeoutMs)
       }),
     ])
-    return settled && resolve(member) === agent && (await confirmMemberStopped(ctx, agent, pause))
+    if (!settled || !matches()) return false
+    const live = resolve()
+    return live
+      ? live === agent && confirmMemberStopped(ctx, agent, pause)
+      : confirmReleasedSession(ctx, pause.session)
   } finally {
     clearTimeout(timer)
   }
@@ -169,6 +181,15 @@ export async function stopDshMemberSession(deps: {
   }
   recordBoundary()
   if (liveAgent !== undefined) await flushLiveSession(deps.ctx, liveAgent)
+  const pause = deps.member.manual_pause
+  if (
+    pause?.state === 'stopping' &&
+    (sessionId !== pause.session ||
+      currentMemberTurn(deps.ctx, deps.registry, deps.member) !== pause.turn ||
+      deps.registry.resolveAgentByName(deps.ctx, deps.member.name) !== (liveAgent ?? null) ||
+      (liveAgent ? liveAgent.status !== 'idle' : !confirmReleasedSession(deps.ctx, pause.session)))
+  )
+    throw new Error('The member changed before release.')
   await deps.registry.unbindAndStopMember(deps.ctx, deps.member.name, async (agent) => {
     await agent.whenIdle()
     if (recordBoundary()) await flushLiveSession(deps.ctx, agent)

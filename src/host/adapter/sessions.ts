@@ -65,6 +65,7 @@ function invokeCleanupSafe(cleanup: () => Promise<void> | void): Promise<void> {
 }
 
 export class DshSessionRegistry {
+  readonly endedTurns = new Map<SessionId, number>()
   readonly #byMember = new Map<string, SessionId>()
   readonly #bySession = new Map<SessionId, string>()
   readonly #alloc = new Set<string>()
@@ -207,6 +208,7 @@ export class DshSessionRegistry {
     }
     const sessionId = this.#byMember.get(lower)
     if (sessionId !== undefined) {
+      this.endedTurns.delete(sessionId)
       this.#bySession.delete(sessionId)
       this.#byMember.delete(lower)
     }
@@ -266,6 +268,7 @@ export class DshSessionRegistry {
     const cleanups = [...this.#cleanups.values()]
     drainDisposers(this.#disposers)
     for (const col of [
+      this.endedTurns,
       this.#mDisposers,
       this.#cleanups,
       this.#pending,

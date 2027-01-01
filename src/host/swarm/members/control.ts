@@ -1,36 +1,59 @@
 import { z } from 'zod'
-import { isCoordinatorMember, type MemberManualPause, type SwarmMemberRecord } from '@shared'
+import {
+  isAuxiliaryMember,
+  isCoordinatorMember,
+  type MemberManualPause,
+  type SwarmMemberRecord,
+} from '@shared'
 import type { Board } from '@host/board'
 import type { WakeEngine } from '@host/wake'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import { collectPendingMentions } from '../mentions.ts'
 
-const fields = {
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .transform((name) => name.replace(/^@/u, '').toLowerCase()),
-  brief: z.string().trim().min(1).max(8192).optional(),
-}
+const name = z
+  .string()
+  .trim()
+  .regex(/^@?[^@\s]+$/u)
+  .transform((value) => value.replace(/^@/u, '').toLowerCase())
+const instruction = z.string().trim().min(1)
+const brief = instruction.max(8192).optional()
 
 export const MemberControlSchema = z.discriminatedUnion('action', [
-  z.object({ ...fields, action: z.literal('interrupt'), instruction: z.string().trim().min(1) }),
-  z.object({ ...fields, action: z.literal('resume') }),
+  z.strictObject({ action: z.literal('stop'), name, instruction }),
+  z.strictObject({ action: z.literal('interrupt'), name, instruction, brief }),
+  z.strictObject({ action: z.literal('resume'), name, brief }),
 ])
 
-export interface MemberControlResult {
-  readonly ok: true
-  readonly name: string
-  readonly state: MemberManualPause['state'] | 'resumed'
-  readonly note: string
-}
+export const MemberRemovalSchema = z.strictObject({
+  action: z.enum(['kill', 'retire']),
+  name,
+  reason: z.string().trim().max(500).optional(),
+})
+
+export type MemberRemoval = z.infer<typeof MemberRemovalSchema>
+
+export type MemberControlResult =
+  | {
+      readonly ok: true
+      readonly name: string
+      readonly state: 'paused' | 'resumed' | 'stopped'
+      readonly note: string
+    }
+  | {
+      readonly ok: false
+      readonly name: string
+      readonly state: 'stopping' | 'unconfirmed'
+      readonly code: 'stop_unconfirmed'
+      readonly reason: string
+    }
 
 interface Request {
   readonly id: string
   readonly text: string
-  readonly targets: Map<string, { session: string; turn: number }>
+  readonly targets: Map<SwarmMemberRecord, { session: string | null; turn: number | null }>
 }
+
+const sessionOf = (member: SwarmMemberRecord) => member.dsh_session_id ?? member.conversation_id
 
 export class MemberControl {
   #request: Request | null = null
@@ -51,12 +74,43 @@ export class MemberControl {
   acceptUserMessage(id: string, text: string): void {
     const targets: Request['targets'] = new Map()
     for (const worker of this.board.workers()) {
-      const session = worker.dsh_session_id ?? worker.conversation_id
-      if (!session || worker.manual_pause || worker.finished) continue
-      const turn = this.adapter.memberTurn?.(worker)
-      if (typeof turn === 'number') targets.set(worker.name, { session, turn })
+      targets.set(worker, {
+        session: sessionOf(worker),
+        turn: this.adapter.memberTurn?.(worker) ?? null,
+      })
     }
     this.#request = { id, text: text.trim(), targets }
+  }
+
+  #currentTarget(request: Request, member: SwarmMemberRecord) {
+    const target = request.targets.get(member)
+    if (
+      target &&
+      target.session === sessionOf(member) &&
+      target.turn === (this.adapter.memberTurn?.(member) ?? null)
+    )
+      return target
+    return undefined
+  }
+
+  removalGuard(action: 'kill' | 'retire') {
+    const request = this.#request
+    return (targets: readonly SwarmMemberRecord[]) => {
+      const names = targets.map((m) => '@' + m.name).join(' ')
+      const order = `confirm ${action} ${names}`
+      const zh = (action === 'kill' ? '确认永久终止 ' : '确认永久退场 ') + names
+      if (
+        !request ||
+        request !== this.#request ||
+        this.closed() ||
+        ![order, zh].includes(request.text.toLowerCase()) ||
+        targets.some((m) => this.#busy.has(m.name) || !this.#currentTarget(request, m))
+      )
+        throw new Error(
+          `Permanent ${action} reserves names. User must send "${order}" or "${zh}" alone. Use stop for offline or interrupt to pause.`,
+        )
+      this.clear()
+    }
   }
 
   async execute(
@@ -64,7 +118,7 @@ export class MemberControl {
     input: z.infer<typeof MemberControlSchema>,
   ): Promise<MemberControlResult> {
     if (!isCoordinatorMember(actor))
-      throw new Error('Only the coordinator can interrupt or resume members.')
+      throw new Error('Only the coordinator can stop, interrupt or resume members.')
     const member = this.board.member(input.name)
     if (
       this.closed() ||
@@ -84,33 +138,62 @@ export class MemberControl {
       const request = this.#request
       if (!request || request.text !== input.instruction)
         throw new Error(
-          'Interrupt requires the exact latest user instruction from this coordinator turn.',
+          'Stop or interrupt requires the exact latest user instruction from this coordinator turn.',
         )
+      const offline = input.action === 'stop'
+      if (offline) {
+        if (
+          isAuxiliaryMember(member) ||
+          !request.text
+            .toLowerCase()
+            .split(/[^a-z0-9_-]+/u)
+            .includes(name)
+        )
+          throw new Error('Stop requires a worker or verifier named in the user instruction.')
+        if (member.manual_pause || member.paused)
+          throw new Error(
+            'Resolve the existing pause first. Manual pause requires explicit resume.',
+          )
+        if (member.status === 'stopped') return this.#stopped(name)
+      }
       if (member.manual_pause) return this.#report(member.manual_pause, name)
-      const target = request.targets.get(name)
-      if (
-        !target ||
-        target.session !== (member.dsh_session_id ?? member.conversation_id) ||
-        this.adapter.memberTurn?.(member) !== target.turn
-      )
+      const target = this.#currentTarget(request, member)
+      if (!target?.session || target.turn === null)
         throw new Error('The original member task is no longer active. Do not cancel a later task.')
       if (!this.adapter.interruptMember)
         throw new Error('This host cannot interrupt a member safely.')
-      request.targets.delete(name)
+      request.targets.delete(member)
       const pause: MemberManualPause = {
-        ...target,
+        session: target.session,
+        turn: target.turn,
         id: request.id,
         state: 'stopping',
-        brief: input.brief ?? '',
+        brief: offline ? '' : (input.brief ?? ''),
       }
       this.#hold(member, pause)
       let confirmed = false
       try {
         confirmed = await this.adapter.interruptMember(member, pause)
+        if (confirmed && offline) {
+          this.#requireCurrent(member, pause)
+          confirmed = this.#request === request && this.adapter.memberTurn?.(member) === pause.turn
+          if (confirmed) {
+            await this.adapter.stopMember(member)
+            confirmed = (await this.adapter.isMemberStopped?.(member)) === true
+          }
+        }
       } catch {
         confirmed = false
       }
       this.#requireCurrent(member, pause)
+      if (confirmed && offline) {
+        this.board.transitionMember(name, {
+          type: 'stop',
+          waitSince: this.board.head,
+          clearManualPause: true,
+        })
+        return this.#stopped(name)
+      }
       const result: MemberManualPause = { ...pause, state: confirmed ? 'paused' : 'unconfirmed' }
       this.#hold(member, result)
       if (confirmed && result.brief && this.#request === request)
@@ -121,15 +204,24 @@ export class MemberControl {
     }
   }
 
-  #report(pause: MemberManualPause, name: string): MemberControlResult {
+  #stopped(name: string): MemberControlResult {
     return {
       ok: true,
       name,
-      state: pause.state,
-      note:
-        pause.state === 'paused'
-          ? 'Stop confirmed. Only explicit resume will restart this member.'
-          : 'Stop requested but the turn or background work is not confirmed stopped. Do not start another writer. Check again with explicit resume.',
+      state: 'stopped',
+      note: `Offline. Wake this session via post_message to:["@${name}"].`,
+    }
+  }
+
+  #report(pause: MemberManualPause, name: string): MemberControlResult {
+    const { state } = pause
+    if (state === 'paused') return { ok: true, name, state, note: 'Paused. Use resume to restart.' }
+    return {
+      ok: false,
+      name,
+      state,
+      code: 'stop_unconfirmed',
+      reason: 'Do not start another writer. Explicit resume rechecks safety.',
     }
   }
 
@@ -145,7 +237,7 @@ export class MemberControl {
       member.finished ||
       this.board.member(member.name) !== member ||
       member.manual_pause !== pause ||
-      pause.session !== (member.dsh_session_id ?? member.conversation_id)
+      pause.session !== sessionOf(member)
     )
       throw new Error('The member or task changed while stopping.')
   }

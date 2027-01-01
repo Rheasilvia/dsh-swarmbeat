@@ -28,6 +28,8 @@ import {
   view,
 } from './scenario.ts'
 import { verifyBlankSettings, verifySettingsRuntime } from './settings.ts'
+import { verifyTell } from './tell.ts'
+import { verifyMemberControl } from './member-control.ts'
 
 const [cliArg, tarArg, outArg, revision, hostRevision] = process.argv.slice(2)
 assert(
@@ -203,6 +205,8 @@ async function run() {
     output,
     settingsEvidence,
   )
+  report['tell'] = await verifyTell(tab, provider, record)
+  report['memberControl'] = await verifyMemberControl(tab, provider, record)
   report['storageBackend'] = detectDshStorageBackend(dshHome)
   await tab.goto('about:blank')
   await stopHost()

@@ -55,6 +55,19 @@ function setup(history?: Record<string, unknown>, channels = true) {
   return { workspaceRoot, dir, swarm, board, add, send }
 }
 
+it('keeps the DSH lead label distinct from a real board member named lead', async () => {
+  const { board, add, send } = setup()
+  add('author', 'lead')
+  await expect(send('author', { to: ['lead'], text: 'Ready' })).rejects.toThrow(/@coordinator/i)
+  expect(board.head).toBe(0)
+  for (const name of ['lead', 'coordinator']) {
+    const posted = await send('author', { to: [`@${name}`], text: 'Ready' })
+    expect(board.deliveryDetail(posted.seq).recipients.map((entry) => entry.recipient)).toEqual([
+      name,
+    ])
+  }
+})
+
 it('delivers a report only to its exact recipient despite a list of stopped members in the text', async () => {
   const { board, add, send } = setup()
   const stopped = ['dev', 'dev-2', 'ops', 'qa', 'watch']
