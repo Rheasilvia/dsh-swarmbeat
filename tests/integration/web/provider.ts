@@ -16,6 +16,8 @@ const requestSchema = z.object({
       role: z.string(),
       content: z.array(
         z.object({
+          type: z.string().optional(),
+          tool: z.object({ name: z.string() }).optional(),
           text: z.string().optional(),
           is_error: z.boolean().optional(),
           content: z.array(z.object({ text: z.string() })).optional(),
@@ -23,7 +25,7 @@ const requestSchema = z.object({
       ),
     }),
   ),
-  tools: z.array(z.object({ name: z.string() })).default([]),
+  tools: z.array(z.looseObject({ name: z.string() })).default([]),
 })
 
 type Actor = 'coordinator' | keyof typeof prompts | (string & {})
@@ -67,6 +69,7 @@ function respond(response: ServerResponse, name: string, input?: Input) {
 function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap<string, string>) {
   const { model, thinking, output_config, messages, tools: definitions } = requestSchema.parse(data)
   const tools = definitions.map((t) => t.name)
+  const swarm = definitions.find((tool) => tool.name === 'swarm')
   const messagesFromUser = messages.filter((m) => m.role === 'user')
   const text = messagesFromUser.flatMap((m) => m.content.flatMap((c) => (c.text ? [c.text] : [])))
   const last = messagesFromUser.at(-1)?.content ?? []
@@ -104,6 +107,26 @@ function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap
     fresh: last.flatMap((block) => (block.text ? [block.text] : [])),
     text,
     tools,
+    definition: (name: string) => {
+      const definition = definitions.find((tool) => tool.name === name)
+      assert(definition, actor + ' missing ' + name)
+      let active = definition['defer_loading'] !== true
+      for (const message of messages) {
+        if (message.role !== 'system') continue
+        for (const part of message.content) {
+          if (part.tool?.name !== name) continue
+          if (part.type === 'tool_addition') active = true
+          if (part.type === 'tool_removal') active = false
+        }
+      }
+      assert(active, actor + ' cannot use ' + name + ' in this request')
+      return definition
+    },
+    sizes: {
+      swarmChars: swarm ? JSON.stringify(swarm).length : 0,
+      toolsChars: JSON.stringify(definitions).length,
+      requestBytes: Buffer.byteLength(JSON.stringify(data)),
+    },
     result,
     say: (message: string) => respond(response, message),
     interruptMeter: () => {

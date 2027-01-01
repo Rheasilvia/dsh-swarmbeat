@@ -610,6 +610,7 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     const betaRoot = board.member('beta')!.workspace!.path
     expect(betaRoot).not.toBe(alphaRoot)
     expect(existsSync(join(betaRoot, 'README.md'))).toBe(true)
+    ctx.agySwarm.getSwarm('e2e-root')!.acceptUserInput('user-kill', 'confirm kill @alpha')
     const killed = await rootAgent.tools
       .get('swarm')!
       .execute({ action: 'kill', name: 'alpha' }, rootExec)
@@ -619,6 +620,7 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     expect(harness.agents.has(alphaId)).toBe(false)
     expect(killed).toHaveProperty('retained.0.reason', expect.stringMatching(/referenced by @beta/))
     expect(existsSync(alphaSharedFile)).toBe(true)
+    ctx.agySwarm.getSwarm('e2e-root')!.acceptUserInput('user-kill', 'confirm kill @beta')
     await rootAgent.tools.get('swarm')!.execute({ action: 'kill', name: 'beta' }, rootExec)
     expect(existsSync(betaRoot)).toBe(false)
 

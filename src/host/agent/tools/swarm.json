@@ -1,107 +1,113 @@
 {
   "name": "swarm",
-  "description": "Manage SwarmBeat session",
+  "description": "Manage SwarmBeat. Waiting is online standby. Use stop to take a worker or verifier offline and keep its session. Wake a stopped member by direct post_message to:[\"@name\"]. After restart, a board wake requires a pending assigned review to revive a stopped verifier. Standby reports alone need no wake. Past standby requests do not carry over. For an explicit user request in the current direct user turn to wake an existing member for standby, send post_message directly. Do not create or change tasks or assign a reviewer just for standby. Use interrupt for a manual pause until resume. Resume only a manual pause. Never use resume for a stopped member or to retry a rejected delivery.",
   "variants": {
-    "memberActionDescription": "Swarm action to perform."
+    "member": "Inspect swarm status and available models.",
+    "memberAction": "Use status for members, models for the catalog and model to switch your own model.",
+    "memberModel": "Full model ID from models. Required for model.",
+    "worker": "Inspect swarm status, switch models and manage your own worker helpers.",
+    "workerAction": "Add workers only. Reuse waiting helpers. Never poll or kill to pause. Integrate edits first. Permanent kill of your own helper requires user confirmation. The user must send 'confirm kill @name' alone.",
+    "workerName": "Required for add/kill. Use a fresh name matching [a-z0-9][a-z0-9_-]{0,23} for add. Avoid reserved names and role aliases. Only manage your own helpers.",
+    "workerBrief": "Required for add. Only the new worker receives it. Workers cannot see user messages. Include scope, interfaces and checks verbatim."
   },
   "parameters": {
     "action": {
       "type": "string",
       "required": true,
-      "description": "Track tasks before add. On reopen check status and reuse owners. Never poll or kill to pause (use interrupt/resume)."
+      "description": "Track tasks before add. On reopen check status and reuse owners. Never poll or kill to pause. Integrate edits first. Permanent kill (force) and retire (idle, clean, no open work or reviews) reserve the name. The user must send 'confirm <action> @name' alone. For a group kill list each exact @name."
     },
     "name": {
       "type": "string",
-      "description": "Member name (required for add/kill/interrupt/resume/retire)."
+      "description": "Required for add/stop/interrupt/resume/kill/retire. For add use a fresh name matching [a-z0-9][a-z0-9_-]{0,23}. Avoid all, coordinator and coordinator-*. Stop, interrupt, resume and retire target one exact member."
     },
     "instruction": {
       "type": "string",
-      "description": "Interrupt only: verbatim latest user stop order (never board text); add brief only for stop-and-redo. Resume via action:resume."
+      "description": "Required only for stop/interrupt, even when waiting. Copy only the full latest user message in this turn verbatim, including all requested actions. Never include prior messages, worker context or board text. For stop the user must name the target and you must pass no brief."
     },
     "role": {
       "type": "string",
       "enum": ["worker", "verifier", "monitor", "narrator"],
-      "description": "Duty for add (Worker writes files; Verifier is read-only—never loosen sandbox or share browser, have a Worker run write-needing checks)."
+      "description": "Duty for add. Defaults to worker unless the name is a reserved role alias. Worker writes files and runs checks that need writes. Verifier is read-only. Never loosen the sandbox or share a browser."
     },
     "brief": {
       "type": "string",
-      "description": "Required for add. Workers cannot see user messages. Include scope, interfaces and checks verbatim. Only the new worker receives it."
+      "description": "Required for add. Only the new worker receives the assignment. Workers cannot see user messages. Include scope, interfaces and checks verbatim. With interrupt, supply a brief only to restart immediately with replacement work. With resume, omit it to continue or supply replacement work."
     },
     "n": {
       "type": "integer",
-      "description": "Copies (>1)."
+      "description": "Positive count for add. Even 1 creates name-1. Omit n and tasks for a single unsuffixed name."
     },
     "tasks": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "One slice per worker."
+      "description": "For add, one nonempty slice per numbered worker. The count must match n if supplied."
     },
     "fork": {
       "type": "string",
-      "description": "Source name (coordinator or member, even killed). Use a new name. Excludes open turn."
+      "description": "Source name for add, including readable killed members. Keep the same role, except a worker may fork the coordinator. Use a new name. History excludes the open turn."
     },
     "workspace": {
       "type": "string",
       "enum": ["inherit", "share", "branch"],
-      "description": "branch requires Git. Preserve isolation."
+      "description": "For add, inherit the existing directory, share selected copies or use a branch worktree. Branch requires Git. Preserve isolation."
     },
     "paths": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required for fresh share. Relative inputs or [\".\"] for the eligible tree."
+      "description": "Required only for a fresh share, including the default share mode. Use relative inputs or [\".\"] for the eligible tree."
     },
     "channels": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Worker channels."
+      "description": "Existing active channels for add. The first is the home channel."
     },
     "task_id": {
       "type": "string",
-      "description": "Add task ID ref."
+      "description": "For add. Initial task ID reference only. Does not assign ownership."
     },
     "thread_id": {
       "type": "string",
-      "description": "Add thread ID ref."
+      "description": "For add. Initial thread ID reference."
     },
     "model": {
       "type": "string",
-      "description": "Full model id."
+      "description": "Full ID from models, for action model only. Omit name for self and supply model. For a waiting target, omit model and provider to inherit your model. Never pass either on add."
     },
     "provider": {
       "type": "string",
-      "description": "Model provider id."
+      "description": "Provider ID for action model. Requires model."
     },
     "title": {
-      "type": "string"
+      "type": "string",
+      "description": "Required for title. Swarm display name, truncated to 120 characters."
     },
     "op": {
       "type": "string",
-      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"]
+      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"],
+      "description": "Required for channel. Only the creator or coordinator can archive."
     },
     "channel": {
-      "type": "string"
+      "type": "string",
+      "description": "Channel name required for every op except list. For subscribe/unsubscribe, name defaults to self."
     },
     "topic": {
-      "type": "string"
+      "type": "string",
+      "description": "Optional for channel create only. One line without @, at most 1024 bytes."
     },
     "mode": {
       "type": "string",
       "enum": ["off", "passive", "active"],
-      "description": "Stall monitor mode."
+      "description": "Required for monitor. Passive detects stalls without a member. Active needs a monitor member."
     },
     "threshold_ms": {
       "type": "integer",
-      "description": "Passive stall threshold (ms)."
-    },
-    "reason": {
-      "type": "string",
-      "description": "Retire/kill reason (integrate isolated edits before kill; never kill to pause)."
+      "description": "Optional passive stall threshold in milliseconds, integer 1 to 86400000."
     }
   }
 }

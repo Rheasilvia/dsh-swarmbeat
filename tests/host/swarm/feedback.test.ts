@@ -181,6 +181,44 @@ it('parks at turn end for passive updates and admits an explicit subscription on
   expect(deliver).toHaveBeenCalledTimes(1)
 })
 
+it.each([undefined, true, false])(
+  'wakes a standby Verifier for other recipients only under an all-posts subscription (%s)',
+  async (mentionsOnly) => {
+    const { board, swarm, adapter } = setup()
+    board.addMember({
+      name: 'reviewer',
+      role: 'worker',
+      duty: 'verifier',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      conversation_id: 'reviewer',
+      boardToolsUnlocked: true,
+    })
+    swarm.onTurnStart('reviewer')
+    const delivered = vi.spyOn(adapter, 'deliverTurn').mockImplementation(async () => {})
+    const notices = () => delivered.mock.calls.filter(([member]) => member.name === 'reviewer')
+    expect(
+      await swarm.executeTool('reviewer', 'swarm_wait', {
+        since: 0,
+        ...(mentionsOnly !== undefined ? { mentions_only: mentionsOnly } : {}),
+      }),
+    ).toMatchObject({ parked: true, mentionsOnly: mentionsOnly !== false })
+    await swarm.settleAfterTurn('reviewer')
+    await board.append({ agent: 'arm', to: ['@coordinator'], text: 'Standing by' })
+    if (mentionsOnly === false) {
+      await vi.waitFor(() => expect(notices()).toHaveLength(1))
+      expect(notices()[0]?.[1]).toMatchObject({ reason: 'anything', triggerSeq: 1 })
+      return
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(notices()).toHaveLength(0)
+    await board.append({ agent: 'coordinator', to: ['@reviewer'], text: 'Review the update' })
+    await vi.waitFor(() => expect(notices()).toHaveLength(1))
+    expect(notices()[0]?.[1]).toMatchObject({ reason: 'mention', triggerSeq: 2 })
+  },
+)
+
 it.each(['wait', 'backlog', 'legacy'] as const)(
   'limits Monitor wakeups to addressed posts with an all-activity %s',
   async (source) => {
@@ -462,6 +500,9 @@ it('surfaces manual pause states in swarm status and clears them when coordinato
   })
   const pausedStatus = await control({ action: 'status' })
   expect('text' in pausedStatus && pausedStatus.text).toContain('@head** (waiting, manual paused)')
+  const readStatus = await swarm.executeTool('coordinator', 'read_board', { status: true })
+  expect('text' in readStatus && readStatus.text).toContain('| @head | waiting, manual paused |')
+  expect('text' in readStatus && readStatus.text).toContain('explicit resume required')
   await swarm.executeTool('coordinator', 'post_message', { to: [], text: '[done] wrapped up' })
   expect(board.member('head')?.manual_pause ?? null).toBeNull()
   expect(board.member('head')?.paused).toBe(false)

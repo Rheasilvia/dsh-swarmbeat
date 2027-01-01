@@ -420,6 +420,7 @@ describe('host stage & runtime hardening', () => {
     board.updateMemberMetadata('builder', { workspaces: [a] })
     writeFileSync(join(ws, 'output.html'), 'old-project-file')
     const staged = await publish(join(a.path, 'output.html'))
+    swarm.acceptUserInput('user-kill', 'confirm kill @builder')
     await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'builder' })
     const response = await content(staged.artifactId!)
     expect.soft(await response.text()).not.toBe('old-project-file')

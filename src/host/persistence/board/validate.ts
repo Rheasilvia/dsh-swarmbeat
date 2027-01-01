@@ -46,20 +46,16 @@ const TASK_EVENT_TYPES = new Set(
   ),
 )
 
+export function selectTaskEvents(events: readonly BoardEventRecord[]) {
+  return events.filter((event) => TASK_EVENT_TYPES.has(event.type))
+}
+
 export const PersistedTaskWithPendingSchema = TaskBoardSnapshotSchema.extend({
-  pending_event: z
-    .object({
-      event_seq: z.number().int().positive(),
-      board_seq: z.number().int().min(0),
-      cut_phase: z.literal('between_posts'),
-      time: z.string(),
-      actor: z.string().min(1),
-      type: z.string().min(1),
-      object_id: z.string().optional(),
-      data: z.record(z.string(), z.unknown()),
-      prev_task: TaskRecordSchema.optional(),
-    })
-    .optional(),
+  pending_event: BoardEventRecordSchema.extend({
+    cut_phase: z.literal('between_posts'),
+    time: z.string(),
+    prev_task: TaskRecordSchema.optional(),
+  }).optional(),
 })
 
 export const StageManifestTargetSchema = z.object({
@@ -167,7 +163,7 @@ function validateTasksSnapshot(
   postSeqs: ReadonlySet<number>,
   hasBoardPosts: boolean,
 ): TaskBoardSnapshot | null {
-  const taskEvents = events.filter((ev) => TASK_EVENT_TYPES.has(ev.type))
+  const taskEvents = selectTaskEvents(events)
   const latestTaskSeq = taskEvents[taskEvents.length - 1]?.event_seq ?? 0
   if (tasksPath === null || !existsSync(tasksPath)) {
     if (latestTaskSeq > 0) failVal('tasks', 'Target tasks.json is missing committed task events.')

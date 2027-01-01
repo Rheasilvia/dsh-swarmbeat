@@ -130,14 +130,15 @@ export const SWARM_ACTION_NAMES = [
   'models',
   'add',
   'model',
-  'kill',
-  'title',
+  'stop',
   'interrupt',
   'resume',
+  'kill',
+  'retire',
+  'title',
   'channel',
   'task',
   'monitor',
-  'retire',
 ] as const
 export const SWARM_CHANNEL_OPS = ['create', 'archive', 'subscribe', 'unsubscribe', 'list'] as const
 export const SWARM_ADD_ERROR_CODES = [

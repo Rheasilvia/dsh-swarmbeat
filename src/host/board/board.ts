@@ -309,8 +309,8 @@ export class Board {
   status() {
     return snapshots.buildStatusSnapshot(this.#readView())
   }
-  statusMarkdown(status = this.status(), options: { readonly channels?: boolean } = {}) {
-    return snapshots.formatBoardStatus(this.#readView(), status, options.channels !== false)
+  statusMarkdown(status = this.status(), options: snapshots.BoardStatusOptions = {}) {
+    return snapshots.formatBoardStatus(this.#readView(), status, options)
   }
   formatMonitorStatus(status = this.status(), options: { readonly channels?: boolean } = {}) {
     return snapshots.formatBoardMonitorStatus(this.#readView(), status, options.channels !== false)

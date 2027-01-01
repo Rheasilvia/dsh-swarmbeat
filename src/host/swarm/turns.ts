@@ -19,6 +19,7 @@ import {
   type DeferredParkSnapshot,
 } from './commands/guards.ts'
 import { stepMentions, type WorkingMentions } from './mentions.ts'
+import { stoppedVerifierHint } from './tasks/review.ts'
 import type { SwarmWaitResult } from './commands/outcomes.ts'
 
 export interface TurnStartOptions {
@@ -48,7 +49,7 @@ export interface PreStepOutcome {
 
 interface MemberTurnState {
   uInit: boolean
-  bWake: boolean
+  hasBoardWake: boolean
   visText: boolean
   selfSw: boolean
   dPark: boolean
@@ -59,10 +60,10 @@ interface MemberTurnState {
 }
 
 function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
-  const bWake = options.boardWake === true
+  const hasBoardWake = options.boardWake === true
   return {
-    uInit: !bWake && options.userInitiated === true,
-    bWake,
+    uInit: !hasBoardWake && options.userInitiated === true,
+    hasBoardWake,
     visText: false,
     selfSw: false,
     dPark: false,
@@ -77,12 +78,8 @@ function inputMessagesOf(messages: readonly PreStepMessage[]): readonly PreStepM
   return messages.filter((msg) => msg.source.form !== 'snapshot')
 }
 
-export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): boolean {
-  const inputMessages = inputMessagesOf(messages)
-  if (inputMessages.length === 0) return false
-  const hasBoardWake = inputMessages.some((msg) => msg.source.kind === 'agy-swarm/board-wake')
-  const hasNonBoardWake = inputMessages.some((msg) => msg.source.kind !== 'agy-swarm/board-wake')
-  return hasBoardWake && !hasNonBoardWake
+function isBoardWake(message: PreStepMessage): boolean {
+  return message.source.kind === 'agy-swarm/board-wake'
 }
 
 export { buildDeferredWaitResult, recordMemberTurnEnd }
@@ -194,10 +191,22 @@ export class TurnStateTracker {
     return this.#states.get(memberName.toLowerCase())?.selfSw === true
   }
 
+  isRecoveredBoardTurn(actor: SwarmMemberRecord): boolean {
+    return (
+      actor.role === 'coordinator' &&
+      this.#board.mountRecovery.recovered &&
+      this.#states.get(actor.name.toLowerCase())?.hasBoardWake === true
+    )
+  }
+
+  stoppedMemberHint(actor: SwarmMemberRecord): string | undefined {
+    return this.isRecoveredBoardTurn(actor) ? stoppedVerifierHint(this.#board) : undefined
+  }
+
   shouldDeferCoordinatorWait(actor: SwarmMemberRecord): boolean {
     if (!isCoordinatorMember(actor)) return false
     const s = this.#states.get(actor.name.toLowerCase())
-    return s !== undefined && s.uInit && !s.bWake && !s.visText && !s.selfSw
+    return s !== undefined && s.uInit && !s.visText && !s.selfSw
   }
 
   markDeferredPark(
@@ -248,24 +257,21 @@ export class TurnStateTracker {
   handlePreStep(memberName: string, context: PreStepContext): PreStepOutcome | null {
     const member = this.#activeMember(memberName)
     if (member === null) return null
-    const recoveryNoticeText = this.#consumeRecoveryNotice(member.name)
     let headHookText: string | undefined
     if (context.step === 1) {
       const inputMessages = inputMessagesOf(context.messages)
       if (inputMessages.length > 0) {
         const state = this.#ensure(member.name)
-        if (isBoardWakeTriggerBatch(inputMessages)) {
-          state.bWake = true
-          state.uInit = false
-        } else {
-          state.bWake = false
-          state.uInit = inputMessages.some((msg) => msg.source.kind === 'user')
+        state.hasBoardWake = inputMessages.some(isBoardWake)
+        state.uInit = inputMessages.some((msg) => msg.source.kind === 'user')
+        if (!inputMessages.every(isBoardWake)) {
           const head = this.#board.head
           headHookText = buildHeadHookNotice(head, member.last_read_seq)
           this.#wake.nudge(member.name, head, false)
         }
       }
     }
+    const recoveryNoticeText = this.#consumeRecoveryNotice(member.name)
     const mentions = this.#boardToolsLocked(member)
       ? undefined
       : stepMentions(this.#wake, member, context)
@@ -320,7 +326,10 @@ export class TurnStateTracker {
   }
 }
 
-export function buildLiveRestartRecoveryNotice(board: Board): string | undefined {
+export function buildLiveRestartRecoveryNotice(
+  board: Board,
+  turns: TurnStateTracker,
+): string | undefined {
   const recovery = board.mountRecovery
   if (!recovery.recovered || board.finished) return undefined
   const coordinator = board.member('coordinator')
@@ -366,6 +375,7 @@ export function buildLiveRestartRecoveryNotice(board: Board): string | undefined
     manual: stillManual(recovery.manual ?? []),
     live,
     hasStoppedWorkers,
+    stoppedHint: turns.stoppedMemberHint(coordinator),
     boardToolsUnlocked: coordinator.boardToolsUnlocked,
   })
 }

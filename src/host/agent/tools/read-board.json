@@ -22,7 +22,7 @@
     "direction": {
       "type": "string",
       "enum": ["authored", "addressed", "either"],
-      "description": "Member direction."
+      "description": "Requires member. Default either."
     },
     "kind": {
       "type": "string",

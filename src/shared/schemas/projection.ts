@@ -118,3 +118,18 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
   SwarmProjectionSnapshotSchema.nullable()
+
+export type SwarmActivationProjection = number | null
+
+export interface SwarmTurnIndexEntry {
+  readonly finished: boolean
+  readonly hasWorkers: boolean
+}
+
+export const SwarmActivationProjectionSchema: z.ZodType<SwarmActivationProjection> =
+  nonNegInt.nullable()
+
+export const SwarmTurnIndexEntrySchema: z.ZodType<SwarmTurnIndexEntry> = z.object({
+  finished: bool,
+  hasWorkers: bool,
+})

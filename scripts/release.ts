@@ -330,6 +330,8 @@ function verifyEvidence(
           'history',
           'reopened',
           'second-round',
+          'tell-delivered',
+          'member-control',
         ]
         if (profile === 'desktop') {
           required.unshift('uninitialized', 'installed')

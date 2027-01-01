@@ -29,6 +29,7 @@ export {
 } from './board/migrate.ts'
 export {
   PersistedTaskWithPendingSchema,
+  selectTaskEvents,
   StageManifestTargetSchema,
   validateBoardTargetSet,
 } from './board/validate.ts'

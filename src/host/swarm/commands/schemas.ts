@@ -174,10 +174,6 @@ export const SwarmAddArgsSchema = z
 
 export type SwarmAddArgs = z.infer<typeof SwarmAddArgsSchema>
 
-export const SwarmKillArgsSchema = z.object({ name: str })
-
-export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
-
 export const SwarmModelArgsSchema = modelChoice.safeExtend({
   name: z.preprocess((value) => (value === null ? undefined : value), optionalNonEmptyString),
 })

@@ -39,6 +39,29 @@ export type StreamKeepaliveRecord = z.infer<typeof StreamKeepaliveRecordSchema>
 export type StreamFrameRecord = z.infer<typeof StreamFrameRecordSchema>
 export type CapturedStreamRecord = z.infer<typeof CapturedStreamRecordSchema>
 
+export function groupStreamFrames(records: readonly StreamFrameRecord[]) {
+  const groups = new Map<string, string[]>()
+  for (const { swarmId, event, head, seq } of records) {
+    if (!swarmId) continue
+    const position = event === 'message' ? seq : event === 'snapshot' ? head : undefined
+    if (position === undefined) continue
+    const frames = groups.get(swarmId) ?? []
+    frames.push(event + ' #' + position)
+    groups.set(swarmId, frames)
+  }
+  return groups
+}
+
+export function summarizeReviewFrames(frames: readonly string[]) {
+  const snapshots = new Set<string>()
+  return frames.filter((frame) => {
+    if (!frame.startsWith('snapshot ')) return true
+    if (snapshots.has(frame)) return false
+    snapshots.add(frame)
+    return true
+  })
+}
+
 interface StreamCaptureGlobal {
   fetch?: typeof globalThis.fetch
   location?: { readonly href?: string }

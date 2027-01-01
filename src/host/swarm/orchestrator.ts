@@ -290,7 +290,9 @@ export class SwarmOrchestrator {
 
   queueHostRestartRecoveryNotice(): void {
     if (!this.board.mountRecovery.recovered) return
-    this.#turns.queueRecoveryNotice('coordinator', () => buildLiveRestartRecoveryNotice(this.board))
+    this.#turns.queueRecoveryNotice('coordinator', () =>
+      buildLiveRestartRecoveryNotice(this.board, this.#turns),
+    )
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {

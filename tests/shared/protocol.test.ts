@@ -398,14 +398,15 @@ describe('protocol package', () => {
       'models',
       'add',
       'model',
-      'kill',
-      'title',
+      'stop',
       'interrupt',
       'resume',
+      'kill',
+      'retire',
+      'title',
       'channel',
       'task',
       'monitor',
-      'retire',
     ])
     expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
@@ -416,6 +417,7 @@ describe('protocol package', () => {
       | 'model'
       | 'kill'
       | 'title'
+      | 'stop'
       | 'interrupt'
       | 'resume'
       | 'channel'

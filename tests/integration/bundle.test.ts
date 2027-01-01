@@ -19,6 +19,7 @@ import { PostRouteSchema } from '@shared'
 import { transform } from 'lightningcss'
 import { describe, expect, it, vi } from 'vitest'
 import * as zod from 'zod'
+import { MAX_PROMPT_RESOURCE_BYTES } from './archive.ts'
 
 interface LoadedModuleRegistration {
   readonly id: string
@@ -558,7 +559,7 @@ describe('built DSH bundles', () => {
       return file.endsWith('.json') ? (JSON.parse(text) as unknown) : text
     })
     const compressed = readFileSync('lib/prompts.br')
-    expect(compressed.length).toBeLessThanOrEqual(7_000)
+    expect(compressed.length).toBeLessThanOrEqual(MAX_PROMPT_RESOURCE_BYTES)
     expect(brotliDecompressSync(compressed).toString('utf8')).toBe(JSON.stringify(expected))
     const hostBundle = readFileSync('lib/index.js', 'utf8')
     expect(hostBundle).toContain('./prompts.br')
@@ -578,7 +579,7 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 458_000, maxGzipBytes: 143_000 },
+      { path: 'lib/index.js', maxRawBytes: 459_000, maxGzipBytes: 144_500 },
       { path: 'lib/providers/dsh-03.js', maxRawBytes: 16_000, maxGzipBytes: 6_000 },
       { path: 'lib/providers/dsh-04.js', maxRawBytes: 22_000, maxGzipBytes: 7_000 },
       { path: 'lib/providers/shared.js', maxRawBytes: 12_000, maxGzipBytes: 4_000 },

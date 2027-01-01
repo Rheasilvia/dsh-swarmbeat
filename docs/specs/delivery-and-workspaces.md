@@ -24,7 +24,28 @@ A working member receives its own pending messages in the running turn. A waitin
 
 Only an exact coordinator request, a single-recipient request from a current collaborator or a valid single-target monitor alert may restore a stopped member. A collaborator is a direct parent or child added this round, or the owner and reviewer of a current open assignment. Reopening starts a new round. Restart preserves it. Broadcasts never restore stopped members. Denied requests never become later triggers. Manual pause blocks automatic delivery. An explicit resume after stop confirmation includes the remaining unread corrections, even across restart. It skips quoted names, unrelated recipients and previously admitted or read notices. Retirement, kill and finish retain their protections.
 
+On a recovered board, a coordinator turn with a board wake needs a current independent submission awaiting the stopped verifier's review before a direct `post_message` can revive that verifier. This includes mixed input batches and later board wakes. The host checks the resolved recipients inside serialized append, after duplicate lookup and before charging quota or writing the post. A supplied `task_id` must match. Without it, exactly one pending task must qualify. A supplied `thread_id` must agree. One ineligible direct target rejects the entire post. Submit evidence and retry explicitly. User-only turns and direct user commands keep their existing authority.
+
+In a running root session, `/tell <member> <text>` addresses one worker or verifier on the shared board. The command receipt confirms append. Chat uses the existing command arguments and completion record to show what was sent. Only a successful live command in the current root opens the member's sidebar automatically. The member view links the successful command to the delivered board message by session, recipient, sequence and content. Opening a receipt or replaying history sends nothing.
+
 Only retry a pending wake on an identical request when the durable record shows that handoff has not started. On restart, an unconfirmed attempt stays visible for review. Check the original member's session before issuing a fresh request. A missing receipt cannot erase a stored audience or turn legacy prose into a wake trigger. Exact reads remain recorded independently of the cursor.
+
+## Member control
+
+When the user asks the coordinator to stop one member and wake another, use `swarm` with `action: "stop"` on the named worker or verifier and a separate `post_message` addressed to the other member. Waiting members are online. A stopped member keeps its name, session and workspace and can receive an eligible direct wake. A repeated stop on an offline member is idempotent.
+
+| User intent                           | Arguments to `swarm`                        | Result                                                                |
+| ------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------- |
+| Take a worker or verifier offline     | `stop`, `name`, `instruction`               | Release after the same turn ends and jobs settle.                     |
+| Hold a member for manual continuation | `interrupt`, `name`, `instruction`          | Hold automatic delivery until `resume`.                               |
+| Stop and redo now                     | `interrupt`, `name`, `instruction`, `brief` | Start replacement work after confirmation.                            |
+| Resume a manual pause                 | `resume`, `name`, optional `brief`          | Deliver pending corrections with the original or replacement work.    |
+| Retire an idle member permanently     | `retire`, `name`                            | Require completed handoff and no unfinished tasks or pending reviews. |
+| Force permanent termination           | `kill`, `name`                              | Keep private files when safe cleanup cannot be proven.                |
+
+For `stop` and `interrupt` pass the complete latest user instruction from the current coordinator turn. A board post cannot authorize either action. For a waiting session whose native agent has already been released, require a matching session and observed turn end. If stop cannot be verified, preserve the hold, return `stop_unconfirmed` and recheck before any manual resume.
+
+Permanent removal consumes a separate direct user message matching `confirm retire @name` or `confirm kill @name`. The Chinese forms are `确认永久退场 @name` and `确认永久终止 @name`. To terminate a numbered group list every affected name in order. A different member, session, turn or intervening user instruction invalidates the confirmation. A legacy `reason` carries no authority. Both actions reserve the name.
 
 ## Model context
 

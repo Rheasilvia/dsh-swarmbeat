@@ -2,9 +2,27 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import {
   buildStreamCaptureInitScript,
+  groupStreamFrames,
   installStreamCaptureInPage,
+  summarizeReviewFrames,
   type CapturedStreamRecord,
 } from './desktop/stream-capture.ts'
+
+it('scopes sequence numbers to each swarm and preserves duplicate delivery within one swarm', () => {
+  const message = { kind: 'frame', event: 'message', seq: 5, enveloped: true } as const
+  const snapshot = { kind: 'frame', event: 'snapshot', head: 9, enveloped: true } as const
+  const frames = groupStreamFrames([
+    { ...message, swarmId: 'review' },
+    { ...message, swarmId: 'tell' },
+    { ...snapshot, swarmId: 'review' },
+    { ...message, swarmId: 'tell' },
+  ])
+  expect(frames.get('review')).toEqual(['message #5', 'snapshot #9'])
+  expect(frames.get('tell')).toEqual(['message #5', 'message #5'])
+  expect(summarizeReviewFrames(['message #5', 'snapshot #9', 'snapshot #9', 'message #5'])).toEqual(
+    ['message #5', 'snapshot #9', 'message #5'],
+  )
+})
 
 function loadSerializedInstaller(): typeof installStreamCaptureInPage {
   const source = `(${installStreamCaptureInPage.toString()})`

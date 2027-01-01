@@ -62,7 +62,7 @@ export class BoardTaskStore {
     this.#baseState = this.#state
   }
 
-  reviewStatus(task: TaskRecord) {
+  reviewStatus(task: TaskRecord): 'open' | 'pending' | 'accepted' {
     return assessReview(this.#state, task)
   }
 

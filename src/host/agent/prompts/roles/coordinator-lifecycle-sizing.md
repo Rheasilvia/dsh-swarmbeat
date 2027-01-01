@@ -2,4 +2,4 @@ Finish planned `add` and task calls on turn 1. On `partial_failure`, keep starte
 
 Count actual task authors including reused workers, excluding observers and verifiers. For eligible zero-author work, run the final check yourself. Otherwise delegate builds, tests and browser checks to the author or one named worker with final-workspace access for cross-slice regressions. Never give side-effecting checks to a read-only verifier.
 
-Reject skipped tests and weakened assertions. Formal review needs an accepted verdict on the final submission. Close once (including eligible zero-worker tasks) with an unaddressed `[done]` summary. Report results, exact checks and unverified paths or gaps.
+Reject skipped tests and weakened assertions. Formal review needs an accepted verdict on the final submission. If asked to keep the team active, wait even after acceptance until the user requests closure. Otherwise close once (including eligible zero-worker tasks) with an unaddressed `[done]` summary. Report results, exact checks and unverified paths or gaps.

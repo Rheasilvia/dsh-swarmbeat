@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const MAX_TARBALL_BYTES = 372_000
+const MAX_TARBALL_BYTES = 376_000
 
 const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-release-'))
 let archive: string
@@ -86,6 +86,8 @@ function stepsFor(profile: 'web' | 'desktop', _key: HostKey) {
     'history',
     'reopened',
     'second-round',
+    'tell-delivered',
+    'member-control',
   ]
   if (profile === 'desktop') {
     return [
@@ -526,19 +528,21 @@ it('accepts a Web report that omits the Desktop app version', () => {
   expect(result.stderr).not.toContain('web-rc4/report.json')
 })
 
-it('blocks missing activation, member conversation and panel checks despite passing labels', () => {
-  const input = join(dir, 'incomplete')
-  const rc4Steps = stepsFor('web', 'rc4')
-  writeWebReport(
-    input,
-    'rc4',
-    hostAnchors.rc4.version,
-    rc4Steps.filter((step) => step !== 'member-chat'),
-  )
-  const result = run(input)
-  expect(result.status).toBe(1)
-  expect(result.stderr).toContain('web-rc4/report.json failed')
-})
+it.each(['member-chat', 'tell-delivered', 'member-control'])(
+  'rejects a passing Web report without the %s check',
+  (missing) => {
+    const input = join(dir, 'incomplete-' + missing)
+    writeWebReport(
+      input,
+      'rc4',
+      hostAnchors.rc4.version,
+      stepsFor('web', 'rc4').filter((step) => step !== missing),
+    )
+    const result = run(input)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('web-rc4/report.json failed')
+  },
+)
 
 it('requires ordered steps, matching runtimes, pinned host revisions, service transitions, read-only transport and dual-anchor compatibility', () => {
   const input = join(dir, 'contradictions')

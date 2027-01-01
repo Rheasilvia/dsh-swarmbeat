@@ -13,7 +13,8 @@ import {
 } from '@shared'
 import { assessHandoff, type WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './schemas.ts'
+import type { MemberControl, MemberRemoval } from '../members/control.ts'
+import type { SwarmChannelArgs, SwarmModelArgs } from './schemas.ts'
 import { expandKillMemberTargets } from '../helpers.ts'
 import { assertNoWorkspaceReferences } from '../members/workspaces.ts'
 import { resolveRequestedModel } from '../members/models.ts'
@@ -61,10 +62,11 @@ export async function executeKillMembers(
     readonly board: Board
     readonly workspaces: WorkspaceManager
     readonly adapter: SwarmAgentAdapter
+    readonly memberControl: MemberControl
     readonly onMemberRemoved: (name: string) => void
   },
   actor: SwarmMemberRecord,
-  input: SwarmKillArgs,
+  input: MemberRemoval,
 ): Promise<Omit<SwarmKillToolOutcome, 'open_board'>> {
   const { board, adapter, workspaces } = deps
   const targets = expandKillMemberTargets(board, input.name).map((name) => {
@@ -79,13 +81,13 @@ export async function executeKillMembers(
     return target
   })
   if (targets.length === 0) throw new Error(`no swarm member named ${JSON.stringify(input.name)}`)
-  const killed = targets
-    .filter((member) => !member.killed)
-    .map(({ name }) => {
-      const member = board.transitionMember(name, { type: 'kill' })
-      deps.onMemberRemoved(name)
-      return { ...member }
-    })
+  const live = targets.filter((member) => !member.killed)
+  if (live.length) deps.memberControl.removalGuard('kill')(live)
+  const killed = live.map(({ name }) => {
+    const member = board.transitionMember(name, { type: 'kill' })
+    deps.onMemberRemoved(name)
+    return { ...member }
+  })
   const retained: SwarmKillToolOutcome['retained'][number][] = []
   const stopFailed: SwarmKillToolOutcome['stop_failed'][number][] = []
   const stopped = await Promise.all(
@@ -198,7 +200,7 @@ export async function executeSwitchModel(
     const state = deriveMemberState(target)
     if (!isSelf && state === 'stopped') {
       throw new Error(
-        `worker ${JSON.stringify(target.name)} is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting`,
+        `@${target.name} is stopped. Wake via post_message to:["@${target.name}"]. Switch the model when waiting.`,
       )
     }
     if (!isSelf && state === 'working') {

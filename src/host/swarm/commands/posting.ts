@@ -10,7 +10,7 @@ import type { Board, ReadBoardResult } from '@host/board'
 import type { WakeEngine } from '@host/wake'
 import type { PostMessageArgsSchema, ReadBoardArgsSchema } from './schemas.ts'
 import { collectUnreadMentionWarning, shouldWarnUnaddressedPost } from '../helpers.ts'
-import { assertIndependentReviewsAccepted } from '../tasks/review.ts'
+import { assertIndependentReviewsAccepted, assertVerifierRevival } from '../tasks/review.ts'
 import type { SwarmLifecycle } from '../lifecycle.ts'
 import { collectReadOnlyMentionWarning } from './guards.ts'
 import { applyCoordinatorSuggestPrompt, resolveCoordinatorSuggestPrompt } from './guards.ts'
@@ -155,11 +155,15 @@ export async function executeBoardPost(
     })
     return formatOutcome(posted, posted.warnings, resumeUnfinishedDone || posted.duplicate)
   }
+  const recoveredBoardTurn = deps.turnState.isRecoveredBoardTurn(actor)
   const posted = await deps.board.append({
     agent: actor.name,
     ...postFields,
     to: recipients,
     ...alert,
+    ...(recoveredBoardTurn
+      ? { validateRoute: (route) => assertVerifierRevival(deps.board, route, postFields) }
+      : {}),
   })
   if (posted.duplicate) {
     return formatOutcome(posted, posted.warnings, true)

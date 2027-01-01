@@ -21,7 +21,6 @@ import {
   SwarmActionNameSchema,
   SwarmAddArgsSchema,
   SwarmChannelArgsSchema,
-  SwarmKillArgsSchema,
   SwarmModelArgsSchema,
   SwarmModelsArgsSchema,
   SwarmStatusArgsSchema,
@@ -29,12 +28,8 @@ import {
 } from './schemas.ts'
 import { buildBoardToolCommands, runTaskCommand } from './tools.ts'
 import { assertSwarmToolAllowedWhenFinished, DISPATCH_TURN_NOTE } from '../helpers.ts'
-import {
-  SwarmRetireArgsSchema,
-  type MemberRetireCoordinator,
-  type SwarmRetireToolOutcome,
-} from '../members/retire.ts'
-import { MemberControlSchema, type MemberControl } from '../members/control.ts'
+import { type MemberRetireCoordinator, type SwarmRetireToolOutcome } from '../members/retire.ts'
+import { MemberControlSchema, MemberRemovalSchema, type MemberControl } from '../members/control.ts'
 import { availableModels } from '../members/models.ts'
 import type { SwarmLifecycle } from '../lifecycle.ts'
 import { executeKillMembers, executeSwitchModel, executeChannelAction } from './actions.ts'
@@ -159,6 +154,7 @@ const requireCoordinator = (message: string) => (actor: SwarmMemberRecord) => {
 const SWARM_ACTION_COMMANDS: {
   readonly [K in SwarmActionName]: AnyCommandSpec<SwarmActionToolOutcome>
 } = {
+  stop: controlCommand,
   interrupt: controlCommand,
   resume: controlCommand,
   title: defineOpenBoardCommand({
@@ -176,7 +172,10 @@ const SWARM_ACTION_COMMANDS: {
     mutatesState: false,
     execute: (ctx, actor) => {
       const status = ctx.board.status()
-      const text = ctx.board.statusMarkdown(status, { channels: ctx.channelsEnabled })
+      const text = ctx.board.statusMarkdown(status, {
+        channels: ctx.channelsEnabled,
+        stoppedHint: ctx.turnState.stoppedMemberHint(actor),
+      })
       return {
         ok: true as const,
         ...status,
@@ -197,7 +196,9 @@ const SWARM_ACTION_COMMANDS: {
       return {
         ok: true as const,
         ...catalog,
-        note: 'Pass provider and full id as model, or omit both to inherit.',
+        note: getRoleCapabilities(actor).canSwitchManagedModels
+          ? 'Self-switch requires model. For a waiting target, pass provider and full model ID or omit both to inherit your model.'
+          : 'Self-switch requires model. Pass provider and full model ID.',
       }
     },
   }) satisfies AnyCommandSpec<SwarmModelsToolOutcome>,
@@ -222,16 +223,13 @@ const SWARM_ACTION_COMMANDS: {
   } satisfies AnyCommandSpec<SwarmAddToolOutcome>,
 
   kill: defineOpenBoardCommand({
-    schema: SwarmKillArgsSchema,
+    schema: MemberRemovalSchema,
     mutatesState: true,
     authorize: (actor) => {
       if (!getPublicRoleCapabilities(actor).canAddHelpers)
         throw new Error(`${resolvePublicRole(actor)} members cannot kill swarm members`)
     },
-    execute: (ctx, actor, input) => {
-      const { board, workspaces, adapter, onMemberRemoved } = ctx
-      return executeKillMembers({ board, workspaces, adapter, onMemberRemoved }, actor, input)
-    },
+    execute: executeKillMembers,
   }) satisfies AnyCommandSpec<SwarmKillToolOutcome>,
 
   model: defineOpenBoardCommand({
@@ -273,7 +271,7 @@ const SWARM_ACTION_COMMANDS: {
   }) satisfies AnyCommandSpec<SwarmMonitorToolOutcome>,
 
   retire: defineOpenBoardCommand({
-    schema: SwarmRetireArgsSchema,
+    schema: MemberRemovalSchema,
     mutatesState: false,
     authorize: requireCoordinator('only the coordinator can retire swarm members'),
     execute: (ctx, actor, input) =>
@@ -282,6 +280,7 @@ const SWARM_ACTION_COMMANDS: {
           board: ctx.board,
           workspaces: ctx.workspaces,
           adapter: ctx.adapter,
+          confirm: ctx.memberControl.removalGuard('retire'),
           isClosed: () => ctx.lifecycle.isClosingOrFinished(),
           onMemberRemoved: ctx.onMemberRemoved,
           onRetired: ctx.emitStateChanged,

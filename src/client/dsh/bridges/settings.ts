@@ -88,6 +88,7 @@ function parseDshFormSnapshot(raw: unknown): SwarmSettingsFormSnapshot {
 export function createSwarmSettingsController(
   ctx: ClientContext,
   onActivationExecuted?: (sessionId: string) => void,
+  onTellSent?: (sessionId: string, text: string) => void,
 ): SwarmSettingsController {
   const listeners = new Set<() => void>()
   let activeForm: DshConfigFormHandle | null = null
@@ -164,13 +165,11 @@ export function createSwarmSettingsController(
 
   const offCmd = onEvent?.('command/executed', (sessionId, name, result) => {
     if (disposed || typeof sessionId !== 'string' || !sessionId || !isRecord(result)) return
-    if (
-      name === SWARM_TELL_COMMAND &&
-      result['kind'] === 'error' &&
-      typeof result['text'] === 'string' &&
-      isBlankSession(ctx, sessionId)
-    ) {
-      notifyScopedComposer(ctx, sessionId, 'error', result['text'])
+    if (name === SWARM_TELL_COMMAND && typeof result['text'] === 'string') {
+      if (result['kind'] === 'success') onTellSent?.(sessionId, result['text'])
+      if (result['kind'] === 'error' && isBlankSession(ctx, sessionId)) {
+        notifyScopedComposer(ctx, sessionId, 'error', result['text'])
+      }
       return
     }
     if (name !== SWARM_PRIMARY_COMMAND || result['kind'] !== 'success') return

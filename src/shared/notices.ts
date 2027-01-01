@@ -169,6 +169,7 @@ export interface RestartRecoveryNoticeOptions {
   readonly paused: readonly string[]
   readonly live: readonly string[]
   readonly hasStoppedWorkers?: boolean
+  readonly stoppedHint?: string | undefined
   readonly boardToolsUnlocked?: boolean
 }
 
@@ -203,7 +204,8 @@ export function buildRestartRecoveryNotice(options: RestartRecoveryNoticeOptions
     options.hasStoppedWorkers === true
   ) {
     parts.push(
-      'Stopped workers stay offline until needed. Address a worker directly via post_message to revive them.',
+      options.stoppedHint ??
+        'Stopped workers stay offline until needed. Address a worker directly via post_message to revive them.',
     )
   }
   return parts.join(' ')

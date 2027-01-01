@@ -164,6 +164,7 @@ export async function executeAppendPost(
     }
     const links = resolvePostLinks(tasks, input)
     const route = resolveRoute(deps.parts, input, prepared.agent, links.task_id)
+    input.validateRoute?.(route)
     const warnings = route.targets.flatMap((t) =>
       t.suppressed
         ? [

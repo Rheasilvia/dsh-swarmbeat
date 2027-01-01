@@ -1472,6 +1472,7 @@ describe('workspace/session-deleted permanent cleanup on DSH 0.4', () => {
     expect(existsSync(cleanSharePath)).toBe(true)
     expect(existsSync(killedBranchPath)).toBe(true)
 
+    orchClean.acceptUserInput('user-kill', 'confirm kill @w-killed-branch')
     expect(
       await orchClean.executeTool('coordinator', 'swarm', {
         action: 'kill',

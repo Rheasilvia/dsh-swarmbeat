@@ -47,7 +47,7 @@ export async function runTaskCommand(
     input,
   )
   if (version !== ctx.board.tasks.version) ctx.stallController.recordProgress()
-  const next = res.task && reviewAction(ctx.board, res.task, isRetiring)
+  const next = res.task && reviewAction(ctx.board, res.task, isRetiring, actor)
   return next ? { ...res, next_action: next } : res
 }
 

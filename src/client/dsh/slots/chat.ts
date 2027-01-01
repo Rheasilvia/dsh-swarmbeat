@@ -6,9 +6,10 @@ import type {
   Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, useSyncExternalStore } from 'react'
-import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES } from '@shared'
+import { SWARM_DISPLAY_COMMANDS, SWARM_TELL_COMMAND, SWARM_TOOL_NAMES } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
+import { TellReceipt } from '@client/features/chat/TellReceipt'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
 import { SwarmSettingsPopover } from '@client/features/session/settings/SwarmSettingsPopover'
 import type { BoardSyncStore } from '@client/state/board-sync'
@@ -19,11 +20,15 @@ import {
 } from '@client/dsh/bridges/commands'
 import type { ComposerBridge } from '@client/dsh/bridges/composer'
 import { useLiveSwarmSnapshot, type SwarmLiveStore } from '@client/dsh/bridges/live'
+import type { SwarmNavigation } from '@client/dsh/bridges/navigation'
+import { useSessionSwarmProjection } from '@client/dsh/bridges/projection'
 import type { SwarmSettingsController } from '@client/dsh/bridges/settings'
 import type { SessionsHolder } from '@client/dsh/bridges/usage'
+import { WORKING_TELL_NODE, workingTellDefinition } from '@client/dsh/bridges/working-tell'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
+import { useMemberTells } from './member-tell.ts'
 import {
   withSlotErrorBoundary,
   type OpenSwarmBoardHandler,
@@ -40,12 +45,17 @@ import {
   swarmLegacyWakeUserTextRule,
 } from './user-text.ts'
 
-type SwarmTurnTriggerSlotProps = PropsRuntime<'conversation.chat.node', 'turn-trigger'> &
+type SwarmTurnTriggerSlotProps = PropsRuntime<
+  'conversation.chat.node',
+  'turn-trigger' | typeof WORKING_TELL_NODE
+> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
   InjectFace<OpenSwarmBoardHandler>
 
 type SwarmCommandSlotProps = PropsRuntime<'conversation.chat.commandview'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+type TellSlotProps = SwarmCommandSlotProps & InjectFace<Pick<SwarmNavigation, 'openWorkerChat'>>
 
 type SwarmToolSlotProps = PropsRuntime<'tool.call.toolview'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
@@ -67,7 +77,7 @@ export interface RegisterChatSlotsOptions {
   readonly onOpenBoardStage: (swarmId: string, artifactId?: string) => void
 }
 
-function createTurnTriggerSlot(liveStore: SwarmLiveStore) {
+function createTurnTriggerSlot(liveStore: SwarmLiveStore, sessionsHolder: SessionsHolder) {
   return withSlotErrorBoundary(
     function SwarmTurnTriggerSlot({
       sessionId,
@@ -76,10 +86,17 @@ function createTurnTriggerSlot(liveStore: SwarmLiveStore) {
       openBoard,
       t,
     }: SwarmTurnTriggerSlotProps) {
-      const snapshot = useLiveSwarmSnapshot(liveStore, sessionId, useSessions)
+      const parentId = useSessions((state) => {
+        const child = state.byId?.[sessionId]
+        return child?.origin === 'subagent' ? child.parentId : undefined
+      })
+      const snapshot = useLiveSwarmSnapshot(liveStore, parentId ?? sessionId, useSessions)
+      const tells = useMemberTells(sessionsHolder, sessionId, parentId, snapshot, node.data)
       return createElement(SwarmTurnTriggerView, {
         node,
         t,
+        tells,
+        working: node.kind === WORKING_TELL_NODE,
         ...(snapshot !== null ? { onOpenBoard: () => openBoard(snapshot.swarmId) } : {}),
       })
     },
@@ -123,7 +140,7 @@ export function registerChatSlots({
   const SwarmCommandPillSlot = createCommandPillSlot(liveStore)
   const SwarmHistoricalCommandSlot = createHistoricalCommandSlot(sessionsHolder)
   const SwarmLegacyWakeSlot = createLegacyWakeSlot(liveStore)
-  const SwarmTurnTriggerSlot = createTurnTriggerSlot(liveStore)
+  const SwarmTurnTriggerSlot = createTurnTriggerSlot(liveStore, sessionsHolder)
   const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
     function SwarmSettingsOverlaySlot({ sessionId, t }: SwarmSettingsOverlaySlotProps) {
       const state = useSyncExternalStore(
@@ -201,6 +218,32 @@ export function registerChatSlots({
       ),
     )
   }
+  const observeTellRoster = (notify: () => void) => liveStore.subscribeAny(notify)
+  ctx.slots.inject('conversation.chat.commandview', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.commandview',
+        key: SWARM_TELL_COMMAND,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: injectOpenSurface,
+      },
+      withSlotErrorBoundary(
+        function TellSlot({ node, sessionId, useSessions, openWorkerChat, t }: TellSlotProps) {
+          const projection = useSessionSwarmProjection(useSessions, sessionId)
+          const getSnapshot = () => liveStore.getSnapshot(sessionId, projection)
+          const snapshot = useSyncExternalStore(observeTellRoster, getSnapshot, getSnapshot)
+          return createElement(TellReceipt, {
+            node,
+            sessionId,
+            snapshot,
+            onOpen: (member) => openWorkerChat(member, sessionId),
+            t,
+          })
+        },
+        { getResetKeys: (props) => [props.sessionId, props.node] },
+      ),
+    ),
+  )
   for (const toolName of SWARM_TOOL_NAMES) {
     ctx.slots.inject('tool.call.toolview', () =>
       ctx.slots.register(
@@ -216,6 +259,7 @@ export function registerChatSlots({
 
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(() => scope.uiConversation.events.register(swarmHistoricalCommandDefinition))
+    scope.effect(() => scope.uiConversation.events.register(workingTellDefinition))
     scope.effect(() => scope.uiConversation.userText.register(swarmCommandUserTextRule))
     scope.effect(() => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule))
   })
@@ -258,16 +302,18 @@ export function registerChatSlots({
     ),
   )
 
-  ctx.slots.inject('conversation.chat.node', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.chat.node',
-        key: 'turn-trigger',
-        priority: -10,
-        locale: SWARM_LOCALE_NAMESPACE,
-        inject: injectOpenBoard,
-      },
-      SwarmTurnTriggerSlot,
-    ),
-  )
+  for (const key of ['turn-trigger', WORKING_TELL_NODE] as const) {
+    ctx.slots.inject('conversation.chat.node', () =>
+      ctx.slots.register(
+        {
+          name: 'conversation.chat.node',
+          key,
+          priority: -10,
+          locale: SWARM_LOCALE_NAMESPACE,
+          inject: injectOpenBoard,
+        },
+        SwarmTurnTriggerSlot,
+      ),
+    )
+  }
 }
