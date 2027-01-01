@@ -66,6 +66,32 @@ function respond(response: ServerResponse, name: string, input?: Input) {
   response.end(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
 }
 
+export function requestActor(
+  text: readonly string[],
+  extraPrompts: ReadonlyMap<string, string>,
+): Actor {
+  const assignments = text.map((line) => {
+    const [first, second] = line.split('\n\n', 2)
+    return first?.startsWith('[board] From @') && first.includes('post_message.to=')
+      ? second
+      : first
+  })
+  for (const [name, brief] of Object.entries(prompts)) {
+    if (assignments.includes('@' + name + ' ' + brief)) return name
+  }
+  for (const [name, brief] of extraPrompts) {
+    const addressed = '@' + name + ' ' + brief
+    if (assignments.includes(addressed) || assignments.includes(brief)) return name
+    if (
+      text.some(
+        (line) => line.startsWith('<fork_notice>') && line.split('\n\n').includes(addressed),
+      )
+    )
+      return name
+  }
+  return 'coordinator'
+}
+
 function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap<string, string>) {
   const { model, thinking, output_config, messages, tools: definitions } = requestSchema.parse(data)
   const tools = definitions.map((t) => t.name)
@@ -84,19 +110,7 @@ function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap
       })),
   )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
-  const matchPrompt = (name: string, brief: string) =>
-    text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief)
-  const matchExtraPrompt = (name: string, brief: string) =>
-    text.some(
-      (line) =>
-        line.split('\n\n', 1)[0] === '@' + name + ' ' + brief ||
-        line.split('\n\n', 1)[0] === brief ||
-        line.includes('\n\n@' + name + ' ' + brief),
-    )
-  const actor =
-    Object.entries(prompts).find(([name, brief]) => matchPrompt(name, brief))?.[0] ??
-    [...extraPrompts.entries()].find(([name, brief]) => matchExtraPrompt(name, brief))?.[0] ??
-    'coordinator'
+  const actor = requestActor(text, extraPrompts)
   return {
     actor,
     model,
