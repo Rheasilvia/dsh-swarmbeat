@@ -1271,7 +1271,7 @@ describe('host package', () => {
     expect(ordinarySession.promptSections.size).toBe(0)
     expect(rootSession.tools.size).toBe(0)
 
-    expect([...mock.commands.keys()]).toEqual(['swarmit'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit', 'tell'])
     expect(mock.commands.get('swarmit')?.description).toBe(
       'Start or reopen SwarmBeat in the root session',
     )
@@ -1402,11 +1402,18 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
-    expect(workerSwarm.description).toBe(
-      swarmTool.description
-        .replace('title, interrupt, resume, ', '')
-        .replace(', monitor, retire', ''),
+    expect(workerSwarm.parameters).toHaveProperty('properties.action.enum', [
+      'status',
+      'models',
+      'add',
+      'model',
+      'kill',
+      'channel',
+    ])
+    expect(JSON.stringify([workerSwarm.description, workerSwarm.parameters])).not.toMatch(
+      /\b(stop|interrupt|resume|retire|monitor|title)\b/,
     )
+    expect(swarmTool.description).toMatch(/stop.*offline.*post_message.*interrupt.*resume/i)
     expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
     for (const field of ['thread_id', 'task_id']) {
@@ -1440,7 +1447,7 @@ describe('host package', () => {
     )
     expect(workerSwarm.parameters).toHaveProperty(
       'properties.action.description',
-      'Swarm action to perform.',
+      expect.stringMatching(/kill.*own helper.*user confirmation/i),
     )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.summary')
     expect(workerSwarm.parameters).not.toHaveProperty(
@@ -2231,6 +2238,7 @@ describe('host package', () => {
     writeFileSync(join(ws, 'dist', 'merged.png'), 'root-merged-png')
     writeFileSync(join(ws, 'dist', 'page.html'), '<p>merged page</p>')
 
+    ctx.agySwarm.getSwarm('root-stage-sec')!.acceptUserInput('user-kill', 'confirm kill @isolated')
     await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'isolated' }, rootExec)
 
     const mergedFallbackResp = await contentRoute.fetch(
@@ -2462,6 +2470,7 @@ describe('host package', () => {
     }
 
     writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged Root</h1>', 'utf8')
+    ctx1.agySwarm.getSwarm('root-cold-stage')!.acceptUserInput('user-kill', 'confirm kill @webgl')
     await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'webgl' }, rootExec)
 
     await ctx1.fiber.dispose()
@@ -3157,6 +3166,9 @@ describe('host package', () => {
     await root1.tools
       .get('swarm')!
       .execute({ action: 'add', name: 'worker-killed', brief: 'killed before restart' }, exec1)
+    ctx1.agySwarm
+      .getSwarm('root-restart-revive')!
+      .acceptUserInput('user-kill', 'confirm kill @worker-killed')
     await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-killed' }, exec1)
 
     const worker1Id = mock1.activations.find((a) => a.name === 'worker-1')!.childId!
@@ -6901,6 +6913,7 @@ describe('host package', () => {
     })
     const fork = () =>
       swarm.execute({ action: 'add', name: 'next', fork: 'alpha', brief: 'continue' }, exec)
+    ctx.agySwarm.getSwarm('kill-fork')!.acceptUserInput('user-kill', 'confirm kill @alpha')
     const kill = swarm.execute({ action: 'kill', name: 'alpha' }, exec)
     await flushing.promise
     const duringStop = await fork()
@@ -7082,6 +7095,9 @@ describe('host package', () => {
     expect(durableLogs.has(alphaId)).toBe(false)
     expect(durableLogs.has(betaId)).toBe(false)
 
+    ctx.agySwarm
+      .getSwarm('sess-persisted-root')!
+      .acceptUserInput('user-kill', 'confirm kill @alpha')
     await coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)
     expect(sessionsFlushCalls).toBeGreaterThanOrEqual(1)
     expect(persistenceFlushCalls).toBeGreaterThanOrEqual(1)
@@ -7204,6 +7220,9 @@ describe('host package', () => {
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
     await swarmNoPers.execute({ action: 'add', name: 'killed-no-pers', brief: 'x' }, execNoPers)
+    ctxNoPersistence.agySwarm
+      .getSwarm('sess-no-pers')!
+      .acceptUserInput('user-kill', 'confirm kill @killed-no-pers')
     await swarmNoPers.execute({ action: 'kill', name: 'killed-no-pers' }, execNoPers)
 
     const orchNoPers = ctxNoPersistence.agySwarm.getSwarm('sess-no-pers')!
@@ -8482,6 +8501,7 @@ describe('host package', () => {
       orchestrator.board.posts().filter((p) => p.agent === 'system' && p.text.includes('[error]')),
     ).toHaveLength(0)
 
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @worker-k')
     await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-k' }, rootExec)
     expect(orchestrator.board.member('worker-k')?.killed).toBe(true)
 
@@ -9005,7 +9025,13 @@ describe('host package', () => {
     expect(addRes).toMatchObject({ ok: true })
     expect(mock.activations).toHaveLength(1)
     expect(mock.activations[0]?.prompt).toEqual([
-      { type: 'text', text: '@alpha deliver once via activation' },
+      {
+        type: 'text',
+        text: '[board] From @coordinator. Reply address for this assignment: post_message.to=["@coordinator"].\n\n@alpha deliver once via activation',
+      },
+    ])
+    expect(orchestrator.board.posts().map((post) => post.text)).toEqual([
+      '@alpha deliver once via activation',
     ])
     expect(deliverSpy).not.toHaveBeenCalled()
 
@@ -9523,6 +9549,7 @@ describe('host package', () => {
     alphaHandle.agent.session.append('turn/start', { turn: 1 })
     alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     const expectedTurnEnd = Number(alphaHandle.agent.session.seq) - 1
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @alpha')
     await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'alpha' }, rootExec)
     expect(orchestrator.board.member('alpha')?.dsh_last_turn_end).toBe(expectedTurnEnd)
 
@@ -9837,7 +9864,7 @@ describe('host package', () => {
             action !== 'task' &&
             action !== 'channel' &&
             (handle === rootSession ||
-              !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
+              !['stop', 'interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
         ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
@@ -9961,6 +9988,7 @@ describe('host package', () => {
       rootExec,
     )
     await swarmTool.execute({ action: 'add', name: 'beta', brief: 'drop' }, rootExec)
+    ctx.agySwarm.getSwarm('sess-render')!.acceptUserInput('user-kill', 'confirm kill @beta')
     await swarmTool.execute({ action: 'kill', name: 'beta' }, rootExec)
 
     for (const listener of rootSession.stopListeners) {
@@ -10170,7 +10198,7 @@ describe('host package', () => {
         .get('swarm')!
         .execute({ action: 'model', name: 'stopped-w', model: 'mock-backup' }, rootExec),
     ).rejects.toThrow(
-      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+      '@stopped-w is stopped. Wake via post_message to:["@stopped-w"]. Switch the model when waiting.',
     )
     expect(mock.agentResumes).toHaveLength(resumesBefore)
 
@@ -10504,7 +10532,7 @@ describe('host package', () => {
     })
     const fork = ctx.plugin(commandsPlugin)
     await fork
-    expect([...mock.commands.keys()]).toEqual(['swarmit'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit', 'tell'])
     await fork.dispose()
     expect([...mock.commands.keys()]).toEqual([])
   })
@@ -11967,6 +11995,7 @@ describe('host package', () => {
     const workerKId = orch1.board.member('worker-k')!.dsh_session_id!
     const narratorId = orch1.board.member('narrator')!.dsh_session_id!
 
+    orch1.acceptUserInput('user-kill', 'confirm kill @worker-k')
     await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-k' }, execRoot1)
     await expect(
       (
@@ -12386,6 +12415,7 @@ describe('host package', () => {
     expect(multiHook).toHaveBeenCalledTimes(1)
 
     const skipKilled = await setupFinishLifecycleHarness()
+    skipKilled.orch.acceptUserInput('user-kill', 'confirm kill @alice')
     await skipKilled.orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alice' })
     const skipStopCalls = vi.spyOn(skipKilled.orch.adapter, 'stopMember')
     await skipKilled.finish()

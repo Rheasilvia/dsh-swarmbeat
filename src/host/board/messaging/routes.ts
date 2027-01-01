@@ -1,6 +1,7 @@
 import {
   isMemberWakeBlocked,
   isMonitorMember,
+  isUserTellPost,
   matchGroupMembers,
   normalizedSelectors,
   seesAllChannels,
@@ -199,7 +200,13 @@ export function allowsDelivery(
   if (member.status !== 'stopped' && target?.authority !== 'review') return true
   if (!post.route || !target || target.authority === 'notify') return false
   const sender = state.roster.membersMap.get(post.agent)
-  if (!sender || isMemberWakeBlocked(sender, state.roster.finished)) return false
+  const senderBlocked =
+    sender === undefined
+      ? true
+      : isUserTellPost(post)
+        ? state.roster.finished
+        : isMemberWakeBlocked(sender, state.roster.finished)
+  if (senderBlocked) return false
   const current = authority(
     state,
     post.agent,

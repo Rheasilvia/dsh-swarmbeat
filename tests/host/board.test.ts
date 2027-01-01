@@ -1812,7 +1812,7 @@ describe('board package', () => {
     expect(board.statusMarkdown()).toBe(
       [
         'swarm status (Release Prep)',
-        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '3 agent(s), 2 waiting, 1 stopped (wake via post_message to:["@name"])',
         '- **@coordinator** (waiting), last seen —',
         `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
         '- **@gamma** (stopped), last seen —',
@@ -1824,7 +1824,7 @@ describe('board package', () => {
     expect(board.statusMarkdown(undefined, { channels: false })).toBe(
       [
         'swarm status (Release Prep)',
-        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '3 agent(s), 2 waiting, 1 stopped (wake via post_message to:["@name"])',
         '- **@coordinator** (waiting), last seen —',
         `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
         '- **@gamma** (stopped), last seen —',

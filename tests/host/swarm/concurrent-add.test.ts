@@ -79,6 +79,7 @@ it('excludes observers and allows closing after a task worker has been cleaned u
   expect(swarm.board.head).toBe(2)
   expect(swarm.board.finished).toBe(false)
   await add('coordinator', 'author')
+  swarm.acceptUserInput('user-kill', 'confirm kill @author')
   await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'author' })
   await expect(close()).resolves.toMatchObject({ ok: true })
 })
@@ -167,8 +168,34 @@ it('publishes the cold brief once before a host starts the first turn during cre
 
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
   expect(atActivation).toEqual(['@alpha check retries'])
-  expect(prompt).toBe('@alpha check retries')
+  expect(prompt).toBe(
+    '[board] From @coordinator. Reply address for this assignment: post_message.to=["@coordinator"].\n\n@alpha check retries',
+  )
   expect(swarm.board.head).toBe(1)
+})
+
+it('uses the real board owner for helper replies even if the host calls the root lead', async () => {
+  const { swarm, adapter, add } = setup()
+  const create = adapter.createMember.bind(adapter)
+  const prompts = new Map<string, string | undefined>()
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementation(async (spec) => {
+    prompts.set(spec.name, await spec.beforeActivate?.())
+    return create(spec)
+  })
+  await add('coordinator', 'lead')
+  swarm.onTurnStart('lead')
+  await add('lead', 'helper')
+  await add('coordinator', 'inspector', { role: 'verifier' })
+  expect(prompts.get('lead')).toContain('post_message.to=["@coordinator"]')
+  expect(prompts.get('helper')).toContain(
+    'From @lead. Reply address for this assignment: post_message.to=["@lead"]',
+  )
+  expect(prompts.get('inspector')).toContain('post_message.to=["@coordinator"]')
+  expect(swarm.board.posts().map((p) => p.text)).toEqual([
+    '@lead check retries',
+    '@helper check retries',
+    '@inspector check retries',
+  ])
 })
 
 it('isolates initial references across cold activation, failed forks, retries and competing adds', async () => {
@@ -354,6 +381,7 @@ it('does not dispatch a worker killed while its session was being created', asyn
   const create = adapter.createMember.bind(adapter)
   vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
     const binding = create(spec)
+    swarm.acceptUserInput('user-kill', 'confirm kill @' + spec.name)
     await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: spec.name })
     return binding
   })
@@ -496,6 +524,7 @@ it('does not address a kill confirmation to a numbered worker with the same base
   expect(await add('coordinator', 'team-1')).toMatchObject({ ok: true })
   swarm.onTurnStart('team-1')
   expect(await add('team-1', 'team')).toMatchObject({ ok: true })
+  swarm.acceptUserInput('user-kill', 'confirm kill @team')
   expect(
     await swarm.executeTool('team-1', 'swarm', { action: 'kill', name: 'team' }),
   ).toMatchObject({
@@ -517,6 +546,7 @@ it('expands kill targets strictly for positive-integer group suffixes [1-9]\\d* 
   ).rejects.toThrow('no swarm member named "zero"')
   expect(swarm.board.member('zero-0')?.killed).toBe(false)
 
+  swarm.acceptUserInput('user-kill', 'confirm kill @fix-1 @fix-2')
   expect(
     await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix' }),
   ).toMatchObject({
@@ -528,6 +558,7 @@ it('expands kill targets strictly for positive-integer group suffixes [1-9]\\d* 
   expect(swarm.board.member('fix-1')?.killed).toBe(true)
   expect(swarm.board.member('fix-2')?.killed).toBe(true)
 
+  swarm.acceptUserInput('user-kill', 'confirm kill @fix-0')
   expect(
     await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix-0' }),
   ).toMatchObject({

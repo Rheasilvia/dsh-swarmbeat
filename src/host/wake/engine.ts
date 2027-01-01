@@ -2,9 +2,11 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   evaluateMemberPostWake,
+  isCoordinatorMember,
   isNarratorMember,
   getRoleCapabilities,
   isMemberWakeBlocked,
+  isUserTellPost,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
@@ -65,8 +67,8 @@ export class WakeEngine {
     this.#onWake = options.onWake
     this.#getCurrentTurn = options.getCurrentTurn
     this.#tracksHandoffAdmission = options.tracksHandoffAdmission === true
-    this.#unsub = this.board.onWake((msg, retry, closesRound) =>
-      this.#evaluatePost(msg, retry, closesRound),
+    this.#unsub = this.board.onWake((msg, retry, closesRound, skipSelfRead) =>
+      this.#evaluatePost(msg, retry, closesRound, skipSelfRead),
     )
     this.#unsubscribeChanges = this.board.onChange(() => {
       this.#handoff.invalidate(this.board)
@@ -204,7 +206,12 @@ export class WakeEngine {
     return parkMember(this.#settleDeps, name, options)
   }
 
-  #evaluatePost(msg: DecoratedBoardMessage, retry?: readonly string[], closesRound = false): void {
+  #evaluatePost(
+    msg: DecoratedBoardMessage,
+    retry?: readonly string[],
+    closesRound = false,
+    skipSelfRead = false,
+  ): void {
     if (this.#closed) return
     for (const member of this.board.allMembers()) {
       const late = this.board.hasDeferredRead(msg.seq, member.name)
@@ -221,17 +228,28 @@ export class WakeEngine {
         { concernsMember: (mentionsOnly) => this.board.concerns(member, msg, { mentionsOnly }) },
       )
       if (decision.action === 'self_read') {
+        if (skipSelfRead) continue
         const receivedThrough = Math.max(member.last_read_seq, member.last_nudged_seq)
         const inFlight = this.handedOffSeqs(member)
-        const hasBlockingUnread = this.#unreadFor(member, member.last_read_seq, {
-          mentionsOnly: true,
-        }).some(
-          (unread) =>
-            unread.seq < decision.seq &&
-            (unread.seq > receivedThrough ||
-              inFlight.has(unread.seq) ||
-              this.board.isOmittedNotice(unread.seq, member.name)),
-        )
+        const hasBlockingUnread =
+          this.#unreadFor(member, member.last_read_seq, {
+            mentionsOnly: true,
+          }).some(
+            (unread) =>
+              unread.seq < decision.seq &&
+              (unread.seq > receivedThrough ||
+                inFlight.has(unread.seq) ||
+                this.board.isOmittedNotice(unread.seq, member.name)),
+          ) ||
+          (isCoordinatorMember(member) &&
+            this.board
+              .posts()
+              .some(
+                (post) =>
+                  post.seq > member.last_read_seq &&
+                  post.seq < decision.seq &&
+                  isUserTellPost(post),
+              ))
         if (!hasBlockingUnread) {
           this.board.markRead(member.name, decision.seq)
         }

@@ -324,6 +324,9 @@ const clientConfig: UserConfig = {
     alwaysBundle: (specifier: string) => !isClientExternal(specifier),
   },
   inputOptions: {
+    transform: {
+      jsx: { runtime: 'automatic', importSource: '@client/components' },
+    },
     resolve: {
       conditionNames: [
         nodeEnv === 'development' ? 'development' : 'production',

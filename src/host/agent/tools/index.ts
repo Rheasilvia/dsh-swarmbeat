@@ -41,8 +41,7 @@ function pickParameters(
     if (!key) continue
     const base = source[key]
     if (!base) throw new Error(`Missing parameter "${key}" in tool schema`)
-    const patch = overrides?.[key]
-    out[key] = patch ? { ...base, ...patch } : { ...base }
+    out[key] = { ...base, ...overrides?.[key] }
   }
   return out
 }
@@ -55,14 +54,14 @@ export function projectSwarmToolSchema(options: {
   const { actionNames, isCoordinator, channelsEnabled } = options
   const canAdd = actionNames.includes('add')
   const canCh = channelsEnabled && actionNames.includes('channel')
-  const spec = TOOL_JSON_SCHEMAS.swarm
+  const { variants, parameters, description } = swarmJson
   return {
-    description: `${spec.description} (actions: ${actionNames.join(', ')}).`,
+    description: isCoordinator ? description : canAdd ? variants.worker : variants.member,
     parameters: pickParameters(
-      spec.parameters,
+      parameters,
       [
         'action',
-        'name',
+        canAdd && 'name',
         isCoordinator && 'instruction',
         isCoordinator && 'role',
         canAdd && 'brief',
@@ -82,27 +81,30 @@ export function projectSwarmToolSchema(options: {
         canCh && 'topic',
         isCoordinator && 'mode',
         isCoordinator && 'threshold_ms',
-        isCoordinator && 'reason',
       ],
       {
         action: {
           enum: actionNames,
-          ...(isCoordinator
-            ? {}
-            : { description: spec.variants?.['memberActionDescription'] ?? '' }),
+          ...(!isCoordinator && {
+            description: canAdd ? variants.workerAction : variants.memberAction,
+          }),
         },
+        ...(!isCoordinator &&
+          canAdd && {
+            name: { description: variants.workerName },
+            brief: { description: variants.workerBrief },
+          }),
+        ...(!canAdd && { model: { description: variants.memberModel } }),
       },
     ),
   }
 }
 
-export const projectSwarmThreadToolSchema = (): ProjectedToolSchema => ({
-  description: TOOL_JSON_SCHEMAS.swarm_thread.description,
-  parameters: pickParameters(
-    TOOL_JSON_SCHEMAS.swarm_thread.parameters,
-    Object.keys(TOOL_JSON_SCHEMAS.swarm_thread.parameters),
-  ),
-})
+function projectAll({ description, parameters }: ProjectedToolSchema): ProjectedToolSchema {
+  return { description, parameters: pickParameters(parameters, Object.keys(parameters)) }
+}
+
+export const projectSwarmThreadToolSchema = (): ProjectedToolSchema => projectAll(swarmThreadJson)
 
 export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): ProjectedToolSchema {
   const isC = publicRole === 'coordinator'
@@ -115,12 +117,12 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
       : isW
         ? ['list', 'get', 'update', 'submit']
         : ['list', 'get']
-  const spec = TOOL_JSON_SCHEMAS.swarm_task
-  const filter = { description: spec.variants?.['listFilter'] }
+  const { description, variants, parameters } = swarmTaskJson
+  const filter = { description: variants.listFilter }
   return {
-    description: spec.description,
+    description,
     parameters: pickParameters(
-      spec.parameters,
+      parameters,
       [
         'action',
         'task_id',
@@ -144,14 +146,12 @@ export function projectSwarmTaskToolSchema(publicRole: SwarmPublicRole): Project
         isV && 'reason',
       ],
       {
-        action: {
-          enum: ops,
-          description: spec.variants?.[publicRole] ?? spec.parameters['action']?.['description'],
-        },
-        ...(!isC && !isV ? { thread_id: filter, owner: filter } : {}),
-        ...(isV && spec.variants?.['verifierEvidence']
-          ? { evidence: { description: spec.variants['verifierEvidence'] } }
-          : {}),
+        action: { enum: ops, description: variants[publicRole] },
+        ...(!isC && !isV && { thread_id: filter, owner: filter }),
+        ...(isV && {
+          evidence: { description: variants.verifierEvidence },
+          expected_revision: { description: variants.verifierRevision },
+        }),
       },
     ),
   }
@@ -163,13 +163,11 @@ export function projectPostMessageToolSchema(options: {
   readonly isCoordinator: boolean
 }): ProjectedToolSchema {
   const { channelsEnabled, canSuggest, isCoordinator } = options
-  const spec = TOOL_JSON_SCHEMAS.post_message
+  const { description, variants, parameters } = postMessageJson
   return {
-    description: channelsEnabled
-      ? spec.description
-      : (spec.variants?.['descriptionWithoutChannels'] ?? spec.description),
+    description: channelsEnabled ? description : variants.descriptionWithoutChannels,
     parameters: pickParameters(
-      spec.parameters,
+      parameters,
       [
         'to',
         'text',
@@ -180,18 +178,23 @@ export function projectPostMessageToolSchema(options: {
         channelsEnabled && 'channel',
         canSuggest && 'suggest_prompt',
       ],
-      isCoordinator ? { text: { description: spec.variants?.['coordinatorText'] } } : undefined,
+      isCoordinator
+        ? {
+            to: { description: variants.coordinatorTo },
+            text: { description: variants.coordinatorText },
+          }
+        : undefined,
     ),
   }
 }
 
 export function projectReadBoardToolSchema(channelsEnabled: boolean): ProjectedToolSchema {
-  const spec = TOOL_JSON_SCHEMAS.read_board
+  const { description, parameters } = readBoardJson
   return {
-    description: spec.description,
+    description,
     parameters: pickParameters(
-      spec.parameters,
-      Object.keys(spec.parameters).filter((k) => channelsEnabled || k !== 'channel'),
+      parameters,
+      Object.keys(parameters).filter((k) => channelsEnabled || k !== 'channel'),
     ),
   }
 }
@@ -199,28 +202,27 @@ export function projectReadBoardToolSchema(channelsEnabled: boolean): ProjectedT
 export function projectSwarmWaitToolSchema(
   channelsEnabled: boolean,
   canSuggest: boolean,
+  publicRole: SwarmPublicRole,
 ): ProjectedToolSchema {
-  const spec = TOOL_JSON_SCHEMAS.swarm_wait
+  const { description, variants, parameters } = swarmWaitJson
+  const addressed = channelsEnabled
+    ? parameters.mentions_only.description
+    : variants.mentionsOnlyWithoutChannels
+  const subscription =
+    publicRole === 'monitor' || publicRole === 'narrator'
+      ? variants[publicRole]
+      : publicRole === 'verifier'
+        ? `${variants.verifier} ${addressed}`
+        : addressed
   return {
-    description: spec.description,
+    description,
     parameters: pickParameters(
-      spec.parameters,
+      parameters,
       ['since', 'mentions_only', canSuggest && 'suggest_prompt'],
-      channelsEnabled
-        ? undefined
-        : {
-            mentions_only: {
-              description: spec.variants?.['mentionsOnlyWithoutChannels'] ?? '',
-            },
-          },
+      { mentions_only: { description: subscription } },
     ),
   }
 }
 
-export const projectStageArtifactToolSchema = (): ProjectedToolSchema => ({
-  description: TOOL_JSON_SCHEMAS.stage_artifact.description,
-  parameters: pickParameters(
-    TOOL_JSON_SCHEMAS.stage_artifact.parameters,
-    Object.keys(TOOL_JSON_SCHEMAS.stage_artifact.parameters),
-  ),
-})
+export const projectStageArtifactToolSchema = (): ProjectedToolSchema =>
+  projectAll(stageArtifactJson)

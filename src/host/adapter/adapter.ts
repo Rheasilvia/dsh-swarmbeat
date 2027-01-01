@@ -182,12 +182,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   readonly #liveMember = (m: SwarmMemberRecord) => this.#reg.resolveAgentByName(this.#ctx, m.name)
-  readonly memberTurn = (m: SwarmMemberRecord) => currentMemberTurn(this.#liveMember(m))
+  readonly memberTurn = (m: SwarmMemberRecord) => currentMemberTurn(this.#ctx, this.#reg, m)
   readonly interruptMember: NonNullable<SwarmAgentAdapter['interruptMember']> = (m, p) =>
-    interruptMemberTurn(this.#ctx, this.#liveMember, m, p)
+    interruptMemberTurn(this.#ctx, this.#reg, m, p)
   readonly isMemberStopped: NonNullable<SwarmAgentAdapter['isMemberStopped']> = (m, p) => {
     const session = m.dsh_session_id ?? m.conversation_id
-    if (!m.killed) return confirmMemberStopped(this.#ctx, this.#liveMember(m), p, session)
+    if (!m.killed && (p || m.manual_pause?.state !== 'stopping'))
+      return confirmMemberStopped(this.#ctx, this.#liveMember(m), p, session)
     return (
       !this.#disposed &&
       !this.#attaching.has(m.name) &&

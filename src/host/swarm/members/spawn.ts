@@ -161,7 +161,7 @@ function initialAssignment(
   const { task_id, thread_id } = posted.message
   if (task_id || thread_id)
     notes.unshift(
-      `[board] Initial references ${JSON.stringify({ thread_id, task_id })}. Check current assignment with task get or list.`,
+      `[board] Initial references ${JSON.stringify({ thread_id, task_id })}. These do not assign work. Dispatch may still be in progress. Check current assignment with task get or list before acting.`,
     )
   return {
     kind: 'assignment',
@@ -263,16 +263,21 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       ...promptMeta,
       selection: plan.selection,
       brief: request.brief,
-      beforeActivate: async () =>
-        initialAssignment(
+      beforeActivate: async () => {
+        const entry = await appendBrief()
+        const { text } = initialAssignment(
           board,
           isClosed,
           input.pendingMissedSeqs,
           request.name,
-          await appendBrief(),
+          entry,
           briefText,
           null,
-        ).text,
+        )
+        if (!getRoleCapabilities(promptMeta).canPostMessage) return text
+        const sender = `@${entry.message.agent}`
+        return `[board] From ${sender}. Reply address for this assignment: post_message.to=${JSON.stringify([sender])}.\n\n${text}`
+      },
       systemPrompt: assembled.fullText,
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),

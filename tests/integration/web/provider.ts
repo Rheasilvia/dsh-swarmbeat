@@ -16,6 +16,8 @@ const requestSchema = z.object({
       role: z.string(),
       content: z.array(
         z.object({
+          type: z.string().optional(),
+          tool: z.object({ name: z.string() }).optional(),
           text: z.string().optional(),
           is_error: z.boolean().optional(),
           content: z.array(z.object({ text: z.string() })).optional(),
@@ -23,7 +25,7 @@ const requestSchema = z.object({
       ),
     }),
   ),
-  tools: z.array(z.object({ name: z.string() })).default([]),
+  tools: z.array(z.looseObject({ name: z.string() })).default([]),
 })
 
 type Actor = 'coordinator' | keyof typeof prompts | (string & {})
@@ -64,9 +66,36 @@ function respond(response: ServerResponse, name: string, input?: Input) {
   response.end(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
 }
 
+export function requestActor(
+  text: readonly string[],
+  extraPrompts: ReadonlyMap<string, string>,
+): Actor {
+  const assignments = text.map((line) => {
+    const [first, second] = line.split('\n\n', 2)
+    return first?.startsWith('[board] From @') && first.includes('post_message.to=')
+      ? second
+      : first
+  })
+  for (const [name, brief] of Object.entries(prompts)) {
+    if (assignments.includes('@' + name + ' ' + brief)) return name
+  }
+  for (const [name, brief] of extraPrompts) {
+    const addressed = '@' + name + ' ' + brief
+    if (assignments.includes(addressed) || assignments.includes(brief)) return name
+    if (
+      text.some(
+        (line) => line.startsWith('<fork_notice>') && line.split('\n\n').includes(addressed),
+      )
+    )
+      return name
+  }
+  return 'coordinator'
+}
+
 function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap<string, string>) {
   const { model, thinking, output_config, messages, tools: definitions } = requestSchema.parse(data)
   const tools = definitions.map((t) => t.name)
+  const swarm = definitions.find((tool) => tool.name === 'swarm')
   const messagesFromUser = messages.filter((m) => m.role === 'user')
   const text = messagesFromUser.flatMap((m) => m.content.flatMap((c) => (c.text ? [c.text] : [])))
   const last = messagesFromUser.at(-1)?.content ?? []
@@ -81,19 +110,7 @@ function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap
       })),
   )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
-  const matchPrompt = (name: string, brief: string) =>
-    text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief)
-  const matchExtraPrompt = (name: string, brief: string) =>
-    text.some(
-      (line) =>
-        line.split('\n\n', 1)[0] === '@' + name + ' ' + brief ||
-        line.split('\n\n', 1)[0] === brief ||
-        line.includes('\n\n@' + name + ' ' + brief),
-    )
-  const actor =
-    Object.entries(prompts).find(([name, brief]) => matchPrompt(name, brief))?.[0] ??
-    [...extraPrompts.entries()].find(([name, brief]) => matchExtraPrompt(name, brief))?.[0] ??
-    'coordinator'
+  const actor = requestActor(text, extraPrompts)
   return {
     actor,
     model,
@@ -104,6 +121,26 @@ function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap
     fresh: last.flatMap((block) => (block.text ? [block.text] : [])),
     text,
     tools,
+    definition: (name: string) => {
+      const definition = definitions.find((tool) => tool.name === name)
+      assert(definition, actor + ' missing ' + name)
+      let active = definition['defer_loading'] !== true
+      for (const message of messages) {
+        if (message.role !== 'system') continue
+        for (const part of message.content) {
+          if (part.tool?.name !== name) continue
+          if (part.type === 'tool_addition') active = true
+          if (part.type === 'tool_removal') active = false
+        }
+      }
+      assert(active, actor + ' cannot use ' + name + ' in this request')
+      return definition
+    },
+    sizes: {
+      swarmChars: swarm ? JSON.stringify(swarm).length : 0,
+      toolsChars: JSON.stringify(definitions).length,
+      requestBytes: Buffer.byteLength(JSON.stringify(data)),
+    },
     result,
     say: (message: string) => respond(response, message),
     interruptMeter: () => {

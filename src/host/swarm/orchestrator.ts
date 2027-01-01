@@ -36,6 +36,7 @@ import { StageDiscoveryCoordinator } from './stage/discovery.ts'
 import { StallController } from './stall.ts'
 import type { SwarmToolOutcome } from './commands/outcomes.ts'
 import {
+  buildLiveRestartRecoveryNotice,
   recordMemberTurnEnd,
   TurnStateTracker,
   type PreStepContext,
@@ -283,8 +284,15 @@ export class SwarmOrchestrator {
     if (!this.#isBlocked(n)) recordAdmittedMentions(this.board, n, s, inTurn)
   }
 
-  queueRecoveryNotice(memberName: string, notice: string): void {
+  queueRecoveryNotice(memberName: string, notice: string | (() => string | undefined)): void {
     this.#turns.queueRecoveryNotice(memberName, notice)
+  }
+
+  queueHostRestartRecoveryNotice(): void {
+    if (!this.board.mountRecovery.recovered) return
+    this.#turns.queueRecoveryNotice('coordinator', () =>
+      buildLiveRestartRecoveryNotice(this.board, this.#turns),
+    )
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {

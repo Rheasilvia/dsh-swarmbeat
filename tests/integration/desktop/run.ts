@@ -9,6 +9,8 @@ import { z } from 'zod'
 import { verifyFeedback } from '../web/feedback.ts'
 import { assertPostFinishIsolation, listen } from '../web/provider.ts'
 import { verifyRolesAndVerdicts } from '../web/role-verdict.ts'
+import { verifyTell } from '../web/tell.ts'
+import { verifyMemberControl } from '../web/member-control.ts'
 import {
   history,
   review,
@@ -20,6 +22,7 @@ import {
 } from '../web/scenario.ts'
 import { Desktop } from './app.ts'
 import { runtime } from './runtime.ts'
+import { groupStreamFrames, summarizeReviewFrames } from './stream-capture.ts'
 
 const [repoArg, archiveArg, out, revision] = process.argv.slice(2)
 assert(
@@ -173,6 +176,9 @@ async function run() {
   assertPostFinishIsolation(model.blocked)
   report['feedback'] = await verifyFeedback(page, model, workspace, output)
   await verifyRolesAndVerdicts(page, model, workspace, output, report)
+  const beforeTell = groupStreamFrames(app.streamFrames)
+  report['tell'] = await verifyTell(page, model, record)
+  report['memberControl'] = await verifyMemberControl(page, model, record)
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))
@@ -211,13 +217,17 @@ async function run() {
     'Unexpected un-enveloped multiplexed stream frame',
   )
   assert(app.keepaliveCount >= 1, 'Expected at least one SSE : keepalive heartbeat')
-  assert(app.frames.includes('snapshot #9'))
-  for (const seq of [5, 12, 14])
-    assert.equal(
-      app.frames.filter((frame) => frame === 'message #' + seq).length,
-      1,
-      'event #' + seq,
-    )
+  const groups = groupStreamFrames(app.streamFrames)
+  const [reviewFrames] = groups.values()
+  assert(reviewFrames && reviewFrames.includes('snapshot #9'))
+  const newGroups = [...groups].filter(([id]) => !beforeTell.has(id))
+  assert.equal(newGroups.length, 1)
+  const tellFrames = newGroups[0]?.[1]
+  assert(tellFrames)
+  for (const seq of [5, 10, 12, 14])
+    assert.equal(reviewFrames.filter((f) => f === 'message #' + seq).length, 1, 'review #' + seq)
+  for (const seq of [2, 5])
+    assert.equal(tellFrames.filter((f) => f === 'message #' + seq).length, 1, 'tell #' + seq)
   check('read-only-events')
   await app.stop()
   cli(...command, 'remove', name)
@@ -241,6 +251,7 @@ async function run() {
 }
 try {
   await run()
+  assert.deepEqual(app.serverErrors, [], 'Unexpected Desktop SwarmBeat server errors')
   report['result'] = 'pass'
 } catch (error) {
   const reason = reportError(error, { temp: home, host: repo, archive })
@@ -263,9 +274,12 @@ try {
       .catch(() => undefined)
   }
 } finally {
+  report['serverErrors'] = app.serverErrors
   report['routes'] = [...app.routes]
-  report['frames'] = [...new Set(app.frames)]
+  const timelines = [...groupStreamFrames(app.streamFrames).values()]
+  report['frames'] = summarizeReviewFrames(timelines[0] ?? [])
   report['stream'] = {
+    timelines,
     opens: app.streamOpens.length,
     keepalives: app.keepaliveCount,
     multiplexed: app.streamOpens.length > 0 && app.streamOpens.every((open) => open.hasSwarmIds),

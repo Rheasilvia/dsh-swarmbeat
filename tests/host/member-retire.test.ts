@@ -124,6 +124,7 @@ describe('Ticket 10 graceful member retirement', () => {
         since: swarm.board.head,
         mentionsOnly: true,
       })
+      swarm.acceptUserInput('user-retire', 'confirm retire @writer')
       await swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'writer' })
       const before = deliveries.filter((d) => d.member === 'writer').length
       const closeRound = () =>
@@ -325,6 +326,7 @@ describe('Ticket 10 graceful member retirement', () => {
         mentionsOnly: true,
       })
 
+      swarm.acceptUserInput('user-retire', 'confirm retire @worker-a')
       const retireRes = (await swarm.executeTool('coordinator', 'swarm', {
         action: 'retire',
         name: 'worker-a',
@@ -465,6 +467,7 @@ describe('Ticket 10 graceful member retirement', () => {
       expect(receivedPauses.at(-1)).toBeUndefined()
 
       stopped = true
+      s2.acceptUserInput('user-retire', 'confirm retire @worker-t2')
       const res = (await s2.executeTool('coordinator', 'swarm', {
         action: 'retire',
         name: 'worker-t2',
@@ -493,6 +496,7 @@ describe('private workspace handoff', () => {
       })
       const path = swarm.board.member('writer')!.workspace!.path
       writeFileSync(join(path, 'draft.txt'), 'private')
+      swarm.acceptUserInput('user-kill', 'confirm kill @writer')
       const result = await swarm.executeTool('coordinator', 'swarm', {
         action: 'kill',
         name: 'writer',
@@ -531,13 +535,17 @@ async function privateCopy(stopped: () => boolean = () => true) {
     since: swarm.board.head,
     mentionsOnly: true,
   })
-  const retire = (name = 'author') =>
-    swarm.executeTool('coordinator', 'swarm', { action: 'retire', name })
-  const kill = () =>
-    swarm.executeTool('coordinator', 'swarm', {
+  const retire = (name = 'author') => {
+    swarm.acceptUserInput('user-retire', 'confirm retire @' + name)
+    return swarm.executeTool('coordinator', 'swarm', { action: 'retire', name })
+  }
+  const kill = () => {
+    swarm.acceptUserInput('user-kill', 'confirm kill @author')
+    return swarm.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'author',
     }) as Promise<SwarmKillToolOutcome>
+  }
   return { ...harness, retire, kill, source, workspace, copy: join(workspace.path, 'input') }
 }
 
@@ -749,6 +757,7 @@ describe('revalidation of private workspace handoff', () => {
     writeFileSync(source, 'destination edit')
     const restarted = makeHarness({ root, dir, isMemberStopped: () => true })
     try {
+      restarted.swarm.acceptUserInput('user-retire', 'confirm retire @author')
       await expect(
         restarted.swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'author' }),
       ).resolves.toMatchObject({ retired: true })
@@ -814,6 +823,7 @@ describe('Git worktree release', () => {
           writeFileSync(join(path, state === 'ignored' ? 'local.tmp' : 'README.md'), 'work')
         if (state === 'staged') runGit(path, ['add', 'README.md'])
         if (state === 'stash') runGit(path, ['stash', 'push', '-m', 'pending'])
+        swarm.acceptUserInput('user-kill', 'confirm kill @brancher')
         const result = (await swarm.executeTool('coordinator', 'swarm', {
           action: 'kill',
           name: 'brancher',

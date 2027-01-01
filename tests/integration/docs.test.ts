@@ -589,7 +589,9 @@ it('links the delivery and workspace budget decisions to the model context rules
     expect(ownership).toContain(limit)
   expect(ownership).toContain(context)
   expect(read('AGENTS.md')).toContain(context)
-  expect(read('docs/adr/' + context)).toContain('7_000')
+  const budgets = read('docs/adr/' + context)
+  for (const limit of ['7_000', '8_000', '373_000', '8_500', '459_000', '144_500', '376_000'])
+    expect(budgets).toContain(limit)
 })
 
 it('documents variant, channels, and calibrated protocol behavior in both guides and detail pages', () => {

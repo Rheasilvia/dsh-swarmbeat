@@ -19,7 +19,6 @@ export function omitUndefined<T>(value: Record<string, unknown>): T {
 const str = z.string()
 const nonEmpty = str.min(1)
 const bool = z.boolean()
-const nonNegInt = z.number().int().min(0)
 
 export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
   .object({
@@ -120,34 +119,3 @@ export interface SwarmModelsApiResponse {
   readonly models: readonly SwarmCatalogModel[]
   readonly unavailable_providers?: readonly string[]
 }
-
-export const SwarmSessionExecutorSchema: z.ZodType<SwarmSessionExecutorSnapshot> = z.object({
-  provider: str,
-  model: str,
-  effort: str,
-  createdAt: nonNegInt,
-  rev: nonNegInt,
-})
-
-export const SwarmModelEffortOptionSchema: z.ZodType<SwarmModelEffortOption> = z.object({
-  id: nonEmpty,
-  name: str,
-})
-
-export const SwarmCatalogModelSchema: z.ZodType<SwarmCatalogModel> = z
-  .object({
-    provider: nonEmpty,
-    id: nonEmpty,
-    display_name: str,
-    efforts: z.array(SwarmModelEffortOptionSchema),
-    defaultEffort: nonEmpty.optional(),
-    metadata_status: z.enum(['ready', 'unavailable']),
-  })
-  .transform((value) => omitUndefined<SwarmCatalogModel>(value))
-
-export const SwarmModelsApiResponseSchema: z.ZodType<SwarmModelsApiResponse> = z
-  .object({
-    models: z.array(SwarmCatalogModelSchema),
-    unavailable_providers: z.array(str).optional(),
-  })
-  .transform((value) => omitUndefined<SwarmModelsApiResponse>(value))

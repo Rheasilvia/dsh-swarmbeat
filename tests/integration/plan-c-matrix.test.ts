@@ -18,6 +18,7 @@ import {
 } from '@shared'
 import { assembleSystemPrompt } from '@host/agent'
 import { ScriptedSwarmAdapter } from '../host/swarm/scripted/adapter.ts'
+import { MAX_PROMPT_RESOURCE_BYTES } from './archive.ts'
 
 const tempDirs: string[] = []
 
@@ -403,6 +404,7 @@ describe('Plan C V1-V10 integration matrix', () => {
         since: swarm.board.head,
         mentionsOnly: true,
       })
+      swarm.acceptUserInput('user-retire', 'confirm retire @w1')
       await swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'w1' })
       expect(swarm.board.liveWorkerCount()).toBe(0)
       const member = swarm.board.member('w1')!
@@ -648,7 +650,7 @@ describe('Plan C V1-V10 integration matrix', () => {
     expect(passiveCoord.sections[0]?.text).not.toContain('## Swarm Monitor (Active Mode)')
 
     const compressed = readFileSync(join(process.cwd(), 'lib/prompts.br'))
-    expect(compressed.length).toBeLessThanOrEqual(8_300)
+    expect(compressed.length).toBeLessThanOrEqual(MAX_PROMPT_RESOURCE_BYTES)
     const decoded = JSON.parse(brotliDecompressSync(compressed).toString('utf8')) as unknown[]
     expect(decoded.length).toBeGreaterThanOrEqual(25)
   })

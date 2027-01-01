@@ -6,6 +6,15 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.7
+
+[GitHub Release `v0.3.7`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.7) · [ADR-0036](adr/0036-explicit-board-delivery.md) · [ADR-0038](adr/0038-model-context-budget.md)
+
+- **选择收件人。** 在根会话里用 `@` 提及成员，协调者会收到相关成员信息。要直接投递给一名工作者或验证者，可用 `/tell <成员> <消息>`。消息在共享看板可见，命令本身不会启动协调者的新回合。成员定向汇报时仍可唤醒协调者。
+- **在两处查看原文。** 发送成功后，主聊天显示收件人、正文和帖号，侧栏打开成员对话。点击历史回执可以重新查看，不会重复发送。发送失败时会显示原因，侧栏保持原状。
+- **区分待命与复核。** 成员默认等待定向消息。重启后，协调者响应看板回报时，只有当前轮次存在指派给该验证者的独立待审提交，才能唤醒已停止的验证者。宿主在发帖时重新检查。用户仍可直接要求成员上线待命。手动暂停后用 `resume` 恢复。
+- **让交接信息更清楚。** 指派消息带有回复地址。工具说明区分进度更新和提交复核，并提示负责人何时重新读取任务版本。验证者访问文件路径和工作目录时增加了范围检查。
+
 ## v0.3.6
 
 [GitHub Release `v0.3.6`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.6) · [ADR-0042](adr/0042-dsh-04-session-lifecycle-stage-code-viewer-and-multidir-boundary.md)

@@ -8,7 +8,9 @@ import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnTriggerView.module.css'
 import {
+  matchesTellDelivery,
   resolveTurnTriggerViewModel,
+  type SentTell,
   type TurnTriggerNodeData,
 } from '@client/features/chat/turn/trigger'
 
@@ -18,19 +20,32 @@ export interface SwarmTurnTriggerViewProps {
   readonly node: { readonly data: SwarmTurnTriggerNodeData }
   readonly t: Translate<SwarmLocaleKey>
   readonly onOpenBoard?: () => void
+  readonly tells?: readonly SentTell[]
+  readonly working?: boolean
 }
 
-export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerViewProps) {
+export function SwarmTurnTriggerView({
+  node,
+  t,
+  onOpenBoard,
+  tells,
+  working,
+}: SwarmTurnTriggerViewProps) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   const model = resolveTurnTriggerViewModel(node.data, t('chat.wakeTitle'))
 
   if (model.kind === 'board-wake') {
-    return (
+    const delivered =
+      tells?.filter((sent) => matchesTellDelivery(model.parsed, sent, working)) ?? []
+    const label = (sent: SentTell) =>
+      `${t('chat.tellYou')} → @${sent.target} · /tell #${String(sent.seq)}`
+    const single = model.parsed?.items.length === 1 ? delivered[0] : undefined
+    const notice = working ? null : (
       <BoardWakeNotice
         parsed={model.parsed}
         rawBodyText={model.bodyText}
-        summary={model.summary}
+        summary={single ? label(single) : model.summary}
         surface="block"
         clock={model.clock}
         {...(model.iso !== undefined ? { iso: model.iso } : {})}
@@ -39,6 +54,24 @@ export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerV
         hideRawLabel={t('chat.wakeHideRaw')}
         {...(onOpenBoard !== undefined ? { onOpenBoard } : {})}
       />
+    )
+    if (delivered.length === 0) return notice
+    return (
+      <div
+        className={cx(
+          tokensCss['swarmTokens'],
+          primitives['col'],
+          primitives['minW0'],
+          css['delivery'],
+        )}
+      >
+        {delivered.map((sent) => (
+          <article className={css['message']} key={sent.seq} aria-label={label(sent)} dir="auto">
+            {sent.message}
+          </article>
+        ))}
+        {notice}
+      </div>
     )
   }
 

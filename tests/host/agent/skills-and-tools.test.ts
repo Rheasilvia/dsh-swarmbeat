@@ -46,6 +46,86 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     }
   })
 
+  it('stores complete member name descriptions and selects them without fragments for each role', () => {
+    const source = TOOL_JSON_SCHEMAS.swarm
+    const coordinatorName = source.parameters['name']?.['description']
+    const workerName = source.variants?.['workerName']
+    expect(coordinatorName).toMatch(
+      /^Required for add\/stop\/interrupt\/resume\/kill\/retire\. .*fresh name/,
+    )
+    expect(workerName).toMatch(/^Required for add\/kill\. .*fresh name/)
+    const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+    for (const channels of [true, false]) {
+      for (const role of ['coordinator', 'worker'] as const) {
+        const { swarm } = buildSwarmToolsForMember(execute, role, { role, channels })
+        const props = propsOf(swarm)
+        expect(props['name']?.description).toBe(
+          role === 'coordinator' ? coordinatorName : workerName,
+        )
+        const actions = props['action']?.enum ?? []
+        const named = actions.filter((action) =>
+          ['add', 'stop', 'interrupt', 'resume', 'kill', 'retire'].includes(action),
+        )
+        expect(props['name']?.description?.split('.')[0]).toBe(`Required for ${named.join('/')}`)
+      }
+    }
+  })
+
+  it.each([true, false])(
+    'explains conditional swarm arguments before dispatch, channels=%s',
+    (channels) => {
+      const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+      for (const identity of [
+        { role: 'coordinator' },
+        { role: 'worker' },
+        { role: 'worker', duty: 'verifier' },
+        { role: 'monitor' },
+        { role: 'narrator' },
+      ] as const) {
+        const { swarm } = buildSwarmToolsForMember(execute, identity.role, {
+          ...identity,
+          channels,
+        })
+        const props = propsOf(swarm)
+        expect(swarm.parameters).toHaveProperty('required', ['action'])
+        for (const [key, field] of Object.entries(props))
+          expect(field.description, key).toMatch(/\S/)
+        expect(props['provider']?.description).toMatch(/provider.*requires model/i)
+        if (identity.role === 'monitor' || identity.role === 'narrator' || 'duty' in identity) {
+          expect(props['action']?.enum).toEqual(['status', 'models', 'model'])
+          expect(props['action']?.description).toMatch(/own model/i)
+          expect(props['name']).toBeUndefined()
+          continue
+        }
+        expect(props['n']?.description).toMatch(/1.*-1/)
+        expect(props['tasks']?.description).toMatch(/nonempty.*match.*n/i)
+        expect(props['model']?.description).toMatch(/self.*omit.*inherit/i)
+        expect(props['action']?.description).toMatch(/confirm.*@name/i)
+        expect(props['paths']?.description).toMatch(/only.*fresh share/i)
+        expect(props['op']?.description ?? '').toMatch(channels ? /required.*channel/i : /^$/)
+        if (channels) {
+          expect(props['channel']?.description).toMatch(/except list.*name.*self/i)
+          expect(props['topic']?.description).toMatch(/create.*1024/i)
+        }
+        if (identity.role === 'coordinator') {
+          expect(swarm.description).toMatch(
+            /stopped.*direct.*post_message.*board wake.*pending.*review/i,
+          )
+          expect(swarm.description).toMatch(/past standby requests.*current direct user turn/i)
+          expect(swarm.description).toMatch(
+            /explicit user request.*existing member.*post_message directly.*do not create or change tasks.*assign a reviewer.*standby/i,
+          )
+          expect(props['instruction']?.description).toMatch(/stop.*no brief/i)
+          expect(props['mode']?.description).toMatch(/required.*monitor/i)
+          expect(props['threshold_ms']?.description).toContain('86400000')
+          expect(props['title']?.description).toContain('120')
+        } else {
+          expect(swarm.description).not.toMatch(/assign a reviewer just for standby/i)
+        }
+      }
+    },
+  )
+
   it('exposes capped 7-tool SWARM_TOOL_NAMES with role-pruned swarm_thread and swarm_task schemas', () => {
     expect(SWARM_TOOL_NAMES).toEqual([
       'swarm',
@@ -66,10 +146,44 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     expect(Object.keys(coordTools).sort()).toEqual([...SWARM_TOOL_NAMES].sort())
     const coordSwarmProps = propsOf(coordTools.swarm)
     expect(coordSwarmProps['action']?.enum).not.toContain('task')
+    expect(coordSwarmProps['action']?.enum).toContain('stop')
+    expect(coordSwarmProps['instruction']?.description).toMatch(/stop.*interrupt.*waiting/i)
+    expect(coordSwarmProps['action']?.description).toMatch(/user.*confirm/i)
+    expect(coordSwarmProps['action']?.description).toMatch(/kill.*force.*retire.*idle/i)
+    expect(coordSwarmProps['instruction']?.description).toMatch(
+      /required.*stop.*interrupt.*verbatim/i,
+    )
+    expect(coordTools.swarm.description).toMatch(
+      /waiting.*online.*stop.*offline.*stopped.*direct.*post_message.*\["@name"\].*interrupt.*pause.*resume/i,
+    )
+    expect(coordTools.swarm.description).toMatch(
+      /resume only a manual pause.*never use resume for a stopped member.*rejected delivery/i,
+    )
+    expect(coordSwarmProps['name']?.description).toMatch(
+      /required for add.*stop.*interrupt.*resume.*kill.*retire/i,
+    )
+    expect(coordSwarmProps['action']?.description).toMatch(
+      /permanent.*confirm <action> @name.*alone/i,
+    )
+    expect(coordSwarmProps['brief']?.description).toMatch(/interrupt.*restart.*resume/i)
+    expect(coordSwarmProps['instruction']?.description).toMatch(/(entire|full).*latest user/i)
+    expect(coordSwarmProps['model']?.description).toMatch(/model only/i)
+    expect(coordSwarmProps['provider']?.description).toMatch(/requires model/i)
+    expect(coordSwarmProps['instruction']?.description).toMatch(
+      /only the full latest user message.*all requested actions.*never include prior messages.*worker context.*board text/i,
+    )
+    expect(coordSwarmProps['role']?.description).toMatch(
+      /worker.*writ.*verifier.*read-only.*sandbox.*browser/i,
+    )
+    expect(coordSwarmProps['action']?.description).toMatch(/integrate.*edits.*kill/i)
+    expect(coordSwarmProps['reason']).toBeUndefined()
     expect(coordSwarmProps['task_op']).toBeUndefined()
     const threadProps = propsOf(coordTools.swarm_thread!)
     expect(threadProps['action']?.enum).toEqual(['set_goal', 'create', 'update', 'list'])
     const coordTaskProps = propsOf(coordTools.swarm_task!)
+    expect(coordTaskProps['owner']?.description).toMatch(
+      /worker owner.*filter.*verifier cannot own.*assign_reviewer.*reviewer_id.*already assigned.*post_message/i,
+    )
     expect(coordTaskProps['action']).toHaveProperty(
       'description',
       expect.stringMatching(/update.*state.*move.*thread_id/i),
@@ -90,6 +204,14 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       channels: true,
     })
     expect(workerTools.swarm_thread).toBeUndefined()
+    const workerControl = propsOf(workerTools.swarm)
+    for (const action of ['stop', 'interrupt', 'resume', 'retire']) {
+      expect(workerControl['action']?.enum).not.toContain(action)
+    }
+    expect(workerControl['instruction']).toBeUndefined()
+    expect(workerControl['brief']?.description).not.toMatch(/interrupt|resume/)
+    expect(workerControl['action']?.description).toMatch(/kill.*confirm/i)
+    expect(workerControl['name']?.description).toContain('Required for add/kill.')
     expect(workerTools.stage_artifact).toBeDefined()
     const workerTaskProps = propsOf(workerTools.swarm_task!)
     expect(workerTaskProps['action']?.enum).toEqual(['list', 'get', 'update', 'submit'])
@@ -109,6 +231,10 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     })
     expect(verifierTools.swarm_thread).toBeUndefined()
     expect(verifierTools.stage_artifact).toBeUndefined()
+    expect(JSON.stringify(verifierTools.swarm)).not.toMatch(
+      /\b(stop|interrupt|resume|kill|retire|add)\b/,
+    )
+    expect(propsOf(verifierTools.swarm)['name']).toBeUndefined()
     const verifierTaskProps = propsOf(verifierTools.swarm_task!)
     expect(verifierTaskProps['action']?.enum).toEqual(['list', 'get', 'verdict'])
     expect(verifierTaskProps['submission_id']).toBeDefined()
@@ -135,6 +261,44 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
   })
 
   it.each([true, false])(
+    'preserves the board filters and their descriptions for every role with channels=%s',
+    (channels) => {
+      const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+      const fields = [
+        'since',
+        'limit',
+        'seqs',
+        'member',
+        'direction',
+        'kind',
+        'task_id',
+        'thread_id',
+        'query',
+        'include_delivery',
+        'status',
+      ]
+      if (channels) fields.push('channel')
+      for (const identity of [
+        { role: 'coordinator' },
+        { role: 'worker' },
+        { role: 'worker', duty: 'verifier' },
+        { role: 'monitor' },
+        { role: 'narrator' },
+      ] as const) {
+        const { read_board } = buildSwarmToolsForMember(execute, identity.role, {
+          ...identity,
+          channels,
+        })
+        const properties = propsOf(read_board)
+        expect(Object.keys(properties).sort()).toEqual([...fields].sort())
+        for (const key of fields) expect(properties[key]?.description, key).toMatch(/\S/)
+        expect(properties['direction']?.description).toMatch(/requires member.*default.*either/i)
+        expect(properties['direction']?.enum).toEqual(['authored', 'addressed', 'either'])
+      }
+    },
+  )
+
+  it.each([true, false])(
     'exposes explicit delivery to every posting role with channels=%s',
     (channels) => {
       const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
@@ -144,7 +308,11 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         { role: 'worker', duty: 'verifier' },
         { role: 'monitor' },
       ] as const) {
-        const { post_message: post, swarm } = buildSwarmToolsForMember(execute, identity.role, {
+        const {
+          post_message: post,
+          swarm,
+          swarm_wait: wait,
+        } = buildSwarmToolsForMember(execute, identity.role, {
           ...identity,
           channels,
         })
@@ -158,10 +326,27 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         expect(contract).toContain('@all')
         expect(contract.includes('@#channel')).toBe(channels)
         expect(contract).toMatch(/text never routes/i)
+        for (const field of ['kind', 'task_id', 'thread_id']) {
+          expect(propsOf(post)[field]?.description).toBeTruthy()
+        }
         if (identity.role === 'coordinator') {
           expect(contract).toMatch(/\[done\] stops workers.*alone and last/i)
+          expect(propsOf(post)['text']?.description).toMatch(/keep.*active.*wait/i)
+          expect(propsOf(post)['to']?.description).toMatch(
+            /board wake after restart.*stopped verifier.*pending review this round.*task_id.*standby.*direct user/i,
+          )
         } else {
+          expect(propsOf(post)['to']?.description).toMatch(/\["@coordinator"\].*DSH.*lead/i)
           expect(contract).not.toMatch(/closes with|alone and last/i)
+          expect(propsOf(post)['to']?.description).not.toMatch(/board wake after restart/i)
+          expect(swarm.description).not.toMatch(/resume only a manual pause/i)
+        }
+        const subscription = propsOf(wait)['mentions_only']?.description
+        if (identity.role === 'monitor') {
+          expect(subscription).toMatch(/always.*addressed/i)
+        } else {
+          expect(subscription).toMatch(/addressed only.*default.*false.*explicit.*all.*others/i)
+          if ('duty' in identity) expect(subscription).toMatch(/standby/i)
         }
         if (identity.role === 'monitor' || 'duty' in identity) {
           expect(propsOf(swarm)['paths']).toBeUndefined()
@@ -182,6 +367,19 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       }
     },
   )
+
+  it('distinguishes independent submissions from progress updates and fresh reads from ownership', () => {
+    const execute = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+    const task = buildSwarmToolsForMember(execute, 'worker', { role: 'worker' }).swarm_task
+    const fields = propsOf(task!)
+    expect(fields['action']?.description).toMatch(/owner.*update.*state.*progress/i)
+    expect(fields['action']?.description).toMatch(/owner.*null.*get again.*before.*update/i)
+    expect(fields['summary']?.description).toMatch(/submit only.*independent.*not.*update/i)
+    expect(fields['evidence']?.description).toMatch(
+      /submit.*not.*update.*seq.*artifact_id.*revision/i,
+    )
+    expect(fields['expected_revision']?.description).toMatch(/revision.*get.*before/i)
+  })
 
   it('executes Turn-1 planning, flat-arg worker submit, and flat-arg verifier verdict end to end', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-archb-e2e-'))
@@ -251,16 +449,58 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       })
       orch.board.updateMemberMetadata('qa-rev', { confinement: 'verified' })
 
+      const inspect = (actor: string) =>
+        orch.executeTool(actor, 'swarm_task', {
+          action: 'get',
+          task_id: 't-csv',
+        })
+      for (const observer of ['api-owner', 'qa-rev']) {
+        const snapshot = await inspect(observer)
+        expect(snapshot).toMatchObject({ task: { revision: 1, owner: null } })
+        expect(snapshot).toHaveProperty(
+          'next_action',
+          expect.stringMatching(/assignment.*in progress.*standby/i),
+        )
+      }
+      expect(await inspect('coordinator')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/assign a live Worker/i),
+      )
+
       await orch.executeTool('coordinator', 'swarm_task' as never, {
         action: 'assign',
         task_id: 't-csv',
         owner: 'api-owner',
       })
+      expect(await inspect('qa-rev')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/assignment.*in progress/i),
+      )
+      expect(await inspect('coordinator')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/assign_reviewer/i),
+      )
       await orch.executeTool('coordinator', 'swarm_task' as never, {
         action: 'assign_reviewer',
         task_id: 't-csv',
         reviewer_id: 'qa-rev',
       })
+      expect(await inspect('qa-rev')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/wait.*submission/i),
+      )
+      expect(await inspect('api-owner')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/submit.*coordinator/i),
+      )
+      await expect(
+        orch.executeTool('api-owner', 'swarm_task', {
+          action: 'update',
+          task_id: 't-csv',
+          expected_revision: 1,
+          state: 'in_progress',
+        }),
+      ).rejects.toThrow(/revision/i)
 
       await expect(
         orch.executeTool('api-owner', 'swarm_thread' as never, {
@@ -287,6 +527,24 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
         evidence: [{ artifact_id: staged.artifactId, revision: staged.revision }],
       })) as unknown as { ok: boolean; submission: { id: string } }
       expect(submitted.ok).toBe(true)
+      expect(await inspect('qa-rev')).toHaveProperty(
+        'next_action',
+        expect.stringContaining(submitted.submission.id),
+      )
+      expect(await inspect('qa-rev')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/in memory.*temporary.*worker/i),
+      )
+      expect(await inspect('coordinator')).not.toHaveProperty(
+        'next_action',
+        expect.stringMatching(/temporary/i),
+      )
+      orch.board.updateMemberMetadata('qa-rev', { confinement: 'unverified' })
+      expect(await inspect('qa-rev')).toHaveProperty(
+        'next_action',
+        expect.stringMatching(/unverified.*do not accept.*@coordinator/i),
+      )
+      orch.board.updateMemberMetadata('qa-rev', { confinement: 'verified' })
 
       const refreshedVerifier = (await orch.executeTool('qa-rev', 'swarm_task' as never, {
         action: 'get',
@@ -612,6 +870,54 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
     })
     return orch
   }
+
+  it('marks an unassigned ordinary revision as unusable for worker updates during dispatch', async () => {
+    const orch = threadHarness()
+    const task_id = 't-readme'
+    await orch.executeTool('coordinator', 'swarm_thread', {
+      action: 'create',
+      title: 'Documentation',
+    })
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'create',
+      task_id,
+      title: 'Inspect README.md',
+      acceptance: 'Report gaps',
+      review_policy: 'ordinary',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'doc-worker',
+      brief: 'Read README.md and report gaps',
+      task_id,
+    })
+    const inspect = (actor: string) =>
+      orch.executeTool(actor, 'swarm_task', { action: 'get', task_id })
+    const update = (expected_revision: number) =>
+      orch.executeTool('doc-worker', 'swarm_task', {
+        action: 'update',
+        task_id,
+        state: 'done',
+        expected_revision,
+      })
+    expect(await inspect('coordinator')).not.toHaveProperty('next_action')
+    const initial = await inspect('doc-worker')
+    expect(initial).toMatchObject({ task: { owner: null, revision: 1 } })
+    expect(initial).toHaveProperty(
+      'next_action',
+      expect.stringMatching(/unassigned.*revision.*get again.*before.*update/i),
+    )
+    await orch.executeTool('coordinator', 'swarm_task', {
+      action: 'assign',
+      task_id,
+      owner: 'doc-worker',
+    })
+    await expect(update(1)).rejects.toThrow(/revision conflict/i)
+    const current = await inspect('doc-worker')
+    expect(current).toMatchObject({ task: { owner: 'doc-worker', revision: 2 } })
+    expect(current).not.toHaveProperty('next_action')
+    await expect(update(2)).resolves.toMatchObject({ task: { state: 'done', revision: 3 } })
+  })
 
   it('auto-binds a sole thread on create but refuses absent or ambiguous threads', async () => {
     const orch = threadHarness()

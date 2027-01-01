@@ -2,7 +2,8 @@
   "name": "post_message",
   "description": "Board post. Text never routes. Broadcasts (@all, group:dev, @#channel) never restore stopped members.",
   "variants": {
-    "coordinatorText": "[done] stops workers. Call alone and last with to:[], no mentions. Cite #seq and checks. [stall] blocker/action. Own line: Screenshot: <path> | <caption>.",
+    "coordinatorTo": "[] board only, [\"@name\"] exact, group:dev numbered workers. On a board wake after restart, leave a stopped verifier offline unless assigned a pending review this round. If several are pending, specify task_id. A standby report, an open swarm or a past wake does not qualify. Honor explicit wake requests in direct user turns.",
+    "coordinatorText": "[done] stops workers. To keep the team active, report to the user and wait even after acceptance. To close, call alone and last with to:[], no mentions. Cite #seq and checks. [stall] blocker/action. Own line: Screenshot: <path> | <caption>.",
     "descriptionWithoutChannels": "Board post. Text never routes. Broadcasts (@all, group:dev) never restore stopped members."
   },
   "parameters": {
@@ -12,7 +13,7 @@
       "items": {
         "type": "string"
       },
-      "description": "[] board only, [\"@name\"] exact, group:dev numbered workers."
+      "description": "Report to [\"@coordinator\"]. DSH's lead label is not a board address. Helpers report to their owner. [\"@name\"] exact board name, [] board only, group:dev numbered workers."
     },
     "text": {
       "type": "string",
@@ -25,13 +26,16 @@
     },
     "kind": {
       "type": "string",
+      "description": "Post category. Neither routes nor closes the swarm.",
       "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"]
     },
     "task_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Link an existing task, without assigning it."
     },
     "thread_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Existing thread. Must match task_id when both are set."
     },
     "channel": {
       "type": "string",

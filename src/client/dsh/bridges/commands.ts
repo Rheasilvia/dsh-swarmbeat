@@ -4,7 +4,6 @@ import type {
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { useCallback, useSyncExternalStore } from 'react'
 import {
   isCoordinatorMember,
   isSafeSwarmId,
@@ -12,7 +11,11 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import { isNonRootSessionSummary, isRecord, readSwarmProjection } from './projection.ts'
-import { extractInheritedSeedCutFromEntries, type SessionsHolder } from './usage.ts'
+import {
+  extractInheritedSeedCutFromEntries,
+  useSessionEvents,
+  type SessionsHolder,
+} from './usage.ts'
 
 export const SWARM_HISTORICAL_COMMAND_NODE_KIND = 'agy-swarm-historical-command' as const
 
@@ -22,7 +25,6 @@ const BARE_BEAT_SUCCESS_TEXTS = new Set<string>([
   'SwarmBeat activated. /beat is deprecated; send /swarmit [goal] to start work.',
   'SwarmBeat activated. Send /beat [goal] to start work.',
 ])
-const NOOP_UNSUB = (): void => undefined
 
 export type HistoricalBeatResultEvidence =
   { readonly kind: 'explicit'; readonly swarmId: string } | { readonly kind: 'bare' }
@@ -283,23 +285,13 @@ export const swarmHistoricalCommandDefinition: ConversationNodeDefinition<Histor
   }
 
 function readWindowHistoricalEvidence(
-  sessionsHolder: SessionsHolder,
-  sessionId: string,
+  entries: readonly unknown[],
+  inherited: number,
 ): WindowHistoricalEvidence {
-  const handle = sessionsHolder.get()
-  const baseMinOwnSeq = handle?.readInheritedEventCount?.(sessionId) ?? 0
-  const eventSource = handle?.getEventSource?.(sessionId) ?? null
-  if (eventSource === null) {
-    return { minOwnSeq: baseMinOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
-  }
-  const snapshot = eventSource.getSnapshot()
-  if (!isRecord(snapshot) || !Array.isArray(snapshot['entries'])) {
-    return { minOwnSeq: baseMinOwnSeq, legacyRecords: [], malformedLegacySeqs: [] }
-  }
-  const minOwnSeq = extractInheritedSeedCutFromEntries(snapshot['entries'], baseMinOwnSeq)
+  const minOwnSeq = extractInheritedSeedCutFromEntries(entries, inherited)
   const legacyRecords: HistoricalLegacyStateRecord[] = []
   const malformedLegacySeqs: number[] = []
-  for (const item of snapshot['entries']) {
+  for (const item of entries) {
     if (!isRecord(item) || item['type'] !== 'event') continue
     const ev = item['event']
     if (!isRecord(ev) || !isNonNegativeSafeInt(ev['seq'])) continue
@@ -330,35 +322,9 @@ export function useHistoricalBeatBoardId(
   )
   const isNonRoot = useSessions((state) => isNonRootSessionSummary(state, sessionId))
 
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      if (sessionId.length === 0) return NOOP_UNSUB
-      let unsubEvents: (() => void) | null = null
-      const bindEvents = (): void => {
-        unsubEvents?.()
-        unsubEvents = null
-        const source = sessionsHolder.get()?.getEventSource?.(sessionId) ?? null
-        if (source !== null) {
-          unsubEvents = source.subscribe(listener)
-        }
-      }
-      bindEvents()
-      const unsubHolder = sessionsHolder.subscribe(() => {
-        bindEvents()
-        listener()
-      })
-      return () => {
-        unsubHolder()
-        unsubEvents?.()
-        unsubEvents = null
-      }
-    },
-    [sessionId, sessionsHolder],
-  )
-
-  const getSnapshot = useCallback((): string | null => {
-    if (sessionId.length === 0) return null
-    const windowEvidence = readWindowHistoricalEvidence(sessionsHolder, sessionId)
+  return useSessionEvents(sessionsHolder, sessionId, (entries, inherited) => {
+    if (!sessionId) return null
+    const windowEvidence = readWindowHistoricalEvidence(entries, inherited)
     return resolveVerifiedHistoricalBeatBoardId({
       sessionId,
       runSeq: data.runSeq,
@@ -370,15 +336,5 @@ export function useHistoricalBeatBoardId(
       malformedWindowLegacySeqs: windowEvidence.malformedLegacySeqs,
       projectionLegacyRecord: legacyProjection,
     })
-  }, [
-    data.doneSeq,
-    data.evidence,
-    data.runSeq,
-    isNonRoot,
-    legacyProjection,
-    sessionId,
-    sessionsHolder,
-  ])
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  })
 }

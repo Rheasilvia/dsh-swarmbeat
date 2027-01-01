@@ -16,39 +16,39 @@ const PUBLIC_IDENTITIES = [
 
 const CONTEXT_LIMITS = {
   coordinator: {
-    base: [2261, 2261, 4128],
-    coordination: [2403, 2403, 4270],
-    sizing: [1990, 1990, 3857],
-    tools: 7943,
-    withCatalog: 8233,
+    base: [2365, 2365, 4202],
+    coordination: [2507, 2507, 4344],
+    sizing: [2094, 2094, 3931],
+    tools: 11085,
+    withCatalog: 11375,
   },
   worker: {
-    base: [890, 1004, 2182],
-    coordination: [920, 1034, 2212],
-    sizing: [1022, 1136, 2314],
-    tools: 5786,
-    withCatalog: 6041,
+    base: [923, 1037, 2215],
+    coordination: [953, 1067, 2245],
+    sizing: [1055, 1169, 2347],
+    tools: 7691,
+    withCatalog: 7946,
   },
   verifier: {
-    base: [697, 816, 816],
-    coordination: [697, 816, 816],
-    sizing: [697, 816, 816],
-    tools: 4034,
-    withCatalog: 4189,
+    base: [979, 1098, 1098],
+    coordination: [979, 1098, 1098],
+    sizing: [979, 1098, 1098],
+    tools: 4546,
+    withCatalog: 4701,
   },
   monitor: {
     base: [1064, 1180, 1180],
     coordination: [1064, 1180, 1180],
     sizing: [1064, 1180, 1180],
-    tools: 2796,
-    withCatalog: 2920,
+    tools: 3143,
+    withCatalog: 3267,
   },
   narrator: {
     base: [385, 763, 3530],
     coordination: [385, 763, 3530],
     sizing: [385, 763, 3530],
-    tools: 2591,
-    withCatalog: 2785,
+    tools: 2622,
+    withCatalog: 2816,
   },
 } as const
 
@@ -150,6 +150,13 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           )
         }
         const surface = `${protocol}\n${toolsText}`
+        if (identity.publicRole === 'coordinator') {
+          for (const prompt of [eager, fallback]) {
+            expect(prompt.fullText, key).toMatch(
+              /keep.*active.*after.*accept.*otherwise.*close once/i,
+            )
+          }
+        }
         if (identity.publicRole === 'worker') {
           expect(protocol, key).toMatch(/downstream callers.*maintenance costs/i)
           expect(protocol, key).toMatch(/simpler.*risks/i)
@@ -157,6 +164,7 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
             /ordinary work[\s\S]{0,80}independent review[\s\S]{0,80}submit/i,
           )
           expect(surface, key).toMatch(/reviewer[\s\S]{0,40}submission/i)
+          expect(protocol, key).toMatch(/reviewer.*submission ID via the coordinator if requested/i)
           expect(surface, key).toMatch(/artifact_id.*revision/i)
           expect(surface, key).not.toContain('action:"verdict"')
         }
@@ -167,12 +175,15 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/disprove.*counterexamples?.*affected callers/i)
           expect(protocol, key).toMatch(/read-only/i)
           expect(protocol, key).toMatch(/never write scripts|do not write scripts/i)
+          expect(protocol, key).toMatch(/temporary.*build.*worker/i)
           expect(protocol, key).toMatch(/missing tests.*rerun/i)
           expect(protocol, key).toMatch(/expected[\s\S]{0,20}observed[\s\S]{0,40}untested risks/i)
           expect(protocol, key).toMatch(/untested risks to the owner/i)
           expect(surface, key).toMatch(/assigned[\s\S]{0,20}reviewer/i)
           expect(surface, key).toMatch(/owners?[\s\S]{0,40}`?submit`?/i)
           expect(protocol, key).toMatch(/unowned tasks to the coordinator/i)
+          expect(protocol, key).toMatch(/assigned workspace.*board.*evidence/i)
+          expect(protocol, key).toMatch(/session.*missing.*proof/i)
           expect(surface, key).toMatch(/confinement/i)
           expect(protocol, key).not.toContain('action:"submit"')
           expect(protocol, key).toMatch(/in memory/i)

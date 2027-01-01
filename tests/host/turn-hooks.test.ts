@@ -1162,6 +1162,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       mock.agents.set(agent.id, worker)
     }
 
+    orchestrator.acceptUserInput('user-retire', 'confirm retire @alpha')
     const res = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'retire',
       name: 'alpha',
@@ -1179,6 +1180,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       list: () => [{ status: 'completed', owner: detach.alphaHandle.agent.id }],
     })
     detach.mock.agents.delete(detach.alphaHandle.agent.id)
+    detach.orchestrator.acceptUserInput('user-retire', 'confirm retire @alpha')
     await expect(
       detach.orchestrator.executeTool('coordinator', 'swarm', { action: 'retire', name: 'alpha' }),
     ).resolves.toMatchObject({ ok: true, name: 'alpha', retired: true })

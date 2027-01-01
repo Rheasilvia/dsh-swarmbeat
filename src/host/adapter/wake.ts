@@ -17,6 +17,12 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly form: 'notice'
       readonly summary: string
     }
+    'agy-swarm/worker-card': {
+      readonly kind: 'agy-swarm/worker-card'
+      readonly form: 'notice'
+      readonly summary: string
+      readonly members?: readonly string[]
+    }
   }
 }
 
@@ -79,6 +85,19 @@ export function makeHeadHookMessage(text: string): UserMessage {
       kind: 'agy-swarm/head-hook',
       form: 'notice',
       summary: boundContextSummary(text),
+    },
+  })
+}
+
+export function makeWorkerCardMessage(text: string, members: readonly string[]): UserMessage {
+  const label = members.map((name) => `@${name}`).join(', ')
+  return createUserMessage({
+    content: [{ type: 'text', text }],
+    source: {
+      kind: 'agy-swarm/worker-card',
+      form: 'notice',
+      summary: capSummaryBytes(`SwarmBeat context: ${label}`),
+      members: [...members],
     },
   })
 }

@@ -6,6 +6,15 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.7
+
+[GitHub Release `v0.3.7`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.7) · [ADR-0036](adr/0036-explicit-board-delivery.md) · [ADR-0038](adr/0038-model-context-budget.md)
+
+- **Choose who receives the message.** In the root chat, an `@` mention gives the coordinator context about a member. Use `/tell <member> <message>` to post directly to one worker or verifier on the shared board. The command starts no coordinator turn. An addressed reply can wake the coordinator.
+- **Find the original text in both chats.** A successful delivery shows the recipient, text and post number in the root chat and opens the member's chat. Reopen it from a saved receipt without resending. A failed command shows the reason and leaves the sidebar alone.
+- **Keep standby and review separate.** Members wait for messages addressed to them by default. After a restart, a coordinator responding to a board wake can revive a stopped verifier for a current independent submission assigned to that verifier. The host checks again when the coordinator sends the request. You can still ask directly for standby. Use `resume` for a manual pause.
+- **Make handoffs easier to verify.** Assignments include the reply address. The tools distinguish progress updates from review submissions and tell owners when to refresh a task revision. Verifiers get additional checks on file paths and working directories.
+
 ## v0.3.6
 
 [GitHub Release `v0.3.6`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.6) · [ADR-0042](adr/0042-dsh-04-session-lifecycle-stage-code-viewer-and-multidir-boundary.md)

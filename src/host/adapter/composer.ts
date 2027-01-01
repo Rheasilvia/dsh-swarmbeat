@@ -5,6 +5,7 @@ import {
   isMonitorMember,
   isNarratorMember,
   isVerifierMember,
+  memberWorkspacesOf,
   resolvePublicRole,
   type MemberConfinementState,
   type SwarmMemberDuty,
@@ -223,7 +224,12 @@ export class DshAgentComposer {
           ? [agent.ctx.tools.register(tools.stage_artifact)]
           : []),
         ...this.#regSkills(agent, resolvePublicRole(memberRef)),
-        ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
+        ...restrictBuiltinTools(
+          agent,
+          () => this.#conf.size > 0,
+          extraDenied,
+          verifier ? memberWorkspacesOf(spec) : undefined,
+        ),
       )
 
       this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)

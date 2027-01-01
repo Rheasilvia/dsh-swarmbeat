@@ -71,6 +71,7 @@ it('does not spend a Monitor turn on an empty team or a retired Worker', async (
   await vi.advanceTimersByTimeAsync(4000)
   expect(ticks()).toHaveLength(0)
   await add('worker')
+  swarm.acceptUserInput('user-retire', 'confirm retire @worker')
   expect(
     (await swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'worker' })).ok,
   ).toBe(true)

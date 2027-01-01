@@ -12,6 +12,8 @@ import {
   SwarmProjectionSnapshotSchema,
   SwarmPromptSuggestionViewSchema,
   SwarmStallAlertSchema,
+  SwarmTurnIndexEntrySchema,
+  type SwarmTurnIndexEntry,
 } from './projection.ts'
 import {
   MemberManualPauseSchema,
@@ -20,6 +22,10 @@ import {
   StageArtifactViewSchema,
   SwarmChannelInfoSchema,
   WorkspaceDescriptorSchema,
+  type SwarmCatalogModel,
+  type SwarmModelEffortOption,
+  type SwarmModelsApiResponse,
+  type SwarmSessionExecutorSnapshot,
 } from './stream.ts'
 import type {
   DecoratedBoardMessage,
@@ -95,13 +101,6 @@ export type SwarmMultiplexedSseFrame =
 export interface SwarmStateEventRecord {
   readonly type: 'plugin:agy-swarm/state'
   readonly data: SwarmProjectionSnapshot
-}
-
-export type SwarmActivationProjection = number | null
-
-export interface SwarmTurnIndexEntry {
-  readonly finished: boolean
-  readonly hasWorkers: boolean
 }
 
 export interface SwarmTurnIndexResponse {
@@ -211,13 +210,37 @@ export const SwarmStateEventRecordSchema: z.ZodType<SwarmStateEventRecord> = z.o
   data: SwarmProjectionSnapshotSchema,
 })
 
-export const SwarmActivationProjectionSchema: z.ZodType<SwarmActivationProjection> = int0.nullable()
-
-export const SwarmTurnIndexEntrySchema: z.ZodType<SwarmTurnIndexEntry> = z.object({
-  finished: bool,
-  hasWorkers: bool,
-})
-
 export const SwarmTurnIndexResponseSchema: z.ZodType<SwarmTurnIndexResponse> = z.object({
   turns: z.record(str, SwarmTurnIndexEntrySchema),
 })
+
+export const SwarmSessionExecutorSchema: z.ZodType<SwarmSessionExecutorSnapshot> = z.object({
+  provider: str,
+  model: str,
+  effort: str,
+  createdAt: int0,
+  rev: int0,
+})
+
+export const SwarmModelEffortOptionSchema: z.ZodType<SwarmModelEffortOption> = z.object({
+  id: nonEmpty,
+  name: str,
+})
+
+export const SwarmCatalogModelSchema: z.ZodType<SwarmCatalogModel> = z
+  .object({
+    provider: nonEmpty,
+    id: nonEmpty,
+    display_name: str,
+    efforts: z.array(SwarmModelEffortOptionSchema),
+    defaultEffort: nonEmpty.optional(),
+    metadata_status: z.enum(['ready', 'unavailable']),
+  })
+  .transform((value) => omitUndefined<SwarmCatalogModel>(value))
+
+export const SwarmModelsApiResponseSchema: z.ZodType<SwarmModelsApiResponse> = z
+  .object({
+    models: z.array(SwarmCatalogModelSchema),
+    unavailable_providers: z.array(str).optional(),
+  })
+  .transform((value) => omitUndefined<SwarmModelsApiResponse>(value))

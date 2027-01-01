@@ -231,6 +231,7 @@ describe('swarm package', () => {
     const modelsRes = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'models',
     })
+    expect('note' in modelsRes && modelsRes.note).toMatch(/self.*requires model.*waiting.*inherit/i)
     expect(modelsRes).toMatchObject({
       ok: true,
       models: [
@@ -421,6 +422,7 @@ describe('swarm package', () => {
     expect(worker1Ws).toBeTruthy()
     expect(existsSync(worker1Ws!)).toBe(true)
 
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @worker-1 @worker-2')
     const killGroup = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'worker',
@@ -747,6 +749,7 @@ describe('swarm package', () => {
       name: 'helper',
       brief: 'killed early',
     })
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @helper')
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'helper' })
     const parkCore = async () => {
       orchestrator.onTurnStart('core')
@@ -1066,6 +1069,7 @@ describe('swarm package', () => {
     await reloaded.reopen({ model: 'mock-fast' })
     expect(clocks()).toHaveLength(1)
 
+    reloaded.acceptUserInput('user-kill', 'confirm kill @monitor')
     await reloaded.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'monitor',
@@ -1226,6 +1230,7 @@ describe('swarm package', () => {
       name: 'monitor',
       brief: 'watch stalls',
     })
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @dead')
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'dead',
@@ -1691,6 +1696,7 @@ describe('swarm package', () => {
     expect(privateRoots(swarmDir)).toEqual(initialRoots)
     expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
 
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @worker-1')
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'worker-1',
@@ -2834,7 +2840,9 @@ describe('swarm package', () => {
     orchestrator.onTurnStart('unended')
     adapter.beginOpenTurn('unended', { role: 'user', content: 'open first turn only' })
 
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @alpha')
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' })
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @unended')
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'unended' })
 
     await orchestrator.executeTool('coordinator', 'post_message', {
@@ -3049,7 +3057,9 @@ describe('swarm package', () => {
       brief: 'single initial delivery',
     })
     expect(res).toMatchObject({ ok: true })
-    expect(promptsAtActivation).toEqual(['@alpha single initial delivery'])
+    expect(promptsAtActivation).toEqual([
+      '[board] From @coordinator. Reply address for this assignment: post_message.to=["@coordinator"].\n\n@alpha single initial delivery',
+    ])
     expect(deliverTurnSpy).not.toHaveBeenCalled()
     expect(orchestrator.board.head).toBe(1)
     expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(1)
@@ -4064,6 +4074,7 @@ describe('swarm package', () => {
     expect(new Set(originalRoots).size).toBe(4)
     expect(heirDelivery).toContain(primary!.path)
     expect(heirDelivery).toContain(extra!.path)
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @heir')
     const killed = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'heir',
@@ -4507,6 +4518,7 @@ describe('swarm package', () => {
     })
     expectAddError(dupHyphenRes, 'invalid_request', /already has a member/)
 
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @api--v2')
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'kill',
       name: 'api--v2',
@@ -4971,6 +4983,7 @@ describe('swarm package', () => {
     await orchestrator.executeTool('pool-01', 'swarm_wait', { since: 0 })
     orchestrator.onTurnStart('stopped-w')
     orchestrator.board.transitionMember('stopped-w', { type: 'stop', waitSince: 0 })
+    orchestrator.acceptUserInput('user-kill', 'confirm kill @dead-w')
     await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'dead-w' })
 
     orchestrator.onTurnStart('monitor')
@@ -5007,7 +5020,7 @@ describe('swarm package', () => {
         model: 'mock-fast',
       }),
     ).rejects.toThrow(
-      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+      '@stopped-w is stopped. Wake via post_message to:["@stopped-w"]. Switch the model when waiting.',
     )
     await expect(
       orchestrator.executeTool('coordinator', 'swarm', {
@@ -5099,7 +5112,7 @@ describe('swarm package', () => {
         model: 'mock-fast',
       }),
     ).rejects.toThrow(
-      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+      '@stopped-w is stopped. Wake via post_message to:["@stopped-w"]. Switch the model when waiting.',
     )
 
     await orchestrator.settleAfterTurn('coordinator')
@@ -6034,6 +6047,7 @@ describe('swarm package', () => {
     })
     expect(coordAbs.ok).toBe(true)
 
+    orch.acceptUserInput('user-kill', 'confirm kill @webgl')
     await orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'webgl' })
     const afterKill = orch.board.stageSnapshot().artifacts
     const unmergedArt = afterKill.find((a) => a.id === first.artifactId)
@@ -6137,6 +6151,7 @@ describe('swarm package', () => {
     expect(narStatus.ok).toBe(true)
     const narModels = await orch.executeTool('narrator', 'swarm', { action: 'models' })
     expect(narModels.ok).toBe(true)
+    expect('note' in narModels && narModels.note).not.toMatch(/inherit/i)
     await expect(
       orch.executeTool('narrator', 'swarm', { action: 'add', name: 'late', brief: 'no' }),
     ).rejects.toThrow(/finished.*\/swarmit/i)
@@ -6323,6 +6338,7 @@ describe('swarm package', () => {
     await first.orch.executeTool('artist', 'read_board', { since: 0 })
     const savedArtistReadSeq = first.orch.board.member('artist')!.last_read_seq
     expect(savedArtistReadSeq).toBeGreaterThan(0)
+    first.orch.acceptUserInput('user-kill', 'confirm kill @gone')
     await first.orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'gone' })
     first.orch.onTurnEnd('coordinator')
     first.orch.onTurnStart('coordinator')

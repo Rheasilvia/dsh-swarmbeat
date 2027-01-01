@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { lookupOptionalService } from '@host/compat'
 import type { StorageMigration } from '@host/persistence'
 import { errorMessage } from '@host/platform'
 import type { SwarmPluginConfigSource } from '../config.ts'
@@ -15,6 +16,7 @@ export async function handleServiceAgentCreated(deps: {
   readonly isSwarmMounted: (rootId: string) => boolean
   readonly migration: () => StorageMigration | null
   readonly rehydrateRoot: (agent: Agent) => Promise<void>
+  readonly onRootAgent?: (agent: Agent) => void
 }): Promise<void> {
   let isRoot: boolean
   try {
@@ -35,6 +37,7 @@ export async function handleServiceAgentCreated(deps: {
     })
     return
   }
+  deps.onRootAgent?.(deps.agent)
   if (deps.source === 'resume') await deps.rehydrateRoot(deps.agent)
 }
 
@@ -110,5 +113,21 @@ export async function rehydrateRootAgent(
     warnServiceRehydrate(ctx, sessionId, error)
   } finally {
     if (activation !== undefined && pending.get(sessionId) === activation) pending.delete(sessionId)
+  }
+}
+
+export function rehydrateLiveRootAgents(deps: {
+  readonly ctx: Context
+  readonly isActive: () => boolean
+  readonly isRoot: (agent: Agent) => boolean
+  readonly onRootAgent: (agent: Agent) => void
+  readonly rehydrateRoot: (agent: Agent) => Promise<void>
+}): void {
+  if (!deps.isActive()) return
+  const agents = lookupOptionalService(deps.ctx, 'agents')
+  if (typeof agents?.list !== 'function') return
+  for (const agent of agents.list()) {
+    if (deps.isRoot(agent)) deps.onRootAgent(agent)
+    void deps.rehydrateRoot(agent)
   }
 }

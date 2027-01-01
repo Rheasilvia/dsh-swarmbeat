@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.6">v0.3.6</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.7">v0.3.7</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,21 +16,20 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 ## What's new
 
 <details open>
-<summary><strong>v0.3.6 · DSH 0.4 session lifecycle, Stage code viewer, and multi-directory guard</strong></summary>
+<summary><strong>v0.3.7 · Direct messages and reviewer wake-ups</strong></summary>
 
-- **Clean archive and session deletion across DSH 0.3 and 0.4.** Report active swarm work during archive admission, release child handles within DSH's 3-second stop window without marking boards finished, and purge board files, SQLite rows, and clean private roots on deletion while preserving dirty private roots with a warning.
-- **Explicit code and diff previews in Stage.** Publish source files and `.diff`/`.patch` files explicitly via `stage_artifact` under a dedicated **Code** filter, reusing DSH 0.4's native `code.viewer` with a slim diff bar, hunk jumps, a floating multi-file index, and a dependency-free DSH 0.3 fallback.
-- **Fail fast in multi-directory workspaces.** Reject isolated `branch`/`share` requests on DSH 0.4 before creating worktrees or copies, guiding coordinators to `inherit` or a single-directory workspace.
+- **Message one member.** In a running swarm, send `/tell doc-worker Check the build command`. The root chat shows your text and the shared board post number. The member's chat opens in the sidebar. Click the name on an earlier receipt to reopen it.
+- **Resume reviews when work is ready.** After a restart, a standby report alone leaves a stopped verifier offline. A new submission assigned to that verifier lets the coordinator request a review.
 
-[Release notes for v0.3.6](docs/releases.md#v036)
+[Release notes for v0.3.7](docs/releases.md#v037)
 
 </details>
 
 <details>
 <summary><strong>Earlier milestones in v0.3.x</strong></summary>
 
+- [v0.3.6](docs/releases.md#v036) covered DSH session cleanup, Stage code previews and multi-directory workspaces.
 - [v0.3.5](docs/releases.md#v035) hardened passive Stage discovery during startup, metadata-only events, and large workspaces.
-
 - [v0.3.4](docs/releases.md#v034) added explicit recipients, isolated private workspaces, independent review capacity and quieter monitoring.
 - [v0.3.3](docs/releases.md#v033) brought in-place DSH 0.3 to 0.4 upgrades, workspace checks and the switch from `/beat` to `/swarmit`.
 - [v0.3.2](docs/releases.md#v032) added per-session Executor settings, on-demand skills and keyboard navigation improvements.
@@ -38,12 +37,9 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 </details>
 
 <details>
-<summary><strong>v0.3.0: Host-tracked tasks, explicit roles, delivery receipts, and redesigned Plan C board UI (5 views)</strong></summary>
+<summary><strong>v0.3.0 · Tasks, roles and delivery receipts</strong></summary>
 
-- **Overview & governance** ([ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)): Host-tracked tasks (`GET /api/agy-swarm/tasks`) with multi-segment progress bar, auto-collapsed 100%-done Thread accordions, **Posts (N)** jump-to-Board handoff, collapsed **Narrator commentary** disclosure, and a compact header **Stall alert** capsule for 3-mode monitoring (`off` / `passive` / single-target `active`).
-- **Board & delivery**: inline Thread pills, active Thread focus bar with **Exit**, row-2 member direction switcher (`From / To / All`) scoped to post-time `addressed_members`, and expandable per-recipient **Receipts** drawer (`GET /api/agy-swarm/messages/delivery`).
-- **Graph & replay**: **Mentions** Thread-grouped sectors with Verifier badges and dimmed retired nodes; **Hive** Thread hexes with inspector **Filter thread**; single merged replay transport bar (`#N/M` + **Return to Live**) backed by paginated checkpointed history (`GET /api/agy-swarm/history`).
-- **Members, Stage & reliability**: localized 5-role badges with **Active / Retired / Terminated** groups (`swarm{action:"retire"}`, fixing idle/detached stop confirmation in DSH Desktop `0.3.0-rc.5`), unverified confinement warnings, generation-bound single terminal verdicts, `request_id` idempotency, single-writer lease, torn-log quarantine, and damaged-metadata HTTP `503` preservation.
+Track tasks by thread in **Overview**, inspect each recipient's receipt in **Board** and replay handoffs in **Graph**. **Members** shows roles and retirement status. [See the release notes](docs/releases.md#v030)
 
 <p align="center">
   <a href="docs/images/releases/v0.3.0/plan-c-showcase.webp"><img src="docs/images/releases/v0.3.0/plan-c-showcase.webp" width="100%" alt="SwarmBeat v0.3.0 dark-theme DSH Desktop showcase: Overview Threads, Board Receipts, Hive replay, Mentions sectors, and Members roles"></a>
@@ -61,35 +57,10 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 </details>
 
 <details>
-<summary><strong>v0.2.3: Resilient multiplexed board stream and non-blocking Host I/O</strong></summary>
+<summary><strong>Earlier versions · v0.2.x and v0.1.x</strong></summary>
 
-Full notes live in [Release history (`v0.2.3`)](docs/releases.md#v023).
-
-</details>
-
-<details>
-<summary><strong>v0.2.2: Authoritative live-only Stage sync and post-finish Swarm isolation</strong></summary>
-
-Full notes live in [Release history (`v0.2.2`)](docs/releases.md#v022).
-
-</details>
-
-<details>
-<summary><strong>v0.2.1: Bounded Overview Reel, 3-layer Stage Browser, and discovery hardening (5 views)</strong></summary>
-
-Full notes and screenshots live in [Release history (`v0.2.1`)](docs/releases.md#v021).
-
-</details>
-
-<details>
-<summary><strong>Earlier versions (v0.2.0 and v0.1.x): Live Stage, Board, Hive, Mentions, Overview, Settings, and Neon Synth Studio (8 views)</strong></summary>
-
-- [v0.2.0](docs/releases.md#v020): Live Stage floating PiP and **Stage** tab with read-only viewers for HTML/Canvas, 3D (`three`), Mermaid, Markdown (`MarkdownText`), CSV/TSV, JSON, PDF, and media; **Cite** draft appending; and `Tab`-fillable coordinator/narrator prompt suggestions.
-- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9): collapsible Overview milestones, a single-row Swarm summary in the Session Panel, staggered dual-ring Graph layout, workspace cleanup fixes, and DSH `0.3.0-rc.4` support.
-- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8): mouse-wheel zoom and pan on the Graph canvas, larger bee role avatars, and the six-view `dsh-market` gallery.
-- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7): per-agent token usage and cache hit rate in Overview, a viewport-clamped settings popover, and the Neon Synth Studio demo.
-- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6): `/swarmit` as the primary command (`/beat` deprecated), in-chat `/swarmit settings` saved to `cordis.patch.yml`, multi-channel boards (`@#channel`), wake calibration, and restart recovery.
-- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) to [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5): shared append-only board, Hive and Mentions timeline replay, Members chat drilldown, `share` and `branch` workspaces, explicit `fork`, and cold-resume fixes.
+- [v0.2.3](docs/releases.md#v023) improved board streaming, [v0.2.2](docs/releases.md#v022) isolated finished sessions and [v0.2.1](docs/releases.md#v021) refined the gallery and browser. Live Stage and picture-in-picture arrived in [v0.2.0](docs/releases.md#v020).
+- [v0.1.x](docs/releases.md#v019) introduced the shared board, graph, usage tracking and in-chat settings. The gallery shows early views and the Neon Synth Studio example.
 
 <p align="center">
   <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="SwarmBeat Board view capturing the Neon Synth Studio handoff posts #18 and #19"></a>
@@ -160,7 +131,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.3.6` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.3.7` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
@@ -184,19 +155,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.3.6.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.6/dsh-swarmbeat-0.3.6.tgz) and [dsh-swarmbeat-0.3.6.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.6/dsh-swarmbeat-0.3.6.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.3.7.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.7/dsh-swarmbeat-0.3.7.tgz) and [dsh-swarmbeat-0.3.7.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.7/dsh-swarmbeat-0.3.7.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.3.6.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.3.6.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.7.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.7.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.6.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.7.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -223,7 +194,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.6.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.7.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -241,6 +212,10 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 2. Click **Open Swarm Board** or the `/swarmit` badge. Track milestones in **Overview**, read numbered briefs in **Board**, preview live outputs in **Stage**, step through handoffs and select **Jump to** in **Graph**, and inspect individual sessions in **Members**.
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/swarmit` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
+While a swarm is running, send `/tell doc-worker Check the build command` in the root chat. Replace `doc-worker` with the name of a worker or verifier. The command addresses just that member on the **shared board**. It starts no coordinator turn. A reply addressed to the coordinator can wake it.
+
+The receipt shows your text and the board number. The check mark confirms posting. The member's chat opens in the sidebar on success. Click the name in an earlier receipt to reopen the conversation without sending again.
+
 <details>
 <summary><strong>How the coordinator delegates and routes wakes</strong></summary>
 
@@ -251,6 +226,7 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 - Use `to: []` for a board note. It wakes subscribers to all activity (`mentions_only: false`). The Monitor always waits for addressed posts or a host Tick. The coordinator closes a round with `{ to: [], text: "[done] Verified" }`. Workers address completion reports to their recipient.
 - `to: ["@dev"]` selects only dev. `to: ["group:dev"]` selects numbered workers such as dev-1 and dev-2. `@all` addresses everyone. With `channels` enabled, `@#review` addresses subscribers and `@#main` is rejected. Broadcasts use the roster at posting time, exclude later joiners and never restore `stopped` members.
 - The coordinator can request a stopped member directly. A valid single-target monitor alert or a direct request from a current collaborator may also restore one. Collaborators are direct parents or children added this round, or the owner and reviewer of an open task. Manual pauses still apply. Restart preserves the round. Reopening starts a new one.
+- After restart, a coordinator responding to a board wake can revive a stopped verifier through `post_message` only for a current submission awaiting that verifier's independent review. Submit evidence before requesting review. Specify `task_id` if several submissions qualify. A rejected request needs a retry after submission. You can still address the verifier directly with `/tell`.
 - Calling `swarm_wait` before replying defers parking until turn end. Read addressed posts in full before parking. Fetch truncated messages by sequence with `read_board`.
 
 </details>
@@ -296,7 +272,9 @@ Fresh workers use `defaultWorkspaceMode` unless you set `workspace`. When a `for
 
 Use `paths` only for fresh `share` copies. All workers in a batch use the same selection. Copies recursively exclude administrative directories, dependencies, plugin data and known sensitive defaults. Check reported exclusions before claiming complete coverage. Missing required or unsafe inputs fail creation. Private roots use disk space and still require DSH access controls.
 
-Review and integrate changes, including deletions and permissions, before `retire`. A `kill` ends participation immediately. Cleanup requires stopped execution, verified ownership, completed handoff and no active references. Review any retained files at the reported locations and check the reasons.
+Ask the coordinator to `stop` a named worker or verifier to take it offline. Wake it with `/tell`. A manual `interrupt` requires `resume`.
+
+Permanent removal reserves the name. Send `confirm retire @name` alone for an idle member with no open work, or `confirm kill @name` alone to force termination. Integrate edits, deletions and permissions first. Cleanup requires stopped execution, verified ownership, completed handoff and no active references. Check reported paths and reasons for retained files.
 
 Board format 3 applies on the first writable mount. Read-only browsing and a DSH-only upgrade leave the format unchanged. Keep older plugins from writing upgraded boards.
 
@@ -306,7 +284,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. The `/beat` alias is retired from registration, execution, menus, and reopening (switch scripts to `/swarmit`; unclaimed `/beat` text is sent as ordinary chat). Verified historical `/beat` command rows show a nonexclusive **Command Pill** beside the original message, and the historical `/agy-swarm` display path remains preserved; historical pills open the board read-only and never reopen it.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.6` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.7` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 

@@ -1,5 +1,42 @@
+import { SWARM_USER_TELL_PREFIX } from '@shared'
 import { parseBoardWakePayload, type ParsedBoardWakePayload } from '@client/domain/messages'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import type { parseSentTell } from '@client/features/chat/tell'
+
+export type SentTell = NonNullable<ReturnType<typeof parseSentTell>>
+
+export function matchesTellDelivery(
+  parsed: ParsedBoardWakePayload | null,
+  sent: SentTell,
+  working = false,
+): boolean {
+  if (!parsed) return false
+  const prefix = SWARM_USER_TELL_PREFIX + '@' + sent.target + ' '
+  const expected = prefix + sent.message.replace(/\r\n/gu, '\n')
+  const marker = `… [omitted, read_board with seqs=[${String(sent.seq)}]]`
+  let body: string
+  if (working) {
+    const header = `\n#${String(sent.seq)} @coordinator `
+    const raw = parsed.raw.replace(/\r\n/gu, '\n')
+    const at = raw.indexOf(header)
+    if (at < 0) return false
+    const line = raw.slice(at + header.length)
+    if (line.startsWith(expected + '\n')) return true
+    const omitted = line.indexOf(marker + '\n')
+    if (omitted < 0) return false
+    body = line.slice(0, omitted + marker.length)
+  } else {
+    const item = parsed.items.find((row) => row.seq === sent.seq)
+    if (!item || item.agent !== 'coordinator' || item.statusTag !== null) return false
+    body = item.body
+    if (body === expected) return true
+  }
+  return (
+    body.endsWith(marker) &&
+    body.startsWith(prefix) &&
+    expected.startsWith(body.slice(0, -marker.length))
+  )
+}
 
 export interface TurnTriggerNodeData {
   readonly time: number
