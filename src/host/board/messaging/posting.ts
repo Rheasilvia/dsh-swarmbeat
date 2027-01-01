@@ -34,6 +34,7 @@ export interface PostExecutionDeps {
     message: DecoratedBoardMessage,
     retry?: readonly string[],
     closesRound?: boolean,
+    skipSelfRead?: boolean,
   ) => void
 }
 
@@ -200,7 +201,7 @@ export async function executeAppendPost(
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     if (input.deferBroadcast !== true) {
       receipts.dispatch(record, roundStartSeq, () =>
-        deps.onPost(decorated, undefined, input.closesRound),
+        deps.onPost(decorated, undefined, input.closesRound, input.skipSelfRead),
       )
     }
     return { seq: record.seq, message: decorated, warnings }

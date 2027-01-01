@@ -41,11 +41,14 @@ export {
   SWARM_SETTINGS_SUBCOMMAND,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  SWARM_TELL_COMMAND,
   SWARM_THREAD_OPS,
   SWARM_TITLE_MAX_CHARS,
   SWARM_TOOL_NAMES,
   SWARM_TOPIC_MAX_BYTES,
+  SWARM_USER_TELL_PREFIX,
   SWARM_WAKE_MODES,
+  SWARM_WORKER_CARD_MAX_REFS,
   SWARM_WORKSPACE_MODES,
 } from './constants.ts'
 export {
@@ -81,6 +84,18 @@ export {
   type ParsedMentions,
   type ParseMentionsOptions,
 } from './mentions.ts'
+export {
+  extractDshSessionReferenceIds,
+  extractPlainWorkerMentions,
+  isUserTellPost,
+  isWorkerMentionCandidate,
+  isWorkerTellCandidate,
+  parseTellCommandInput,
+  selectMentionableMembers,
+  selectTellableMembers,
+  type MentionableMemberInput,
+  type ParsedTellCommandInput,
+} from './worker-mention.ts'
 export {
   buildForkNotice,
   buildForkPreamble,

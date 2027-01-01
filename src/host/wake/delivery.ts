@@ -1,5 +1,11 @@
 import type { Board } from '@host/board'
-import { deriveMemberState, type DecoratedBoardMessage, type SwarmMemberRecord } from '@shared'
+import {
+  deriveMemberState,
+  isCoordinatorMember,
+  isUserTellPost,
+  type DecoratedBoardMessage,
+  type SwarmMemberRecord,
+} from '@shared'
 import type { WakeContext, WakeDelivery } from './types.ts'
 
 const PER_POST_MAX_UNITS = 900
@@ -70,10 +76,12 @@ export function collectUnreadMessages(
   const concernOptions =
     options.mentionsOnly !== undefined ? { mentionsOnly: options.mentionsOnly } : {}
   for (const post of board.posts()) {
-    if (!board.isUnread(post.seq, member.name, afterSeq) || post.agent === member.name) continue
+    if (!board.isUnread(post.seq, member.name, afterSeq)) continue
+    const userTellForCoordinator = isCoordinatorMember(member) && isUserTellPost(post)
+    if (post.agent === member.name && !userTellForCoordinator) continue
     if (options.maxSeq !== undefined && post.seq > options.maxSeq) continue
     const decorated = board.decorateMessage(post)
-    if (board.concerns(member, decorated, concernOptions)) {
+    if (userTellForCoordinator || board.concerns(member, decorated, concernOptions)) {
       out.push(decorated)
     }
   }

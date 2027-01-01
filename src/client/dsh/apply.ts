@@ -9,6 +9,7 @@ import { createSwarmLiveStore, type SwarmLiveStore } from '@client/dsh/bridges/l
 import { createSwarmNavigation } from '@client/dsh/bridges/navigation'
 import { isRecord, readOptionalService } from '@client/dsh/bridges/projection'
 import { createSwarmSettingsController } from '@client/dsh/bridges/settings'
+import { registerSwarmInputTriggers } from '@client/dsh/bridges/triggers'
 import { createSwarmTurnIndexStore } from '@client/dsh/bridges/turns'
 import { createSessionsHolder } from '@client/dsh/bridges/usage'
 import { registerActivitySource } from '@client/dsh/slots/activity'
@@ -110,4 +111,13 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     onOpenBoardStage: navigation.openBoardStage,
   })
   registerTurnSlots({ ctx, syncStore, liveStore, turnIndexStore })
+  const disposeInputTriggers = registerSwarmInputTriggers({
+    ctx,
+    liveStore,
+    composerBridge,
+    t,
+  })
+  ctx.effect(() => () => {
+    disposeInputTriggers()
+  })
 }

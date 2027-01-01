@@ -74,6 +74,9 @@ export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
   readonly variant: (typeof SWARM_PROMPT_VARIANTS)[number]
 }
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
+export const SWARM_TELL_COMMAND = 'tell'
+export const SWARM_WORKER_CARD_MAX_REFS = 8
+export const SWARM_USER_TELL_PREFIX = '[user] '
 export const SWARM_SETTINGS_SUBCOMMAND = 'settings'
 export const SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE =
   'SwarmBeat settings opened. On non-GUI hosts, edit the swarmbeat config in your profile cordis.patch.yml.'

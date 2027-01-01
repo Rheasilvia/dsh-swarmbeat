@@ -91,3 +91,4 @@ export type {
   UpsertStageArtifactResult,
 }
 export { resolveStageOrigin, stageWorkspaceOrigin, type StageOrigin } from './stage/origin.ts'
+export { buildWorkerMentionCardsContext, type WorkerMentionCardsContext } from './worker-card.ts'

@@ -381,8 +381,13 @@ export class Board {
     this.#emitter.removeAllListeners()
   }
 
-  readonly #emitPost: PostExecutionDeps['onPost'] = (decorated, retry, closesRound) => {
-    this.#emitter.emit('wake', decorated, retry, closesRound)
+  readonly #emitPost: PostExecutionDeps['onPost'] = (
+    decorated,
+    retry,
+    closesRound,
+    skipSelfRead,
+  ) => {
+    this.#emitter.emit('wake', decorated, retry, closesRound, skipSelfRead)
     if (retry) return
     this.#emitter.emit('post', decorated)
     this.#emitter.emit('change')

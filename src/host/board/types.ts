@@ -175,6 +175,7 @@ export interface AppendPostInput {
   readonly directed_brief?: true
   readonly deferBroadcast?: boolean
   readonly closesRound?: boolean
+  readonly skipSelfRead?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
 }

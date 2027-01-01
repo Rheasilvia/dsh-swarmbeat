@@ -1,5 +1,11 @@
 import { Board } from '@host/board'
-import { detectBoardFormat, readBoardFilesStamp, type BoardFormatPolicy } from '@host/persistence'
+import {
+  detectBoardFormat,
+  hasPersistedBoardData,
+  isBoardStorageError,
+  readBoardFilesStamp,
+  type BoardFormatPolicy,
+} from '@host/persistence'
 
 const MAX_COLD_BOARD_CACHE_ENTRIES = 4
 
@@ -95,5 +101,23 @@ export class ColdBoardCache {
       entry.board.close()
     }
     this.entries.clear()
+  }
+
+  loadIfPersisted(input: {
+    readonly dir: string
+    readonly swarmId: string
+    readonly fallbackWorkspaceRoot?: string
+    readonly formatPolicy?: BoardFormatPolicy
+  }): Board | null {
+    if (!hasPersistedBoardData(input.dir)) {
+      this.delete(input.dir)
+      return null
+    }
+    try {
+      return this.getOrLoad(input)
+    } catch (error) {
+      if (isBoardStorageError(error)) this.delete(input.dir)
+      throw error
+    }
   }
 }

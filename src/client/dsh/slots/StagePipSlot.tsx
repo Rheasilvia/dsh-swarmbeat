@@ -90,6 +90,11 @@ function ComposerBridgeRegistrar({
         }
         focusComposerInputFromAnchor(anchorRef.current)
       },
+      setCommandDraft(commandToken: string, argsText: string) {
+        const token = commandToken.endsWith(' ') ? commandToken : `${commandToken} `
+        inputActions.setDraft(`${token}${argsText}`)
+        focusComposerInputFromAnchor(anchorRef.current)
+      },
     }
     const cleanups = [composerBridge.register(sessionId, target)]
     if (swarmId !== sessionId) {

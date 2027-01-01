@@ -10,6 +10,7 @@ import { readSwarmActivationSeq, readSwarmProjection, sessionProjections } from 
 import type { SessionsHolder } from './usage.ts'
 
 export interface SwarmLiveStore {
+  isLoaded(sessionId: string): boolean
   getSnapshot(
     sessionId: string,
     legacyFallback?: SwarmProjectionSnapshot | null,
@@ -198,6 +199,10 @@ export function createSwarmLiveStore(options: {
   const unsubHolder = sessionsHolder.subscribe(bindSessionsList)
 
   return {
+    isLoaded(sessionId) {
+      return entries.get(sessionId)?.authoritative === true
+    },
+
     getSnapshot(sessionId, legacyFallback = null) {
       const entry = entries.get(sessionId)
       return entry !== undefined && entry.authoritative ? entry.snapshot : (legacyFallback ?? null)

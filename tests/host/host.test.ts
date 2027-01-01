@@ -1271,7 +1271,7 @@ describe('host package', () => {
     expect(ordinarySession.promptSections.size).toBe(0)
     expect(rootSession.tools.size).toBe(0)
 
-    expect([...mock.commands.keys()]).toEqual(['swarmit'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit', 'tell'])
     expect(mock.commands.get('swarmit')?.description).toBe(
       'Start or reopen SwarmBeat in the root session',
     )
@@ -10504,7 +10504,7 @@ describe('host package', () => {
     })
     const fork = ctx.plugin(commandsPlugin)
     await fork
-    expect([...mock.commands.keys()]).toEqual(['swarmit'])
+    expect([...mock.commands.keys()]).toEqual(['swarmit', 'tell'])
     await fork.dispose()
     expect([...mock.commands.keys()]).toEqual([])
   })

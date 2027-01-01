@@ -279,4 +279,12 @@ export const CORE_LOCALE_ENTRIES = [
   ['board.delivery.reason.retired', '成员已退役。', 'Member retired.'],
   ['board.delivery.reason.killed', '成员已终止。', 'Member terminated.'],
   ['board.delivery.reason.finished', '本轮协作已结束。', 'Round closed.'],
+  ['trigger.groupTitle', 'SwarmBeat', 'SwarmBeat'],
+  ['trigger.tellSearchPlaceholder', '搜索当前 SwarmBeat 工作者…', 'Filter SwarmBeat workers…'],
+  [
+    'trigger.tellEmpty',
+    '当前会话没有可直达的 SwarmBeat 工作者',
+    'No addressable SwarmBeat workers in this session',
+  ],
+  ['trigger.tellNoResults', '没有匹配的 SwarmBeat 工作者', 'No matching SwarmBeat workers'],
 ] as const
