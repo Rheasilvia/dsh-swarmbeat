@@ -244,6 +244,111 @@ async function tryClaimAndAppendArgs(
   return false
 }
 
+function resolveScopedSession(
+  ctx: ClientContext,
+  sessionId: string,
+): {
+  readonly sessions: Record<string, unknown>
+  readonly actx: Record<string, unknown>
+  readonly input: Record<string, unknown> | null
+} | null {
+  const sessions = readOptionalService(ctx, 'sessions')
+  if (!isRecord(sessions) || typeof sessions['scope'] !== 'function') return null
+  const actx: unknown = (sessions['scope'] as (id: string) => unknown).call(sessions, sessionId)
+  if (!isRecord(actx) || typeof actx['get'] !== 'function') return null
+  const conversation: unknown = (actx['get'] as (key: string) => unknown).call(actx, 'conversation')
+  let input: Record<string, unknown> | null = null
+  if (
+    isRecord(conversation) &&
+    isRecord(conversation['input']) &&
+    typeof conversation['input']['for'] === 'function'
+  ) {
+    const resolved: unknown = (conversation['input']['for'] as (scope: unknown) => unknown).call(
+      conversation['input'],
+      actx,
+    )
+    if (isRecord(resolved)) input = resolved
+  }
+  return { sessions, actx, input }
+}
+
+export function isBlankSession(ctx: ClientContext, sessionId: string): boolean {
+  const scoped = resolveScopedSession(ctx, sessionId)
+  if (scoped !== null && typeof scoped.sessions['sessionOf'] === 'function') {
+    const face: unknown = (scoped.sessions['sessionOf'] as (scope: unknown) => unknown).call(
+      scoped.sessions,
+      scoped.actx,
+    )
+    if (isRecord(face) && typeof face['getSnapshot'] === 'function') {
+      const snap: unknown = (face['getSnapshot'] as () => unknown).call(face)
+      if (isRecord(snap) && typeof snap['blank'] === 'boolean') return snap['blank']
+    }
+  }
+  const sessions = scoped?.sessions ?? readOptionalService(ctx, 'sessions')
+  if (
+    isRecord(sessions) &&
+    isRecord(sessions['list']) &&
+    typeof sessions['list']['getSnapshot'] === 'function'
+  ) {
+    const listSnap: unknown = (sessions['list']['getSnapshot'] as () => unknown).call(
+      sessions['list'],
+    )
+    if (isRecord(listSnap) && isRecord(listSnap['byId'])) {
+      const summary = listSnap['byId'][sessionId]
+      if (isRecord(summary) && typeof summary['blank'] === 'boolean') return summary['blank']
+    }
+  }
+  return false
+}
+
+export function notifyScopedComposer(
+  ctx: ClientContext,
+  sessionId: string,
+  level: 'error' | 'info',
+  text: string,
+): boolean {
+  const input = resolveScopedSession(ctx, sessionId)?.input
+  if (input === null || input === undefined || typeof input['notify'] !== 'function') return false
+  ;(input['notify'] as (lv: string, msg: string) => void).call(input, level, text)
+  return true
+}
+
+export function clearBareCommandDraft(
+  ctx: ClientContext,
+  sessionId: string,
+  commandName: string,
+): void {
+  const input = resolveScopedSession(ctx, sessionId)?.input
+  if (input === null || input === undefined || typeof input['setDraft'] !== 'function') return
+  const state = input['state']
+  if (isRecord(state) && typeof state['getSnapshot'] === 'function') {
+    const snap: unknown = (state['getSnapshot'] as () => unknown).call(state)
+    const draft = isRecord(snap) && typeof snap['draft'] === 'string' ? snap['draft'].trim() : ''
+    if (draft !== `/${commandName}`) return
+  }
+  ;(input['setDraft'] as (value: string) => void).call(input, '')
+  if (typeof input['focus'] === 'function') (input['focus'] as () => void).call(input)
+}
+
+export function dismissScopedCommandPopup(ctx: ClientContext, sessionId: string): void {
+  const scoped = resolveScopedSession(ctx, sessionId)
+  const commandUi = readOptionalService(ctx, 'commandUi')
+  if (scoped === null || !isRecord(commandUi) || typeof commandUi['popupFor'] !== 'function') return
+  try {
+    const popup: unknown = (commandUi['popupFor'] as (scope: unknown) => unknown).call(
+      commandUi,
+      scoped.actx,
+    )
+    if (isRecord(popup) && typeof popup['dismiss'] === 'function') {
+      ;(popup['dismiss'] as (opts?: { readonly focusComposer?: boolean }) => void).call(popup, {
+        focusComposer: true,
+      })
+    }
+  } catch {
+    return
+  }
+}
+
 export async function setScopedCommandDraft(
   ctx: ClientContext,
   composerBridge: ComposerBridge,
@@ -253,32 +358,20 @@ export async function setScopedCommandDraft(
 ): Promise<void> {
   const spelling = `/${commandName}`
   const token = `${spelling} `
-  const sessions = readOptionalService(ctx, 'sessions')
-  if (isRecord(sessions) && typeof sessions['scope'] === 'function') {
-    const actx: unknown = (sessions['scope'] as (id: string) => unknown).call(sessions, sessionId)
-    if (isRecord(actx) && typeof actx['get'] === 'function') {
-      const conversation: unknown = (actx['get'] as (key: string) => unknown).call(
-        actx,
-        'conversation',
+  const scoped = resolveScopedSession(ctx, sessionId)
+  if (
+    scoped?.input !== null &&
+    scoped?.input !== undefined &&
+    typeof scoped.input['setDraft'] === 'function'
+  ) {
+    const applied = await tryClaimAndAppendArgs(ctx, scoped.actx, scoped.input, spelling, argsText)
+    if (!applied) {
+      ;(scoped.input['setDraft'] as (value: string) => void).call(
+        scoped.input,
+        `${token}${argsText}`,
       )
-      if (
-        isRecord(conversation) &&
-        isRecord(conversation['input']) &&
-        typeof conversation['input']['for'] === 'function'
-      ) {
-        const input: unknown = (conversation['input']['for'] as (scope: unknown) => unknown).call(
-          conversation['input'],
-          actx,
-        )
-        if (isRecord(input) && typeof input['setDraft'] === 'function') {
-          const applied = await tryClaimAndAppendArgs(ctx, actx, input, spelling, argsText)
-          if (!applied) {
-            ;(input['setDraft'] as (value: string) => void).call(input, `${token}${argsText}`)
-          }
-          return
-        }
-      }
     }
+    return
   }
   composerBridge.setCommandDraft([sessionId], token, argsText)
 }

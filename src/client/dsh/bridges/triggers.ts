@@ -9,7 +9,14 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { setScopedCommandDraft, type ComposerBridge } from './composer.ts'
+import {
+  clearBareCommandDraft,
+  dismissScopedCommandPopup,
+  isBlankSession,
+  notifyScopedComposer,
+  setScopedCommandDraft,
+  type ComposerBridge,
+} from './composer.ts'
 import type { SwarmLiveStore } from './live.ts'
 import { isRecord, readOptionalService } from './projection.ts'
 
@@ -66,25 +73,32 @@ interface CommandSelectOption {
   readonly detail?: string
 }
 
+type CommandUiSpec =
+  | {
+      readonly kind: 'action'
+      readonly run: (session: TriggerSessionProjection) => void
+    }
+  | {
+      readonly kind: 'popupSelect'
+      readonly searchLabels: () => {
+        readonly placeholder: string
+        readonly empty: string
+        readonly noResults: string
+      }
+      readonly options: (
+        session: TriggerSessionProjection,
+        signal: AbortSignal,
+      ) => Promise<readonly CommandSelectOption[]>
+      readonly onSelect: (
+        option: CommandSelectOption,
+        session: TriggerSessionProjection,
+      ) => void | Promise<void>
+    }
+
 interface CommandDecorationRegistration {
   readonly name: string
   readonly available: (session: TriggerSessionProjection) => boolean
-  readonly ui: {
-    readonly kind: 'popupSelect'
-    readonly searchLabels: () => {
-      readonly placeholder: string
-      readonly empty: string
-      readonly noResults: string
-    }
-    readonly options: (
-      session: TriggerSessionProjection,
-      signal: AbortSignal,
-    ) => Promise<readonly CommandSelectOption[]>
-    readonly onSelect: (
-      option: CommandSelectOption,
-      session: TriggerSessionProjection,
-    ) => void | Promise<void>
-  }
+  readonly ui: CommandUiSpec
 }
 
 interface CommandUiHandle {
@@ -203,6 +217,16 @@ function waitForSnapshot(
   })
 }
 
+function tellUnavailableMessage(
+  snapshot: SwarmProjectionSnapshot | null,
+  t: Translate<SwarmLocaleKey>,
+): string | null {
+  if (snapshot === null) return t('trigger.tellNoSwarm')
+  if (snapshot.finished) return t('trigger.tellFinished')
+  if (selectTellableMembers(snapshot.members).length === 0) return t('trigger.tellEmpty')
+  return null
+}
+
 export function registerSwarmInputTriggers(options: {
   readonly ctx: ClientContext
   readonly liveStore: SwarmLiveStore
@@ -262,44 +286,69 @@ export function registerSwarmInputTriggers(options: {
     ctx,
     'commandUi',
     isCommandUiHandle,
-    (commandUi) =>
-      commandUi.decorate({
+    (commandUi) => {
+      let pendingError: string | null = null
+      const popupSelectUi: CommandUiSpec = {
+        kind: 'popupSelect',
+        searchLabels: () => ({
+          placeholder: t('trigger.tellSearchPlaceholder'),
+          empty: t('trigger.tellEmpty'),
+          noResults: t('trigger.tellNoResults'),
+        }),
+        options: async (session, signal) => {
+          const snapshot = await waitForSnapshot(liveStore, session.sessionId, signal)
+          if (signal.aborted) return []
+          const reason = tellUnavailableMessage(snapshot, t)
+          if (reason !== null) {
+            dismissScopedCommandPopup(ctx, session.sessionId)
+            clearBareCommandDraft(ctx, session.sessionId, SWARM_TELL_COMMAND)
+            notifyScopedComposer(ctx, session.sessionId, 'error', reason)
+            return []
+          }
+          return selectTellableMembers(snapshot!.members).map((member) => ({
+            id: member.name,
+            label: member.name,
+            detail: formatMemberDescription(member, t),
+          }))
+        },
+        onSelect: (option, session) =>
+          setScopedCommandDraft(
+            ctx,
+            composerBridge,
+            session.sessionId,
+            SWARM_TELL_COMMAND,
+            `${option.id} `,
+          ),
+      }
+      return commandUi.decorate({
         name: SWARM_TELL_COMMAND,
         available: (session) => {
+          if (isBlankSession(ctx, session.sessionId)) {
+            pendingError = t('trigger.tellNoSwarm')
+            return true
+          }
           if (!liveStore.isLoaded(session.sessionId)) {
+            pendingError = null
             liveStore.refresh(session.sessionId)
             return true
           }
-          const snapshot = liveStore.getSnapshot(session.sessionId)
-          if (snapshot === null || snapshot.finished) return false
-          return selectTellableMembers(snapshot.members).length > 0
+          pendingError = tellUnavailableMessage(liveStore.getSnapshot(session.sessionId), t)
+          return true
         },
-        ui: {
-          kind: 'popupSelect',
-          searchLabels: () => ({
-            placeholder: t('trigger.tellSearchPlaceholder'),
-            empty: t('trigger.tellEmpty'),
-            noResults: t('trigger.tellNoResults'),
-          }),
-          options: async (session, signal) => {
-            const snapshot = await waitForSnapshot(liveStore, session.sessionId, signal)
-            if (signal.aborted || snapshot === null || snapshot.finished) return []
-            return selectTellableMembers(snapshot.members).map((member) => ({
-              id: member.name,
-              label: member.name,
-              detail: formatMemberDescription(member, t),
-            }))
-          },
-          onSelect: (option, session) =>
-            setScopedCommandDraft(
-              ctx,
-              composerBridge,
-              session.sessionId,
-              SWARM_TELL_COMMAND,
-              `${option.id} `,
-            ),
+        get ui(): CommandUiSpec {
+          if (pendingError !== null) {
+            const reason = pendingError
+            return {
+              kind: 'action',
+              run: (session) => {
+                notifyScopedComposer(ctx, session.sessionId, 'error', reason)
+              },
+            }
+          }
+          return popupSelectUi
         },
-      }),
+      })
+    },
   )
 
   return () => {

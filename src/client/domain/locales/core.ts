@@ -282,6 +282,16 @@ export const CORE_LOCALE_ENTRIES = [
   ['trigger.groupTitle', 'SwarmBeat', 'SwarmBeat'],
   ['trigger.tellSearchPlaceholder', '搜索当前 SwarmBeat 工作者…', 'Filter SwarmBeat workers…'],
   [
+    'trigger.tellNoSwarm',
+    '当前会话未启动 SwarmBeat，请先运行 /swarmit',
+    'No active SwarmBeat swarm in this session. Run /swarmit first.',
+  ],
+  [
+    'trigger.tellFinished',
+    'Swarm 已结束，请先运行 /swarmit 重新打开后再使用 /tell',
+    'Swarm is finished; reopen with /swarmit before sending /tell.',
+  ],
+  [
     'trigger.tellEmpty',
     '当前会话没有可直达的 SwarmBeat 工作者',
     'No addressable SwarmBeat workers in this session',

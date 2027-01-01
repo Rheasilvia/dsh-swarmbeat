@@ -142,10 +142,6 @@ export async function executeTellForRootAgent(
   if (!deps.isRoot(rootAgent)) {
     throw new Error(`/${SWARM_TELL_COMMAND} can only be run from a root session.`)
   }
-  const parsed = parseTellCommandInput(rawInput)
-  if (parsed === null) {
-    throw new Error(`Usage: /${SWARM_TELL_COMMAND} <worker> <message>`)
-  }
   const inFlight = deps.pending.get(rootAgent.id)
   if (inFlight !== undefined) {
     await inFlight.catch(() => null)
@@ -172,6 +168,10 @@ export async function executeTellForRootAgent(
     throw new Error(
       `Swarm is finished; reopen with /${SWARM_PRIMARY_COMMAND} before sending /${SWARM_TELL_COMMAND}.`,
     )
+  }
+  const parsed = parseTellCommandInput(rawInput)
+  if (parsed === null) {
+    throw new Error(`Usage: /${SWARM_TELL_COMMAND} <worker> <message>`)
   }
   const member = orchestrator.board.member(parsed.target)
   if (member === null) {

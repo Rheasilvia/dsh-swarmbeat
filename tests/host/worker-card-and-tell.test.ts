@@ -426,6 +426,10 @@ describe('worker mention cards and /tell host execution', () => {
         signal: new AbortController().signal,
       } as CommandInvocation)
 
+    const beforeSwarmBare = await invokeTell('')
+    expect(beforeSwarmBare.kind).toBe('error')
+    expect(beforeSwarmBare.text).toContain('/swarmit')
+
     const beforeSwarm = await invokeTell('fix-worker hello')
     expect(beforeSwarm.kind).toBe('error')
     expect(beforeSwarm.text).toContain('/swarmit')
