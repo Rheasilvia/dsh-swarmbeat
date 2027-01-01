@@ -24,7 +24,7 @@ export async function verifyMemberControl(
   model: Provider,
   record: (name: string) => Promise<void>,
 ) {
-  const { board, button, idleComposer, send, tab, text } = view(page)
+  const { bar, board, button, idleComposer, send, tab, text } = view(page)
   const next = () => model.next('coordinator')
   async function finish(message: string) {
     const reply = await next()
@@ -139,6 +139,19 @@ export async function verifyMemberControl(
   await receipt.getByText('继续等待', { exact: true }).waitFor()
   await button('Collapse right sidebar').click()
   await receipt.waitFor({ state: 'hidden' })
+  await idleComposer.waitFor()
+  model.idle()
+
+  const instruction = 'The standby check is complete. Finish this swarm.'
+  await send(instruction)
+  const closing = await next()
+  assert(closing.fresh.some((line) => line.includes(instruction)))
+  closing.call('post_message', { to: [], text: '[done] Member control verified.' })
+  const closed = await next()
+  z.object({ ok: z.literal(true), seq: z.literal(revived + 1) }).parse(JSON.parse(closed.result))
+  closed.say('Standby verification complete.')
+  await text('Standby verification complete.').waitFor()
+  await bar.waitFor({ state: 'hidden' })
   await idleComposer.waitFor()
   model.idle()
   return stopped.sizes
