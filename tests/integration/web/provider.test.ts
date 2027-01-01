@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { requestActor } from './provider.ts'
-import { prompts } from './scenario.ts'
+import { assertCommandWake, prompts } from './scenario.ts'
 
 const header =
   '[board] From @coordinator. Reply address for this assignment: post_message.to=["@coordinator"].'
@@ -37,4 +37,15 @@ it('does not reclassify the coordinator on quoted, partial or unrelated board te
   expect(requestActor([header + '\n\n@other Other task.\n\n' + assignment], extra)).toBe(
     'coordinator',
   )
+})
+
+it('checks the current wake separately from assignment history and rejects duplicate triggers', () => {
+  const initial = header + '\n\n' + assignment
+  const notice =
+    '[board] Messages\n(wake mode: mentions)\ntrigger: #5\n\nThe default workspace mode is inherit.\nConfirm the activation command.'
+  const text = [initial, notice]
+  expect(() => assertCommandWake({ text, fresh: [notice] })).not.toThrow()
+  expect(() => assertCommandWake({ text, fresh: [] })).toThrow()
+  expect(() => assertCommandWake({ text, fresh: [notice, notice] })).toThrow()
+  expect(() => assertCommandWake({ text: [...text, notice], fresh: [notice] })).toThrow()
 })

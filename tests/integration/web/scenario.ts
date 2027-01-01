@@ -264,6 +264,16 @@ async function checkHistoricalWorker(model: Provider, phase: 'live' | 'restart')
   return response
 }
 
+export function assertCommandWake(wake: { text: readonly string[]; fresh: readonly string[] }) {
+  const notice = wake.fresh.filter((line) => line.startsWith('[board]'))
+  assert.equal(notice.length, 1, 'Expected one fresh board notice for @commands')
+  const triggers = wake.text.filter(
+    (line) => line.startsWith('[board]') && line.split('\n').includes('trigger: #5'),
+  )
+  assert.deepEqual(triggers, notice, 'Expected exactly one current trigger for board post #5')
+  assert(notice[0]?.includes(progress) && notice[0].includes(request))
+}
+
 export async function review(page: Page, model: Provider, record: Evidence) {
   const { button, text, bar, board, tab, send, clearSlash, openSlash, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
@@ -316,13 +326,7 @@ export async function review(page: Page, model: Provider, record: Evidence) {
     commandsTurn1Tools,
     'Cold-resumed worker tool catalog drifted from Turn 1',
   )
-  const notice = wake.text.filter((t) => t.startsWith('[board]'))
-  assert.equal(notice.length, 1)
-  assert(
-    notice[0]?.includes('trigger: #5') &&
-      notice[0].includes(progress) &&
-      notice[0].includes(request),
-  )
+  assertCommandWake(wake)
   const sent = await model.next('defaults')
   model.idle()
   await post(5).getByText(request).waitFor()
