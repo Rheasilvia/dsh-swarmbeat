@@ -46,6 +46,7 @@ export function planWake(
     collectUnreadMessages(board, before, current.last_read_seq, {
       mentionsOnly: false,
       maxSeq: head,
+      includeCoordinatorUserTells: true,
     }),
     excluded,
   )

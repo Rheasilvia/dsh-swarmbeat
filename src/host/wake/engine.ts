@@ -2,9 +2,11 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   evaluateMemberPostWake,
+  isCoordinatorMember,
   isNarratorMember,
   getRoleCapabilities,
   isMemberWakeBlocked,
+  isUserTellPost,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
@@ -229,15 +231,25 @@ export class WakeEngine {
         if (skipSelfRead) continue
         const receivedThrough = Math.max(member.last_read_seq, member.last_nudged_seq)
         const inFlight = this.handedOffSeqs(member)
-        const hasBlockingUnread = this.#unreadFor(member, member.last_read_seq, {
-          mentionsOnly: true,
-        }).some(
-          (unread) =>
-            unread.seq < decision.seq &&
-            (unread.seq > receivedThrough ||
-              inFlight.has(unread.seq) ||
-              this.board.isOmittedNotice(unread.seq, member.name)),
-        )
+        const hasBlockingUnread =
+          this.#unreadFor(member, member.last_read_seq, {
+            mentionsOnly: true,
+          }).some(
+            (unread) =>
+              unread.seq < decision.seq &&
+              (unread.seq > receivedThrough ||
+                inFlight.has(unread.seq) ||
+                this.board.isOmittedNotice(unread.seq, member.name)),
+          ) ||
+          (isCoordinatorMember(member) &&
+            this.board
+              .posts()
+              .some(
+                (post) =>
+                  post.seq > member.last_read_seq &&
+                  post.seq < decision.seq &&
+                  isUserTellPost(post),
+              ))
         if (!hasBlockingUnread) {
           this.board.markRead(member.name, decision.seq)
         }

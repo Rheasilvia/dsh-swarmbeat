@@ -70,14 +70,21 @@ export function collectUnreadMessages(
   board: Board,
   member: SwarmMemberRecord,
   afterSeq: number,
-  options: { readonly mentionsOnly?: boolean; readonly maxSeq?: number } = {},
+  options: {
+    readonly mentionsOnly?: boolean
+    readonly maxSeq?: number
+    readonly includeCoordinatorUserTells?: boolean
+  } = {},
 ): readonly DecoratedBoardMessage[] {
   const out: DecoratedBoardMessage[] = []
   const concernOptions =
     options.mentionsOnly !== undefined ? { mentionsOnly: options.mentionsOnly } : {}
   for (const post of board.posts()) {
     if (!board.isUnread(post.seq, member.name, afterSeq)) continue
-    const userTellForCoordinator = isCoordinatorMember(member) && isUserTellPost(post)
+    const userTellForCoordinator =
+      options.includeCoordinatorUserTells === true &&
+      isCoordinatorMember(member) &&
+      isUserTellPost(post)
     if (post.agent === member.name && !userTellForCoordinator) continue
     if (options.maxSeq !== undefined && post.seq > options.maxSeq) continue
     const decorated = board.decorateMessage(post)

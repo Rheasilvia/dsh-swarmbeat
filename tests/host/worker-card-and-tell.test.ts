@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as hostPlugin from '@host'
 import * as commandsPlugin from '@host/commands'
 import { Board, buildWorkerMentionCardsContext } from '@host/board'
+import { SwarmOrchestrator } from '@host/swarm'
 import { WakeEngine, type WakeDelivery } from '@host/wake'
 
 type PreStepListener = (
@@ -612,6 +613,174 @@ describe('worker mention cards and /tell host execution', () => {
     } finally {
       engine.close()
       board.close()
+    }
+  })
+
+  it('never falsely wakes, interrupts, or blocks a working coordinator on unread /tell posts', async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'swarmbeat-tell-no-false-wake-'))
+    dirs.push(rootDir)
+    const board = new Board({
+      dir: join(rootDir, 'board'),
+      swarmId: 's-no-false-wake',
+      workspaceRoot: rootDir,
+    })
+    const deliveries: Array<{ readonly to: string; readonly delivery: WakeDelivery }> = []
+    const engine = new WakeEngine({
+      board,
+      swarmId: 's-no-false-wake',
+      coordinatorCoalesceMs: 0,
+      onWake: (member, delivery) => {
+        deliveries.push({ to: member.name, delivery })
+      },
+    })
+    try {
+      board.addMember({
+        name: 'coordinator',
+        role: 'coordinator',
+        status: 'working',
+        wake_mode: 'working',
+        last_read_seq: 0,
+      })
+      board.addMember({
+        name: 'fix-worker',
+        role: 'worker',
+        status: 'waiting',
+        wake_mode: 'mentions',
+        wait_since: 0,
+        last_read_seq: 0,
+      })
+
+      await board.append({
+        agent: 'coordinator',
+        to: ['@fix-worker'],
+        kind: 'update',
+        text: '[user] @fix-worker check edge case',
+        skipSelfRead: true,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(deliveries.map((d) => d.to)).toEqual(['fix-worker'])
+      deliveries.length = 0
+
+      expect(engine.unreadMentions(board.member('coordinator')!)).toEqual([])
+      expect(engine.checkStop('coordinator')).toEqual({ allow: true })
+      const settled = await engine.settleAfterTurn('coordinator')
+      expect(settled).toEqual({ action: 'parked' })
+      expect(deliveries).toEqual([])
+      expect(engine.park('coordinator', { since: 0, mentionsOnly: false })).toMatchObject({
+        parked: true,
+      })
+    } finally {
+      engine.close()
+      board.close()
+    }
+  })
+
+  it('refreshes host-restart recovery notice dynamically when /tell revives a stopped worker before coordinator wakes', async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'swarmbeat-restart-recovery-tell-'))
+    dirs.push(rootDir)
+    const boardDir = join(rootDir, 'board')
+    const initial = new Board({ dir: boardDir, swarmId: 's-restart', workspaceRoot: rootDir })
+    initial.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      status: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+    })
+    initial.transitionMember('coordinator', { type: 'unlock_board_tools' })
+    initial.addMember({
+      name: 'doc-worker',
+      role: 'worker',
+      status: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+    })
+    initial.addMember({
+      name: 'verifier',
+      role: 'worker',
+      duty: 'verifier',
+      status: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+    })
+    await initial.append({
+      agent: 'coordinator',
+      to: ['@doc-worker'],
+      kind: 'brief',
+      text: '@doc-worker read README',
+    })
+    await initial.append({
+      agent: 'doc-worker',
+      to: ['@coordinator'],
+      kind: 'done',
+      text: '@coordinator done reading README',
+    })
+    initial.close()
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: boardDir,
+      swarmId: 's-restart',
+      workspaceRoot: rootDir,
+      coordinatorCoalesceMs: 0,
+      adapter: {
+        createMember: () => ({ conversationId: 'stub' }),
+        deliverTurn: () => undefined,
+        prepareModelSwitch: () => ({ select: () => undefined, notify: () => undefined }),
+        stopMember: () => undefined,
+        currentModel: () => undefined,
+        listModels: () => ({ models: [], defaultModel: 'mock' }),
+      },
+    })
+    try {
+      orchestrator.queueHostRestartRecoveryNotice()
+      expect(orchestrator.board.member('doc-worker')?.status).toBe('stopped')
+      expect(orchestrator.board.member('verifier')?.status).toBe('stopped')
+
+      await orchestrator.board.append({
+        agent: 'coordinator',
+        to: ['@doc-worker'],
+        kind: 'update',
+        text: '[user] @doc-worker continue',
+        skipSelfRead: true,
+      })
+      orchestrator.board.transitionMember('doc-worker', { type: 'wake' })
+      await orchestrator.board.append({
+        agent: 'doc-worker',
+        to: ['@coordinator'],
+        kind: 'update',
+        text: '@coordinator resumed and ready',
+      })
+      orchestrator.board.transitionMember('doc-worker', {
+        type: 'park',
+        since: 4,
+        mentionsOnly: true,
+      })
+
+      const preStep = orchestrator.onPreStep('coordinator', {
+        step: 1,
+        messages: [
+          createUserMessage({
+            content: [{ type: 'text', text: '[board] 2 messages' }],
+            source: {
+              kind: 'agy-swarm/board-wake',
+              form: 'notice',
+              summary: '2 updates',
+              seqs: [3, 4],
+            },
+          }),
+        ],
+      })
+      expect(preStep?.recoveryNoticeText).toContain('latest message is #4 (read up to #2)')
+      expect(preStep?.recoveryNoticeText).toContain('Previously waiting (now stopped): @verifier.')
+      expect(preStep?.recoveryNoticeText).not.toContain(
+        'Previously waiting (now stopped): @doc-worker',
+      )
+      expect(preStep?.recoveryNoticeText).toContain('Still live and re-attached: @doc-worker.')
+    } finally {
+      orchestrator.close()
     }
   })
 })

@@ -1,6 +1,7 @@
 import type { Board } from '@host/board'
 import {
   buildHeadHookNotice,
+  buildRestartRecoveryNotice,
   getRoleCapabilities,
   isCoordinatorMember,
   isMemberWakeBlocked,
@@ -142,7 +143,7 @@ export class TurnStateTracker {
   readonly #wake: WakeEngine
   readonly #isClosed: () => boolean
   readonly #states = new Map<string, MemberTurnState>()
-  readonly #notices = new Map<string, string>()
+  readonly #notices = new Map<string, string | (() => string | undefined)>()
 
   constructor(board: Board, wake: WakeEngine, isClosed: () => boolean) {
     this.#board = board
@@ -158,7 +159,7 @@ export class TurnStateTracker {
     this.#states.delete(memberName.toLowerCase())
   }
 
-  queueRecoveryNotice(memberName: string, notice: string): void {
+  queueRecoveryNotice(memberName: string, notice: string | (() => string | undefined)): void {
     this.#notices.set(memberName.toLowerCase(), notice)
   }
 
@@ -169,8 +170,9 @@ export class TurnStateTracker {
   #consumeRecoveryNotice(memberName: string): string | undefined {
     const lower = memberName.toLowerCase()
     const notice = this.#notices.get(lower)
-    if (notice !== undefined) this.#notices.delete(lower)
-    return notice
+    if (notice === undefined) return undefined
+    this.#notices.delete(lower)
+    return typeof notice === 'function' ? notice() : notice
   }
 
   #ensure(memberName: string): MemberTurnState {
@@ -316,4 +318,54 @@ export class TurnStateTracker {
     }
     return { allow: true }
   }
+}
+
+export function buildLiveRestartRecoveryNotice(board: Board): string | undefined {
+  const recovery = board.mountRecovery
+  if (!recovery.recovered || board.finished) return undefined
+  const coordinator = board.member('coordinator')
+  if (coordinator === null) return undefined
+  const liveMember = (name: string): SwarmMemberRecord | null => {
+    const member = board.member(name)
+    return member !== null && !member.killed && member.retired !== true ? member : null
+  }
+  const stillStopped = (names: readonly string[]): readonly string[] =>
+    names.filter((name) => liveMember(name)?.status === 'stopped')
+  const stillManual = (names: readonly string[]): readonly string[] =>
+    names.filter((name) => liveMember(name)?.manual_pause != null)
+  const revived = [...recovery.interrupted, ...recovery.waiting, ...recovery.paused].filter(
+    (name) => {
+      const member = liveMember(name)
+      return member !== null && member.status !== 'stopped'
+    },
+  )
+  const live = [
+    ...new Set([
+      ...recovery.live.filter((name) => {
+        const member = liveMember(name)
+        return member !== null && member.status !== 'stopped'
+      }),
+      ...revived,
+    ]),
+  ]
+  const hasStoppedWorkers = board
+    .allMembers()
+    .some(
+      (member) =>
+        member.name !== 'coordinator' &&
+        !member.killed &&
+        member.retired !== true &&
+        member.status === 'stopped',
+    )
+  return buildRestartRecoveryNotice({
+    head: board.head,
+    lastReadSeq: coordinator.last_read_seq,
+    interrupted: stillStopped(recovery.interrupted),
+    waiting: stillStopped(recovery.waiting),
+    paused: stillStopped(recovery.paused),
+    manual: stillManual(recovery.manual ?? []),
+    live,
+    hasStoppedWorkers,
+    boardToolsUnlocked: coordinator.boardToolsUnlocked,
+  })
 }
