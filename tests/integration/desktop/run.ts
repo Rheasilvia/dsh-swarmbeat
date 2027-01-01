@@ -251,6 +251,7 @@ async function run() {
 }
 try {
   await run()
+  assert.deepEqual(app.serverErrors, [], 'Unexpected Desktop SwarmBeat server errors')
   report['result'] = 'pass'
 } catch (error) {
   const reason = reportError(error, { temp: home, host: repo, archive })
@@ -273,6 +274,7 @@ try {
       .catch(() => undefined)
   }
 } finally {
+  report['serverErrors'] = app.serverErrors
   report['routes'] = [...app.routes]
   const timelines = [...groupStreamFrames(app.streamFrames).values()]
   report['frames'] = summarizeReviewFrames(timelines[0] ?? [])

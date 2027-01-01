@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Page, type Request } from 'playwright-core'
 import { handlePreviewNotice } from '../web/scenario.ts'
 import { desktopBoot, waitForDesktopBoot } from './boot.ts'
 import type { runtime } from './runtime.ts'
@@ -30,7 +30,19 @@ function forceTerminate(child: ChildProcess) {
   child.kill('SIGKILL')
 }
 
+type DesktopPhase = 'active' | 'closing'
+
+interface ServerError {
+  readonly launch: number
+  readonly route: string
+  readonly started: DesktopPhase | 'unknown'
+  readonly received: DesktopPhase
+  readonly contentType: string | null
+}
+
 export class Desktop {
+  private launches = 0
+  readonly serverErrors: ServerError[] = []
   private application: ElectronApplication | undefined
   page?: Page
   readonly errors: string[] = []
@@ -94,10 +106,27 @@ export class Desktop {
         })
       }
     })
+    const launch = ++this.launches
+    const phase = (): DesktopPhase => (this.application === application ? 'active' : 'closing')
+    const started = new WeakMap<Request, DesktopPhase>()
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/agy-swarm/'))
+        started.set(request, phase())
+    })
     page.on('response', (r) => {
       const url = new URL(r.url())
-      if (url.pathname.startsWith('/api/agy-swarm/'))
-        this.routes.add([r.request().method(), url.pathname, r.status()].join(' '))
+      if (!url.pathname.startsWith('/api/agy-swarm/')) return
+      const route = [r.request().method(), url.pathname, r.status()].join(' ')
+      this.routes.add(route)
+      if (r.status() >= 500) {
+        this.serverErrors.push({
+          launch,
+          route,
+          started: started.get(r.request()) ?? 'unknown',
+          received: phase(),
+          contentType: r.headers()['content-type']?.split(';')[0] ?? null,
+        })
+      }
     })
     await page.waitForURL('dsh-app://app/')
     await page.evaluate(captureScript)
